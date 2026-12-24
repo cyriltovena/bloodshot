@@ -53,10 +53,9 @@ fragment half4 illuminate(float4 position [[position]], constant Scene &s [[buff
         if (edge < 3.0) return 0;
         alpha *= smoothstep(3.0, 18.0, edge);
         float bottom = s.size.y - p.y;
-        float hint = smoothstep(55.0, 64.0, bottom) * (1.0 - smoothstep(91.0, 106.0, bottom));
-        float canvas = smoothstep(120.0, 164.0, p.x) * smoothstep(15.0, 64.0, p.y);
-        alpha *= (0.36 + 0.64 * canvas) * (1.0 - hint * 0.86 * canvas);
-        alpha *= 0.56 + 0.44 * smoothstep(36.0, 56.0, bottom);
+        float canvas = smoothstep(120.0, 164.0, p.x) * smoothstep(15.0, 64.0, p.y)
+                       * smoothstep(48.0, 68.0, bottom);
+        alpha *= 0.36 + 0.64 * canvas;
     } else if (s.size.y > 300.0) {
         float2 center = abs(p - s.size * 0.5) - float2(218, 154);
         alpha *= 0.38 + 0.62 * smoothstep(0.0, 60.0, max(center.x, center.y));

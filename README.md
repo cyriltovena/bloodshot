@@ -1,12 +1,12 @@
 # Bloodshot
 
-**Show the fix in a screenshot. Keep the instructions editable.**
+**Show the change in one screenshot.**
 
-Bloodshot is a native screenshot editor for Apple silicon Macs with macOS 15 or later. Capture an area, move a control or mark a gap, then paste the annotated image and its instructions into a chat. Everything runs on your Mac. Bloodshot uses no account, cloud service or AI model.
+Bloodshot is a native screenshot editor for Apple silicon Macs with macOS 15 or later. Capture an area, move a control or mark a gap, then paste the annotated image into a chat. Everything runs on your Mac without an account or a network connection.
 
-![The Bloodshot editor with a sample Leech window, a gap marked 21 → 44 px, a 50 px ruler and a numbered pin](docs/bloodshot.png)
+![Bloodshot with a sample Leech window, a gap marked 21 → 44 px, a 50 px ruler, a numbered pin and a label attached to a corner](docs/bloodshot.png)
 
-The editor above shows a synthetic image. The ruler measures a **21 px** gap. The target is **44 px**. The note below the image goes into the prompt. The exported PNG keeps the ruler and pin.
+The editor shows a synthetic image. The first ruler measures a **21 px** gap and shows the **44 px** target. The line from “Match this radius” points to the exact corner.
 
 ## Install
 
@@ -45,13 +45,12 @@ Choose a capture mode from the welcome screen, the **File** menu or the eye in t
 | ⇧⌘1 | Capture the main display |
 | ⇧⌘2 | Drag to capture an area |
 | ⇧⌘3 | Click to capture a window |
-| ⌃⌥⌘P | Copy the current prompt from any app |
 
 Press **Space** to switch between area and window selection. Press **Escape** to cancel. Bloodshot opens the editor near the selection. You can also open a file (⌘O), drop an image or paste one (⌘V).
 
 Use **Bloodshot → Settings** (⌘,) to change or disable each shortcut. If macOS or another app owns a shortcut, Bloodshot marks it unavailable. This can happen with ⇧⌘3. Choose a free combination or change the conflict in **System Settings → Keyboard → Keyboard Shortcuts → Screenshots**.
 
-Close the editor (⌘W) to keep the current image, prompt and shortcuts in the menu bar. Choose **Show Editor** to return. **Open at Login** is optional. Enable it from the welcome screen, the eye menu or Settings. At login, Bloodshot waits until you need the editor before it creates the window.
+Close the editor (⌘W) to keep the image and shortcuts available from the menu bar. Choose **Show Editor** to return. **Open at Login** is optional. Enable it from the welcome screen, the eye menu or Settings. At login, Bloodshot waits until you need the editor before it creates the window.
 
 ### Screen Recording permission
 
@@ -72,29 +71,28 @@ Bloodshot checks access on each capture. It never resets permissions. The guide 
 
 Choose a tool or press its letter when the canvas has focus. Use ⌘Z to undo and ⇧⌘Z to redo.
 
-- **Move (M)** selects a region. Drag inside it to show the proposed position. Shift locks the axis. The arrow keys move the selection by one pixel, or ten with Shift. Stripes show the vacated area. **Reset Move** clears the proposal. Each image supports one move.
-- **Spacing (S)** measures the gap under the pointer. Click to pin it. Double-click to enter a target. Drag for a manual ruler on shadows or gradients. Use an arrow key to lock the axis. Repeat to restore automatic detection. Switch from pixels to points for a 2× image. Prompt coordinates always use source pixels.
-- **AI pin (P)** puts a number on the image and the instruction in the prompt. **Text (T)** adds a visible label with left, center or right alignment. Click a pin or label with its tool to edit it in place. Shift-Return adds a line. Return applies the change. Escape cancels it.
+- **Move (M)** selects a region. Drag inside it to show the proposed position. Shift locks the axis. The arrow keys move the selection by one pixel, or ten with Shift. Stripes show the old position. A label shows the distance and direction in pixels. **Reset Move** clears the proposal. Each image supports one move.
+- **Spacing (S)** measures the gap under the pointer. Click to pin it. Double-click to enter a target. Drag for a manual ruler on shadows or gradients. Use an arrow key to lock the axis. Repeat to restore automatic detection. Switch from pixels to points for a 2× image.
+- **Pin (P)** places a number with one click. Click the number to replace it with a label. Drag the label to move it independently. Drag the dot to move the pin and its label together. Click the label to edit it again. Clear it and press Return to restore the number.
+- **Text (T)** adds a separate label. Click a label with its tool to edit it. Use the alignment buttons for left, center or right alignment. Shift-Return adds a line. Return applies the change. Escape cancels it.
 - **Arrow (A)**, **Box (B)** and **Highlight (H)** add markup. **OCR (O)** copies text from a region with Apple’s on-device Vision framework. **Color (I)** copies a pixel’s hex value.
-- **Redact (R)** covers source pixels with opaque black in both versions. Check your labels and prompt for sensitive text before sharing. **Crop (C)** flattens regular markup and clears pins, measurements and the proposed move.
+- **Redact (R)** covers source pixels with opaque black. Check your labels for sensitive text before you share the image. **Crop (C)** flattens regular markup and clears pins, measurements and the proposed move.
 
 ### Paste into a chat
 
-Use **Preview** (⌘P) to inspect the image and prompt separately. **Copy Both** (⌘Return) puts PNG data and plain text on one local clipboard item. A move adds an original and proposed comparison. Bloodshot never draws the prompt on the PNG.
+Choose **Copy** or press ⌘C on the canvas. Paste with ⌘V in your chat. Bloodshot puts one annotated PNG on the local clipboard. Type any message directly in the chat. The app never sends a message or changes the clipboard on a timer.
 
-Paste with ⌘V. The destination app chooses which formats to read. **If only the image appears, press ⌃⌥⌘P and paste again with ⌘V.** The text stays editable. If only text appears, choose **Copy Image** from the eye menu and paste again. Bloodshot never sends a message or changes the clipboard on a timer.
-
-In the editor, **Copy Prompt** uses ⇧⌘C and **Copy Image** uses ⌥⌘C. ⌘C also copies the image when the canvas has focus. **Save PNG** (⌘S) lets you omit the original when you propose a move.
+Use **Preview** (⌘P) to inspect the image that **Copy** produces. A proposed move keeps the original image size. **Save PNG** (⌘S) also lets you include a comparison of the original and proposed positions. While you edit text, ⌘C copies the selected text.
 
 ### Motion and privacy
 
 All five effects start enabled. In **Settings**, adjust the capture transition, screen glow, border pulse, eye animation and pointer trail. Choose **Slow**, **Normal** or **Fast**. **Preview** shows the effects without a capture. The welcome screen has waves. After a capture, the trail follows the pointer outside the image. Turn off **Animations** in the eye menu to stop all effects. Bloodshot respects **Reduce Motion**.
 
-Bloodshot removes its private temporary capture folder when the macOS screenshot tool exits. It keeps one session in memory, including undo history. Closing the editor releases the ruler buffer and preview. Save important images and copy the prompt before you quit (⌘Q).
+Bloodshot removes its private temporary capture folder when the macOS screenshot tool exits. It keeps one session in memory, including undo history. Closing the editor releases the ruler buffer and preview. Save important images before you quit (⌘Q).
 
 ## Build from source
 
-Use an Apple silicon Mac, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood) **0.0.20**. Blood supplies the geometry, pixel analysis and move descriptions as a static library. Objective-C hosts the AppKit editor. Metal renders the optional pointer effects.
+Use an Apple silicon Mac, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood) **0.0.20**. Blood supplies geometry and pixel analysis as a static library. Objective-C hosts the AppKit editor. Metal renders the optional pointer effects.
 
 ```sh
 make test
@@ -115,7 +113,7 @@ For later updates, quit Bloodshot and run `make install`. The Makefile reuses th
 
 ### Tests and release
 
-`make test` runs the Blood tests and an AppKit smoke test with synthetic images. It checks capture and permission decisions, menus, window placement, markup, redaction, undo, local text recognition, PNG export and clipboard formats. On a Metal device it checks the pointer trail, image mask and fade. The tests use a private clipboard and simulated permission responses. They do not capture your screen, register shortcuts, change login items or verify a receiving app.
+`make test` runs the Blood tests and an AppKit smoke test with synthetic images. It checks capture and permission decisions, menus, window placement, pin labels, markup, redaction, undo, local text recognition, PNG export and image-only copy. On a Metal device it checks the pointer trail, image mask and fade. The tests use a private clipboard and simulated permission responses. They do not capture your screen, register shortcuts, change login items or verify a receiving app.
 
 The native tests save sample views in `build/welcome.png`, `build/editor.png` and `build/text.png`. To refresh the README screenshot, inspect the editor sample and copy it to `docs/bloodshot.png`.
 

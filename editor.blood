@@ -25,30 +25,6 @@ pub fn translate(mut box: [i64], dx: i64, dy: i64, lock: bool) {
 
 priv fn magnitude(v: i64) -> i64 { if v < 0 { -v } else { v } }
 
-priv fn describe(box: [i64], instruction: bool) -> str {
-    let dx = box[6]
-    let dy = box[7]
-    let words: str = ""
-    if dx != 0 { words.push("${magnitude(dx)} px "); words.push(if dx < 0 { "left" } else { "right" }) }
-    if dy != 0 {
-        if dx != 0 { words.push(" and ") }
-        words.push("${magnitude(dy)} px ")
-        words.push(if dy < 0 { "up" } else { "down" })
-    }
-    if !instruction { return if words.is_empty() { "No offset" } else { words.clone() } }
-    let area = "the marked region at (${box[2]}, ${box[3]}), ${box[4]} x ${box[5]} px"
-    let goal = if words.is_empty() { "Review $area." } else { "Move the content of $area, $words. Keep its size and the surrounding layout unchanged." }
-    "$goal Coordinates are image pixels from the top left of the original ${box[0]} x ${box[1]} image. Account for display scale. Verify against a new screenshot."
-}
-
-@export("bs_describe")
-pub fn write_description(box: [i64], instruction: bool, mut out: [u8]) -> u64 {
-    let s = describe(box, instruction)
-    if s.len() > out.len() { return 0 }
-    for i in 0..s.len() { out[i] = s.byte(i) }
-    s.len()
-}
-
 test "select backwards across image edges and reset displacement" {
     let b: Vec<i64> = [200, 80, 0, 0, 0, 0, 3, 5]
     select(mut b, 220, 60, -3, 20)
@@ -59,12 +35,12 @@ test "select backwards across image edges and reset displacement" {
 test "translate stays inside capture, lock follows dominant direction" {
     let b: Vec<i64> = [200, 80, 5, 10, 70, 50, 0, 0]
     translate(mut b, 150, -32, false)
-    assert describe(b, false) == "125 px right and 10 px up"
+    assert b[6] == 125 && b[7] == -10
     translate(mut b, -52, 23, true)
-    assert describe(b, false) == "5 px left"
+    assert b[6] == -5 && b[7] == 0
     translate(mut b, -1, 21, true)
-    assert describe(b, false) == "20 px down"
-    assert describe(b, true).contains("(5, 10), 70 x 50 px")
+    assert b[6] == 0 && b[7] == 20
+    assert b[2] == 5 && b[3] == 10 && b[4] == 70 && b[5] == 50
     translate(mut b, 0, 0, false)
-    assert describe(b, true).starts_with("Review")
+    assert b[6] == 0 && b[7] == 0
 }

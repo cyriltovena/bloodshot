@@ -270,9 +270,9 @@ static NSStackView *appTitle(EyeView *eye, BOOL compact) {
     return stack;
 }
 
-typedef NS_ENUM(NSInteger, Shortcut) { FullScreen, Area, WindowCapture, Prompt, ShortcutCount };
+typedef NS_ENUM(NSInteger, Shortcut) { FullScreen, Area, WindowCapture, ShortcutCount };
 static NSArray *shortcutNames(void) {
-    return @[ @"Capture Full Screen", @"Capture Area", @"Capture Window", @"Copy Prompt" ];
+    return @[ @"Capture Full Screen", @"Capture Area", @"Capture Window" ];
 }
 static NSImage *captureSymbol(Shortcut mode) {
     return symbol(@[ @"display", @"viewfinder", @"macwindow" ][mode], shortcutNames()[mode]);
@@ -311,20 +311,20 @@ typedef NS_ENUM(NSInteger, Tool) {
 };
 static NSArray *names(void) {
     return @[
-        @"Move", @"Spacing", @"AI pin", @"Arrow", @"Box", @"Text", @"Highlight", @"Redact", @"Crop", @"OCR",
+        @"Move", @"Spacing", @"Pin", @"Arrow", @"Box", @"Text", @"Highlight", @"Redact", @"Crop", @"OCR",
         @"Color"
     ];
 }
 static NSArray *tips(void) {
     return @[
         @"Draw a box, then drag inside it. Shift locks the axis. Arrow keys nudge.",
-        @"Hover a gap. Click to pin or double-click to set a target. Drag manually. ← or ↑ locks the axis.",
-        @"Click a detail and describe what should change. Each pin adds a task to the prompt.",
+        @"Click a gap to measure it. Double-click to set a target. Drag for a ruler. ← or ↑ locks the axis.",
+        @"Click to add a pin. Click it again to edit the label. Drag the pin or its label to move it.",
         @"Drag from the tail to the arrowhead.", @"Drag around a detail to outline it.",
         @"Click to add or edit text. Shift-Return adds a line. Return applies. Escape cancels.",
         @"Drag to highlight a region.",
-        @"Drag to cover pixels permanently in both exports. Undo restores them in the editor.",
-        @"Drag to crop. Drops AI pins, rulers and the move. Other marks become pixels.",
+        @"Drag to cover pixels in the image. Undo restores them in the editor.",
+        @"Drag to crop. This clears pins, rulers and the move. Other marks become pixels.",
         @"Drag across text to copy it with on-device text recognition.",
         @"Click a pixel to copy its hex color."
     ];
@@ -341,9 +341,37 @@ static void line(NSPoint a, NSPoint b, CGFloat w, int color) {
     [rgb(color) setStroke];
     [path stroke];
 }
-@interface Mark : NSObject
+static CGFloat markScale(NSRect image) {
+    // Keep numbers legible when a large capture is viewed at chat width.
+    return MAX(1, MIN(2.5, NSWidth(image) / 1100));
+}
+static void drawMeasurement(NSString *text, NSRect image, NSRect region, BOOL vertical) {
+    CGFloat scale = markScale(image);
+    CGFloat width = [text sizeWithAttributes:@{NSFontAttributeName : mono(14)}].width + 16;
+    scale = MIN(scale, MIN(NSWidth(image) / width, NSHeight(image) / 26));
+    CGFloat w = width * scale, h = 26 * scale, gap = 12 * scale;
+    CGFloat x = NSMidX(region) - w / 2, y = NSMinY(region) - h - gap;
+    if (vertical) {
+        y = NSMidY(region) - h / 2;
+        x = NSMaxX(region) + gap;
+        if (x + w > NSMaxX(image))
+            x = NSMinX(region) - gap - w;
+    } else if (y < NSMinY(image))
+        y = NSMaxY(region) + gap;
+    x = MAX(NSMinX(image), MIN(NSMaxX(image) - w, x));
+    y = MAX(NSMinY(image), MIN(NSMaxY(image) - h, y));
+    fill(R(x, y, w, h), 6 * scale, 0xff715d);
+    centeredLabel(text, P(x + w / 2, y + h / 2), mono(14 * scale), 0x210606);
+}
+static CGFloat pinRadius(NSRect image) {
+    return MIN(15 * markScale(image), MIN(NSWidth(image), NSHeight(image)) / 2);
+}
+
+@interface Mark : NSObject <NSCopying>
 @property Tool tool;
 @property NSPoint a, b;
+// A manual label offset is relative to the pin in source pixels. Zero uses automatic placement.
+@property NSPoint labelOffset;
 @property(copy) NSString *text;
 @property NSInteger number;
 @property CGFloat target, textSize;
@@ -352,6 +380,24 @@ static void line(NSPoint a, NSPoint b, CGFloat w, int color) {
 - (void)draw:(NSRect)bounds scale:(CGFloat)z units:(int)units;
 @end
 @implementation Mark
+- (id)copyWithZone:(NSZone *)zone {
+    Mark *mark = [Mark new];
+    mark.tool = _tool;
+    mark.a = _a;
+    mark.b = _b;
+    mark.labelOffset = _labelOffset;
+    mark.number = _number;
+    mark.text = _text;
+    mark.target = _target;
+    mark.textSize = _textSize;
+    mark.alignment = _alignment;
+    return mark;
+}
+- (NSPoint)pinCenter:(NSRect)image scale:(CGFloat)z {
+    CGFloat radius = _text.length ? 0 : pinRadius(image);
+    return P(NSMinX(image) + MAX(radius, MIN(NSWidth(image) - radius, _a.x * z)),
+             NSMinY(image) + MAX(radius, MIN(NSHeight(image) - radius, _a.y * z)));
+}
 - (BOOL)vertical {
     return _a.x == _b.x;
 }
@@ -363,16 +409,6 @@ static void line(NSPoint a, NSPoint b, CGFloat w, int color) {
     if (_target > 0)
         measure = [measure stringByAppendingFormat:@" → %g", _target / units];
     return [measure stringByAppendingString:units == 1 ? @" px" : @" pt"];
-}
-- (NSString *)task:(int)units {
-    if (_tool == Pin)
-        return [NSString stringWithFormat:@"#%ld at (%g, %g) px — %@", (long)_number, _a.x, _a.y, _text];
-    if (_tool != Spacing)
-        return nil;
-    NSString *change = _target > 0 ? @"Change" : @"Check";
-    return [NSString stringWithFormat:@"%@ the %@ gap (%g, %g) to (%g, %g) px — %@.", change,
-                                      self.vertical ? @"vertical" : @"horizontal", _a.x, _a.y, _b.x, _b.y,
-                                      [self dimension:units]];
 }
 - (NSRect)card:(NSRect)image scale:(CGFloat)z {
     CGFloat size = self.textSize * z;
@@ -386,10 +422,40 @@ static void line(NSPoint a, NSPoint b, CGFloat w, int color) {
                               options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
                            attributes:@{NSFontAttributeName : font(size)}]
             .size;
-    CGFloat w = MIN(width, MAX(size * 5, ceil(text.width) + 2 * inset));
+    CGFloat w = MIN(width, MAX(size * (_tool == Pin ? 2 : 5), ceil(text.width) + 2 * inset));
     CGFloat h = MIN(NSHeight(image), ceil(text.height) + inset);
-    return R(MIN(NSMaxX(image) - w, NSMinX(image) + _a.x * z),
-             MIN(NSMaxY(image) - h, NSMinY(image) + _a.y * z), w, h);
+    NSPoint anchor = P(NSMinX(image) + _a.x * z, NSMinY(image) + _a.y * z);
+    CGFloat x = anchor.x, y = anchor.y;
+    if (_tool == Pin) {
+        CGFloat gap = size * 1.65;
+        x = anchor.x + _labelOffset.x * z - w / 2;
+        y = anchor.y + _labelOffset.y * z - h / 2;
+        x = MAX(NSMinX(image), MIN(NSMaxX(image) - w, x));
+        y = MAX(NSMinY(image), MIN(NSMaxY(image) - h, y));
+        // Keep the anchor exposed even if a longer replacement runs into an edge.
+        if (NSPointInRect(anchor, NSInsetRect(R(x, y, w, h), -size, -size))) {
+            if (anchor.x + gap + w <= NSMaxX(image))
+                x = anchor.x + gap;
+            else if (anchor.x - gap - w >= NSMinX(image))
+                x = anchor.x - gap - w;
+            else
+                y = anchor.y + gap + h <= NSMaxY(image) ? anchor.y + gap : anchor.y - gap - h;
+        }
+    }
+    return R(MAX(NSMinX(image), MIN(NSMaxX(image) - w, x)), MAX(NSMinY(image), MIN(NSMaxY(image) - h, y)), w,
+             h);
+}
+- (void)drawPinLeader:(NSRect)image scale:(CGFloat)z {
+    NSRect label = [self card:image scale:z];
+    NSPoint a = P(NSMinX(image) + _a.x * z, NSMinY(image) + _a.y * z);
+    NSPoint b = P(NSMidX(label), NSMidY(label));
+    CGFloat scale = self.textSize * z / 14;
+    line(a, b, 3.5 * scale, 0xfff0df);
+    line(a, b, 2 * scale, 0xd81735);
+    CGFloat radius = 5 * scale;
+    NSRect dot = R(a.x - radius, a.y - radius, 2 * radius, 2 * radius);
+    fill(dot, radius, 0xfff0df);
+    fill(NSInsetRect(dot, 1.5 * scale, 1.5 * scale), radius, 0xd81735);
 }
 - (void)draw:(NSRect)r scale:(CGFloat)z units:(int)units {
     NSPoint a = P(r.origin.x + z * _a.x, r.origin.y + z * _a.y),
@@ -397,37 +463,33 @@ static void line(NSPoint a, NSPoint b, CGFloat w, int color) {
     int red = 0xff412e;
     if (_tool == Spacing) {
         BOOL v = self.vertical;
-        NSPoint d = v ? P(8, 0) : P(0, 8);
+        CGFloat scale = markScale(r);
+        NSPoint d = v ? P(8 * scale, 0) : P(0, 8 * scale);
         for (int pass = 0; pass < 2; pass++) {
             int c = pass ? 0xff5945 : 0x28090d;
-            CGFloat w = pass ? 2 : 4;
+            CGFloat w = (pass ? 2 : 4) * scale;
             line(a, b, w, c);
             for (int i = 0; i < 2; i++) {
                 NSPoint p = i ? a : b;
                 line(P(p.x - d.x, p.y - d.y), P(p.x + d.x, p.y + d.y), w, c);
             }
         }
-        NSString *s = [self dimension:units];
-        CGFloat w = [s sizeWithAttributes:@{NSFontAttributeName : mono(14)}].width + 16;
-        CGFloat x = v ? a.x + 14 : (a.x + b.x - w) / 2, y = v ? (a.y + b.y) / 2 - 13 : a.y - 38;
-        if (!v && y < r.origin.y)
-            y = a.y + 12;
-        if (v && x + w > NSMaxX(r))
-            x = a.x - w - 14;
-        x = MAX(r.origin.x, MIN(NSMaxX(r) - w, x));
-        y = MAX(r.origin.y, MIN(NSMaxY(r) - 26, y));
-        fill(R(x, y, w, 26), 6, 0xff715d);
-        centeredLabel(s, P(x + w / 2, y + 13), mono(14), 0x210606);
-    } else if (_tool == Pin) {
-        fill(R(a.x - 15, a.y - 15, 30, 30), 15, 0xfff0df);
-        fill(R(a.x - 13, a.y - 13, 26, 26), 13, 0xcc1020);
-        centeredLabel(@(_number).stringValue, a, mono(_number < 100 ? 15 : 11), 0xffffff);
+        drawMeasurement([self dimension:units], r, between(a, b), v);
+    } else if (_tool == Pin && !_text.length) {
+        a = [self pinCenter:r scale:z];
+        CGFloat radius = pinRadius(r);
+        NSRect pin = R(a.x - radius, a.y - radius, 2 * radius, 2 * radius);
+        fill(pin, radius, 0xfff0df);
+        fill(NSInsetRect(pin, radius * 2 / 15, radius * 2 / 15), radius, 0xcc1020);
+        centeredLabel(@(_number).stringValue, a, mono(_number < 100 ? radius : radius * .73), 0xffffff);
     } else if (_tool == Arrow) {
         double dir = atan2(b.y - a.y, b.x - a.x);
         line(a, b, 4, red);
         for (int i = -1; i <= 1; i += 2)
             line(b, P(b.x - 17 * cos(dir + i * .52), b.y - 17 * sin(dir + i * .52)), 4, red);
-    } else if (_tool == Text) {
+    } else if (_tool == Text || _tool == Pin) {
+        if (_tool == Pin)
+            [self drawPinLeader:r scale:z];
         NSRect card = [self card:r scale:z];
         CGFloat size = self.textSize * z;
         fill(card, size * .36, 0xb5082b);
@@ -550,13 +612,11 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     : NSView <NSDraggingDestination, NSTextViewDelegate, NSUserInterfaceValidations, NSWindowDelegate> {
     int64_t box[8];
     NSImage *photo;
-    NSTextField *note;
-    NSString *promptShortcut, *copiedNote;
-    BOOL showingPin;
+    BOOL exported;
     NSPoint start, offset;
-    BOOL moving, capturing;
-    NSButton *units, *resetButton, *captureButton, *undoButton;
-    CaptureChoice *launchButtons[Prompt];
+    BOOL moving, capturing, draggingLabel;
+    NSButton *units, *resetButton, *captureButton, *undoButton, *copyButton;
+    CaptureChoice *launchButtons[ShortcutCount];
     NSStackView *loginOffer;
     NSButton *settingsButton;
     NSArray<NSButton *> *inputButtons;
@@ -594,8 +654,6 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 - (void)showLoginOffer:(BOOL)show;
 @property(readonly) NSMenu *captureMenu;
 - (void)finishCard:(BOOL)apply;
-- (void)copyPrompt;
-- (void)setPromptShortcut:(NSString *)shortcut;
 - (BOOL)hasUnsavedChanges;
 - (void)loadImage:(NSImage *)image;
 - (void)smoke;
@@ -704,7 +762,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                              help:@"Undo (⌘Z)"
                            action:@selector(undoEdit)
                                 x:w - 114];
-    [self iconButton:@"eye" help:@"Preview Image and Prompt (⌘P)" action:@selector(preview) x:w - 80];
+    [self iconButton:@"eye" help:@"Preview Image (⌘P)" action:@selector(preview) x:w - 80];
     [self iconButton:@"square.and.arrow.down" help:@"Save PNG (⌘S)" action:@selector(save) x:w - 46];
     resetButton = [self button:@"Reset Move" action:@selector(resetMove) frame:R(w - 242, 11, 116, 28)];
     resetButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
@@ -738,26 +796,20 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     dimensions = [self caption:@"" frame:R(infoX, 17, NSMinX(target.frame) - infoX - 10, 20)];
     dimensions.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
     [controls addSubview:dimensions];
-    note = [NSTextField textFieldWithString:@""];
-    note.placeholderString = @"Add context to the prompt…";
-    note.bezelStyle = NSTextFieldRoundedBezel;
-    note.frame = R(16, h - 43, w - 456, 26);
-    note.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
-    [controls addSubview:note];
-    [self button:@"Copy Image" action:@selector(copyPlain) frame:R(w - 434, h - 47, 116, 34)].toolTip =
-        @"Image only (⌘C)";
-    [self button:@"Copy Prompt" action:@selector(copyPrompt) frame:R(w - 316, h - 47, 123, 34)].toolTip =
-        @"Text only (⇧⌘C)";
-    NSButton *copy = [self button:@"Copy Both   ⌘↩"
-                           action:@selector(copyImage)
-                            frame:R(w - 186, h - 47, 170, 34)];
-    copy.bezelColor = rgb(0xd81735);
-    copy.image = symbol(@"doc.on.doc", @"Copy both");
-    copy.imagePosition = NSImageLeading;
-    copy.toolTip = @"Copy the image and prompt. Some apps accept only one.";
-    hint = [self caption:@"" frame:R(162, h - 92, w - 186, 30)];
-    hint.maximumNumberOfLines = 2;
-    hint.lineBreakMode = NSLineBreakByWordWrapping;
+    copyButton = [self button:@"  Copy   ⌘C" action:@selector(copyImage) frame:R(w - 148, h - 46, 132, 34)];
+    copyButton.bordered = NO;
+    copyButton.wantsLayer = YES;
+    copyButton.layer.cornerRadius = 9;
+    copyButton.layer.backgroundColor = rgb(0xd81735).CGColor;
+    copyButton.contentTintColor = NSColor.whiteColor;
+    copyButton.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    copyButton.image = symbol(@"doc.on.doc", @"Copy");
+    copyButton.imagePosition = NSImageLeading;
+    copyButton.imageHugsTitle = YES;
+    copyButton.accessibilityLabel = @"Copy";
+    copyButton.toolTip = @"Copy the annotated image (⌘C)";
+    hint = [self caption:@"" frame:R(18, h - 85, w - 36, 18)];
+    hint.alignment = NSTextAlignmentCenter;
     hint.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
     [self addSubview:hint];
     NSStackView *modes = [NSStackView stackViewWithViews:@[]];
@@ -861,12 +913,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     if (mode == Area)
         captureButton.toolTip = [button.toolTip stringByAppendingString:@"  (Space selects a window)"];
 }
-- (void)setPromptShortcut:(NSString *)shortcut {
-    promptShortcut = shortcut;
-}
 - (BOOL)hasUnsavedChanges {
-    return photo && ![copiedNote isEqual:note.stringValue] &&
-           (self.window.undoManager.canUndo || note.stringValue.length);
+    return photo && !exported && self.window.undoManager.canUndo;
 }
 - (void)show {
     [(App *)NSApp.delegate prepareEditor];
@@ -900,11 +948,15 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [sidebarEye stop];
     [pulse removeAnimationForKey:@"capture"];
 }
+- (BOOL)showsOriginal {
+    // Pixel tools read the source, while pins and markup belong on the proposal.
+    return (box[6] || box[7]) &&
+           (tool == Spacing || tool == OCR || tool == Color || tool == Redact || tool == Crop);
+}
 - (void)message:(NSString *)s {
     dimensions.stringValue =
         [NSString stringWithFormat:@"%@    ·    %lld × %lld px%@", names()[tool], box[0], box[1],
-                                   tool != Move && (box[6] || box[7]) ? @"    ·    Original" : @""];
-    showingPin = NO;
+                                   self.showsOriginal ? @"    ·    Original" : @""];
     hint.stringValue = s ?: (photo ? tips()[tool] : @"");
     self.needsDisplay = YES;
 }
@@ -933,7 +985,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         [self show];
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"Replace the current edits?";
-        alert.informativeText = @"The new image will replace this image and its prompt.";
+        alert.informativeText = @"Copy or save the current image first if you want to keep your edits.";
         [alert addButtonWithTitle:@"Keep Editing"];
         [alert addButtonWithTitle:@"Replace"];
         if (alert.runModal != NSAlertSecondButtonReturn)
@@ -942,8 +994,10 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [arrival cancel];
     arrival = nil;
     [flow stop];
-    copiedNote = nil;
+    exported = NO;
     controls.hidden = NO;
+    hint.frame = R(18, NSMidY(copyButton.frame) - 8, NSMinX(copyButton.frame) - 30, 18);
+    hint.alignment = NSTextAlignmentLeft;
     welcome.hidden = YES;
     settingsButton.hidden = loginOffer.hidden = YES;
     dragging = NO;
@@ -959,7 +1013,6 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     pending = nil;
     target.stringValue = @"";
     [self choose:tools.firstObject];
-    note.stringValue = @"";
     [self reset];
     if (!NSIsEmptyRect(shot)) {
         NSWindow *window = self.window;
@@ -991,33 +1044,17 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSSize s = self.bounds.size;
     if (!photo)
         return NSZeroRect;
-    CGFloat z = MIN((s.width - 188) / box[0], (s.height - 166) / box[1]);
-    return R(140 + (s.width - 140 - box[0] * z) / 2, 50 + (s.height - 150 - box[1] * z) / 2, box[0] * z,
-             box[1] * z);
+    NSRect canvas = NSInsetRect(R(140, 50, s.width - 140, s.height - 108), 24, 14);
+    CGFloat z = MIN(NSWidth(canvas) / box[0], NSHeight(canvas) / box[1]);
+    return R(NSMidX(canvas) - box[0] * z / 2, NSMidY(canvas) - box[1] * z / 2, box[0] * z, box[1] * z);
 }
-- (NSString *)descriptionForAgent:(BOOL)full {
-    uint8_t bytes[512];
-    NSUInteger len = bs_describe(box, 8, full, bytes, sizeof bytes);
-    return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
-}
-- (NSString *)prompt {
-    NSString *s = (NSIsEmptyRect(self.source) || (tool != Move && !box[6] && !box[7]))
-                      ? @"Review this screenshot."
-                      : [self descriptionForAgent:YES];
-    NSMutableArray *lines = [NSMutableArray array];
-    for (Mark *m in marks) {
-        NSString *task = [m task:unit];
-        if (task)
-            [lines addObject:task];
-    }
-    if (lines.count) {
-        NSString *context = [NSString stringWithFormat:@"Image %lld × %lld px. Coordinates start at the top "
-                                                       @"left. Verify the changes with a new capture.",
-                                                       box[0], box[1]];
-        s = [NSString stringWithFormat:@"%@\n%@", [lines componentsJoinedByString:@"\n"],
-                                       box[6] || box[7] ? s : context];
-    }
-    return note.stringValue.length ? [NSString stringWithFormat:@"%@\n%@", note.stringValue, s] : s;
+- (NSString *)offsetLabel {
+    NSMutableArray *parts = [NSMutableArray array];
+    if (box[6])
+        [parts addObject:[NSString stringWithFormat:@"%lld px %@", llabs(box[6]), box[6] < 0 ? @"←" : @"→"]];
+    if (box[7])
+        [parts addObject:[NSString stringWithFormat:@"%lld px %@", llabs(box[7]), box[7] < 0 ? @"↑" : @"↓"]];
+    return [parts componentsJoinedByString:@"  "];
 }
 - (void)drawCapture:(NSRect)r moved:(BOOL)moved handles:(BOOL)handles {
     [photo drawInRect:r
@@ -1027,14 +1064,16 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         respectFlipped:YES
                  hints:nil];
 
-    if (NSIsEmptyRect(self.source) || (tool != Move && !box[6] && !box[7])) {
+    BOOL displaced = box[6] || box[7];
+    if (NSIsEmptyRect(self.source) || (!displaced && (!handles || tool != Move))) {
         [self drawMarks:r interactive:handles];
         return;
     }
     CGFloat z = r.size.width / box[0];
     NSRect src = R(r.origin.x + box[2] * z, r.origin.y + box[3] * z, box[4] * z, box[5] * z);
     NSRect dst = src;
-    if (moved && (box[6] || box[7])) {
+    CGFloat scale = markScale(r);
+    if (moved && displaced) {
         dst = NSOffsetRect(src, box[6] * z, box[7] * z);
         // Keep the old site hatched. Never invent the pixels under a moved control.
         [NSGraphicsContext saveGraphicsState];
@@ -1044,6 +1083,11 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         for (CGFloat x = NSMinX(src) - src.size.height; x < NSMaxX(src); x += 9)
             [NSBezierPath strokeLineFromPoint:P(x, NSMaxY(src)) toPoint:P(x + src.size.height, NSMinY(src))];
         [NSGraphicsContext restoreGraphicsState];
+        NSBezierPath *outline = [NSBezierPath bezierPathWithRect:src];
+        [outline setLineDash:(CGFloat[]){4 * scale, 4 * scale} count:2 phase:0];
+        outline.lineWidth = 1.5 * scale;
+        [rgb(0xffb3a5) setStroke];
+        [outline stroke];
         [NSGraphicsContext saveGraphicsState];
         NSRectClip(dst);
         [photo drawInRect:NSOffsetRect(r, box[6] * z, box[7] * z)
@@ -1054,21 +1098,17 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                      hints:nil];
         [NSGraphicsContext restoreGraphicsState];
     }
-    stroke(dst, 2, 0xff6d55);
+    stroke(dst, 2 * scale, 0xff6d55);
+    if (moved && displaced)
+        drawMeasurement(self.offsetLabel, r, dst, NO);
     [self drawMarks:r interactive:handles];
     if (!handles || tool != Move)
         return;
     for (int i = 0; i < 4; i++)
         fill(R((i & 1 ? NSMaxX(dst) : NSMinX(dst)) - 3, (i & 2 ? NSMaxY(dst) : NSMinY(dst)) - 3, 6, 6), 0,
              0xffc7ad);
-    NSString *tag = box[6] || box[7] ? [self descriptionForAgent:NO] : @"Drag to move";
-    CGFloat tw = [tag sizeWithAttributes:@{NSFontAttributeName : mono(13)}].width + 20;
-    CGFloat x = MIN(NSMinX(dst), NSMaxX(self.bounds) - tw - 10);
-    CGFloat y = NSMinY(dst) - 30;
-    if (y < NSMaxY(captureButton.frame) + 4)
-        y = NSMaxY(dst) + 30 < NSMinY(hint.frame) ? NSMaxY(dst) + 4 : NSMinY(dst) + 4;
-    fill(R(x, y, tw, 26), 5, 0xff8069);
-    centeredLabel(tag, P(x + tw / 2, y + 13), mono(13), 0x31090d);
+    if (!displaced)
+        drawMeasurement(@"Drag to move", r, dst, NO);
 }
 - (void)drawRect:(NSRect)dirty {
     CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
@@ -1080,7 +1120,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [[NSColor.whiteColor colorWithAlphaComponent:.10] setFill];
     NSBezierPath *grid = [NSBezierPath bezierPath];
     for (CGFloat x = NSMinX(field) + 14; x < w; x += 20)
-        for (CGFloat y = 50; y < NSMaxY(field) - 40; y += 20)
+        for (CGFloat y = 50; y < NSMaxY(field) - (photo ? 0 : 40); y += 20)
             [grid appendBezierPathWithRect:R(x, y, 1, 1)];
     [grid fill];
     if (!photo)
@@ -1108,7 +1148,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [shadow set];
     stroke(NSInsetRect(r, -.5, -.5), 1, 0x783543);
     [NSGraphicsContext restoreGraphicsState];
-    [self drawCapture:r moved:tool == Move handles:YES];
+    [self drawCapture:r moved:!self.showsOriginal handles:YES];
 }
 - (NSPoint)pixel:(NSEvent *)e {
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
@@ -1118,6 +1158,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 - (void)choose:(id)sender {
     [self finishCard:YES];
+    original = nil;
     tool = [sender tag];
     if (tool != Spacing && tool != Color)
         pixels = nil;
@@ -1153,7 +1194,9 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     }
 }
 - (void)toggleUnits {
-    copiedNote = nil;
+    for (Mark *m in marks)
+        if (m.tool == Spacing)
+            exported = NO;
     unit = unit == 1 ? 2 : 1;
     units.title = unit == 1 ? @"1×  px" : @"2×  pt";
     target.stringValue = @"";
@@ -1166,14 +1209,15 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     photo = image;
     pixels = nil;
     marks = saved.mutableCopy;
-    pending = nil;
+    pending = original = nil;
+    dragging = NO;
     [geo getBytes:box length:sizeof box];
     recognitionID++;
     [previewPanel close];
     [self message:nil];
 }
 - (void)checkpoint {
-    copiedNote = nil;
+    exported = NO;
     [[self.window.undoManager prepareWithInvocationTarget:self] restore:photo
                                                                   marks:marks.copy
                                                                geometry:[NSData dataWithBytes:box
@@ -1193,7 +1237,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         if (!interactive || m != original)
             [m draw:r scale:r.size.width / box[0] units:unit];
     if (interactive && draft.tool == Pin)
-        [draft draw:r scale:r.size.width / box[0] units:unit];
+        [draft drawPinLeader:r scale:r.size.width / box[0]];
     if (interactive && pending.tool != Text)
         [pending draw:r scale:r.size.width / box[0] units:unit];
     [NSGraphicsContext restoreGraphicsState];
@@ -1240,23 +1284,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         }
         [flow moveTo:p avoiding:image];
     }
-    if (!photo || writer)
-        return;
-    if (tool == Pin) {
-        NSPoint p = [self pixel:e];
-        CGFloat radius = 16 * box[0] / self.imageRect.size.width;
-        for (Mark *m in marks)
-            if (m.tool == Pin && hypot(m.a.x - p.x, m.a.y - p.y) < radius) {
-                NSString *msg = [m task:unit];
-                [self
-                    message:msg.length > 90 ? [[msg substringToIndex:90] stringByAppendingString:@"…"] : msg];
-                showingPin = YES;
-                return;
-            }
-        if (showingPin)
-            [self message:nil];
-    }
-    if (tool != Spacing || dragging)
+    if (!photo || writer || tool != Spacing || dragging)
         return;
     hover = [self pixel:e];
     [self probe:hover];
@@ -1268,17 +1296,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     CGFloat z = NSWidth(image) / box[0];
     draft.text = writer.string;
     CGFloat size = draft.textSize * z;
-    NSRect r;
-    if (draft.tool == Pin) {
-        size = 14;
-        CGFloat w = 300;
-        CGFloat x = NSMinX(image) + draft.a.x * z;
-        CGFloat y = NSMinY(image) + draft.a.y * z;
-        r = R(MIN(NSWidth(self.bounds) - w - 12, x + 20), MIN(NSHeight(self.bounds) - 160, y + 16), w, 84);
-    } else {
-        r = [draft card:image scale:z];
-    }
-    card.frame = r;
+    card.frame = [draft card:image scale:z];
     if (writer.font.pointSize != size)
         writer.font = font(size);
     NSRect inner = NSInsetRect(card.contentView.bounds, size / 2, size / 4);
@@ -1293,7 +1311,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [self layoutCard];
 }
 - (void)alignText:(NSSegmentedControl *)sender {
-    if (!writer || draft.tool != Text)
+    if (!writer)
         return;
     draft.alignment = [sender tagForSegment:sender.selectedSegment];
     writer.alignment = draft.alignment;
@@ -1301,45 +1319,36 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 - (void)editCard:(Mark *)mark {
     original = [marks containsObject:mark] ? mark : nil;
-    draft = [Mark new];
-    draft.tool = mark.tool;
-    draft.a = mark.a;
-    draft.number = mark.number;
-    draft.textSize = mark.textSize ?: 16 * box[0] / NSWidth(self.imageRect);
-    if (draft.tool == Text) {
-        if (original)
-            [textAlignment selectSegmentWithTag:original.alignment];
-        draft.alignment = [textAlignment tagForSegment:textAlignment.selectedSegment];
-    }
-    if (!draft.number && draft.tool == Pin) {
-        draft.number = 1;
-        for (Mark *other in marks)
-            if (other.tool == Pin)
-                draft.number++;
-    }
+    draft = mark.copy;
+    BOOL pin = mark.tool == Pin;
+    draft.textSize = mark.textSize ?: (pin ? 14 : 16) * box[0] / NSWidth(self.imageRect);
+    textAlignment.hidden = NO;
+    if (original)
+        [textAlignment selectSegmentWithTag:original.alignment];
+    draft.alignment = [textAlignment tagForSegment:textAlignment.selectedSegment];
     card = [NSBox new];
     card.boxType = NSBoxCustom;
     card.borderWidth = 0;
     card.contentViewMargins = NSZeroSize;
     card.cornerRadius = 6;
-    card.fillColor = draft.tool == Pin ? NSColor.textBackgroundColor : rgb(0xb5082b);
+    card.fillColor = rgb(0xb5082b);
     [self addSubview:card];
     writer = [[NSTextView alloc] initWithFrame:R(0, 0, 100, 24)];
     writer.richText = NO;
     writer.drawsBackground = NO;
     writer.textContainer.lineFragmentPadding = 0;
-    writer.textColor = draft.tool == Pin ? NSColor.textColor : NSColor.whiteColor;
+    writer.textColor = NSColor.whiteColor;
     writer.insertionPointColor = writer.textColor;
-    writer.string = mark.text ?: @"";
+    writer.string = mark.text ?: (pin ? @(mark.number).stringValue : @"");
     writer.alignment = draft.alignment;
     writer.delegate = self;
     [card.contentView addSubview:writer];
     [self layoutCard];
     [self.window makeFirstResponder:writer];
-    [writer setSelectedRange:NSMakeRange(writer.string.length, 0)];
-    [self message:draft.tool == Pin ? @"Describe the change. Only the pin number appears on the image. "
-                                      @"Return applies. Escape cancels."
-                                    : @"Shift-Return adds a line. Return applies. Escape cancels."];
+    [writer
+        setSelectedRange:pin ? NSMakeRange(0, writer.string.length) : NSMakeRange(writer.string.length, 0)];
+    [self message:pin ? @"Type a label or clear it to restore the number. Return applies. Escape cancels."
+                      : @"Shift-Return adds a line. Return applies. Escape cancels."];
 }
 - (void)textDidChange:(NSNotification *)n {
     [self layoutCard];
@@ -1368,8 +1377,17 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [card removeFromSuperview];
     card = nil;
     writer = nil;
-    if (apply && (![draft.text isEqual:original.text] || draft.alignment != original.alignment) &&
-        [draft.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
+    textAlignment.hidden = tool != Text;
+    BOOL pin = draft.tool == Pin;
+    NSString *trimmed =
+        [draft.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (pin && (!trimmed.length || [trimmed isEqual:@(draft.number).stringValue])) {
+        draft.text = nil;
+        draft.labelOffset = NSZeroPoint;
+    }
+    BOOL changed = ![(draft.text ?: @"") isEqual:(original.text ?: @"")] ||
+                   (draft.text.length && draft.alignment != original.alignment);
+    if (apply && changed && (pin || trimmed.length)) {
         [self checkpoint];
         if (original)
             marks[[marks indexOfObjectIdenticalTo:original]] = draft;
@@ -1383,7 +1401,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [flow stop];
     [self finishCard:YES];
     [self.window makeFirstResponder:self];
-    pending = nil;
+    pending = original = nil;
     NSPoint location = [self convertPoint:e.locationInWindow fromView:nil];
     if (!NSPointInRect(location, self.imageRect)) {
         [self.window performWindowDragWithEvent:e];
@@ -1393,12 +1411,10 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     dragging = NSPointInRect(start, R(0, 0, box[0], box[1]));
     if (!dragging)
         return;
-    if (tool == Text || tool == Pin) {
-        NSRect image = self.imageRect;
-        CGFloat z = NSWidth(image) / box[0];
+    if (tool == Text) {
+        CGFloat z = NSWidth(self.imageRect) / box[0];
         for (Mark *m in marks.reverseObjectEnumerator)
-            if (m.tool == tool && (tool == Text ? NSPointInRect(location, [m card:image scale:z])
-                                                : hypot(start.x - m.a.x, start.y - m.a.y) * z <= 15)) {
+            if (m.tool == Text && NSPointInRect(location, [m card:self.imageRect scale:z])) {
                 dragging = NO;
                 [self editCard:m];
                 return;
@@ -1420,10 +1436,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         [ask addButtonWithTitle:@"Cancel"];
         if (ask.runModal == NSAlertFirstButtonReturn) {
             [self checkpoint];
-            Mark *replacement = [Mark new];
-            replacement.a = last.a;
-            replacement.b = last.b;
-            replacement.tool = Spacing;
+            Mark *replacement = last.copy;
             replacement.target = f.doubleValue * unit;
             marks[marks.count - 1] = replacement;
             [self message:[@"Pinned  " stringByAppendingString:[replacement dimension:unit]]];
@@ -1442,13 +1455,34 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         NSString *hex =
             [NSString stringWithFormat:@"#%02lX%02lX%02lX", lround(c.redComponent * 255),
                                        lround(c.greenComponent * 255), lround(c.blueComponent * 255)];
-        [self copyText:hex];
-        [self message:[@"Copied " stringByAppendingString:hex]];
+        [self copyText:hex success:[@"Copied " stringByAppendingString:hex]];
         dragging = NO;
     } else {
         pending = [Mark new];
         pending.a = pending.b = start;
         pending.tool = tool;
+        if (tool == Pin) {
+            NSRect image = self.imageRect;
+            CGFloat z = NSWidth(image) / box[0];
+            pending.number = 1;
+            for (Mark *m in marks.reverseObjectEnumerator) {
+                if (m.tool != Pin)
+                    continue;
+                NSPoint center = [m pinCenter:image scale:z];
+                CGFloat radius = m.text.length ? MAX(8, m.textSize * z / 2) : pinRadius(image);
+                NSRect label = m.text.length ? [m card:image scale:z] : NSZeroRect;
+                draggingLabel = NSPointInRect(location, label);
+                if (draggingLabel || hypot(location.x - center.x, location.y - center.y) <= radius) {
+                    original = m;
+                    pending = m.copy;
+                    if (draggingLabel)
+                        offset = P((NSMidX(label) - center.x) / z, (NSMidY(label) - center.y) / z);
+                    break;
+                }
+                pending.number++;
+            }
+            self.needsDisplay = YES;
+        }
     }
 }
 - (void)mouseDragged:(NSEvent *)e {
@@ -1469,7 +1503,18 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
             return;
         pending.a = start;
         pending.b = fabs(dx) > fabs(dy) ? P(p.x, start.y) : P(start.x, p.y);
-    } else
+    } else if (tool == Pin && original) {
+        CGFloat dx = p.x - start.x, dy = p.y - start.y;
+        if (hypot(dx, dy) * NSWidth(self.imageRect) / box[0] < 2)
+            return;
+        if (draggingLabel)
+            pending.labelOffset = P(offset.x + dx, offset.y + dy);
+        else
+            pending.a =
+                P(MAX(0, MIN(box[0] - 1, original.a.x + dx)), MAX(0, MIN(box[1] - 1, original.a.y + dy)));
+    } else if (tool == Pin)
+        pending.a = p;
+    else
         pending.b = p;
     [self message:nil];
 }
@@ -1522,8 +1567,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                 return;
             }
             if (text.length) {
-                [self copyText:text];
-                [self message:@"Copied recognized text."];
+                [self copyText:text success:@"Copied recognized text."];
             } else
                 [self message:@"No text found."];
         });
@@ -1539,13 +1583,23 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     if (!m)
         return;
     NSRect area = between(m.a, m.b);
-    if (tool == Pin || tool == Text) {
+    if (tool == Pin && original) {
+        if (NSEqualPoints(m.a, original.a) && NSEqualPoints(m.labelOffset, original.labelOffset)) {
+            [self editCard:original];
+        } else {
+            [self checkpoint];
+            marks[[marks indexOfObjectIdenticalTo:original]] = m;
+            original = nil;
+        }
+        return;
+    }
+    if (tool == Text) {
         [self editCard:m];
         return;
     } else if (tool == Arrow || tool == Spacing) {
         if (!m.length)
             return;
-    } else if (NSIsEmptyRect(area))
+    } else if (tool != Pin && NSIsEmptyRect(area))
         return;
     if (tool == OCR || tool == Redact || tool == Crop) {
         NSImage *img = [self renderRegion:tool == Redact ? R(0, 0, box[0], box[1]) : area
@@ -1570,7 +1624,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
             [marks removeAllObjects];
             [self reset];
         } else
-            [self message:@"Covered in the source and all exports. Review your notes before sharing."];
+            [self message:@"Covered in the source and all exports. Check your labels before you share."];
         return;
     }
     [self checkpoint];
@@ -1618,7 +1672,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [super keyDown:e];
 }
 - (void)copy:(id)sender {
-    [self copyPlain];
+    [self copyImage];
 }
 - (void)paste:(id)sender {
     [self pasteImage];
@@ -1763,58 +1817,34 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     });
 }
 - (NSData *)png {
-    return [self.sheet representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-}
-- (NSData *)plain {
     return [self.annotated representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
-- (BOOL)write:(NSPasteboard *)pb image:(NSData *)image text:(NSString *)text {
-    NSPasteboardItem *item = [NSPasteboardItem new];
-    if ((!image.length && !text.length) || (image && ![item setData:image forType:NSPasteboardTypePNG]) ||
-        (text && ![item setString:text forType:NSPasteboardTypeString]))
-        return NO;
-    [pb prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
-    return [pb writeObjects:@[ item ]];
-}
-- (void)copyPlain {
-    [self finishCard:YES];
-    [self message:[self write:NSPasteboard.generalPasteboard image:self.png text:nil]
-                      ? @"Copied the image."
-                      : @"Could not copy the image."];
-}
-- (void)copyImage {
+- (BOOL)copyImageToPasteboard:(NSPasteboard *)pasteboard {
     [self finishCard:YES];
     NSData *image = self.png;
-    BOOL copied = image && [self write:NSPasteboard.generalPasteboard image:image text:self.prompt];
-    if (copied) {
-        copiedNote = note.stringValue.copy;
+    if (!image.length)
+        return NO;
+    [pasteboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    if (![pasteboard setData:image forType:NSPasteboardTypePNG])
+        return NO;
+    exported = YES;
+    return YES;
+}
+- (void)copyImage {
+    BOOL copied = [self copyImageToPasteboard:NSPasteboard.generalPasteboard];
+    if (copied)
         [sidebarEye play];
-    }
-    NSString *fallback =
-        promptShortcut.length
-            ? [NSString stringWithFormat:@"press %@ in your chat to copy the prompt, then paste again.",
-                                         promptShortcut]
-            : @"use Copy Prompt in the menu bar, then paste again.";
-    [self message:copied ? [@"Copied both. If you see only the image, " stringByAppendingString:fallback]
-                         : @"Could not copy both."];
+    [self message:copied ? @"Copied the image." : @"Could not copy the image."];
 }
-- (void)copyPrompt {
-    if (!photo || NSApp.modalWindow) {
-        NSBeep();
-        return;
-    }
-    [self finishCard:YES];
-    [self copyText:self.prompt];
-}
-- (void)copyText:(NSString *)text {
-    BOOL ok = [self write:NSPasteboard.generalPasteboard image:nil text:text];
-    if (!ok)
-        NSBeep();
-    [self message:ok ? @"Copied text." : @"Could not copy text."];
+- (void)copyText:(NSString *)text success:(NSString *)message {
+    NSPasteboard *pasteboard = NSPasteboard.generalPasteboard;
+    [pasteboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    BOOL copied = [pasteboard setString:text forType:NSPasteboardTypeString];
+    [self message:copied ? message : @"Could not copy text."];
 }
 - (void)preview {
     [self finishCard:YES];
-    NSBitmapImageRep *rep = self.sheet;
+    NSBitmapImageRep *rep = self.annotated;
     if (!rep) {
         [self message:@"Cannot preview this image."];
         return;
@@ -1827,33 +1857,18 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 - (NSPanel *)previewForImage:(NSBitmapImageRep *)rep {
     CGFloat zoom = MIN(1, 830. / rep.pixelsWide);
-    CGFloat topInset = 36, promptHeight = 120, bottomInset = promptHeight + 10;
+    CGFloat topInset = 36, bottomInset = 10;
     CGFloat height = MAX(240, MIN(700, ceil(zoom * rep.pixelsHigh) + topInset + bottomInset));
     NSPanel *p = [[NSPanel alloc] initWithContentRect:R(0, 0, 850, height)
                                             styleMask:baseWindowStyle | NSWindowStyleMaskResizable
                                               backing:NSBackingStoreBuffered
                                                 defer:NO];
-    styleWindow(p, @"Image & Prompt");
+    styleWindow(p, @"Preview");
     p.releasedWhenClosed = NO;
     p.contentMinSize = NSMakeSize(400, 240);
     NSScrollView *scroll =
         [[NSScrollView alloc] initWithFrame:R(10, bottomInset, 830, height - topInset - bottomInset)];
     scroll.drawsBackground = NO;
-    NSScrollView *prompt = [[NSScrollView alloc] initWithFrame:R(0, 0, 850, promptHeight)];
-    prompt.autoresizingMask = NSViewWidthSizable;
-    prompt.hasVerticalScroller = YES;
-    prompt.autohidesScrollers = YES;
-    prompt.drawsBackground = NO;
-    NSTextView *text = [[NSTextView alloc] initWithFrame:prompt.bounds];
-    text.autoresizingMask = NSViewWidthSizable;
-    text.textContainerInset = NSMakeSize(10, 8);
-    text.textContainer.lineFragmentPadding = 0;
-    text.font = font(13);
-    text.drawsBackground = NO;
-    text.string = self.prompt;
-    text.editable = NO;
-    prompt.documentView = text;
-    [p.contentView addSubview:prompt];
     scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     scroll.autohidesScrollers = YES;
     scroll.hasVerticalScroller = YES;
@@ -1878,15 +1893,20 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSSavePanel *panel = NSSavePanel.savePanel;
     panel.allowedContentTypes = @[ UTTypePNG ];
     panel.nameFieldStringValue = @"Bloodshot.png";
-    NSButton *ai = [NSButton checkboxWithTitle:@"Include original and proposed images" target:nil action:nil];
-    ai.state = NSControlStateValueOn;
+    NSButton *comparison = [NSButton checkboxWithTitle:@"Include original and proposed images"
+                                                target:nil
+                                                action:nil];
     if (box[6] || box[7])
-        panel.accessoryView = ai;
-    if ([panel runModal] == NSModalResponseOK)
-        [self message:[(ai.state == NSControlStateValueOn ? self.png : self.plain) writeToURL:panel.URL
-                                                                                   atomically:YES]
-                          ? @"Saved PNG."
-                          : @"Could not save PNG."];
+        panel.accessoryView = comparison;
+    if ([panel runModal] != NSModalResponseOK)
+        return;
+    NSData *png = comparison.state == NSControlStateValueOn
+                      ? [self.sheet representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+                      : self.png;
+    BOOL saved = [png writeToURL:panel.URL atomically:YES];
+    if (saved)
+        exported = YES;
+    [self message:saved ? @"Saved PNG." : @"Could not save PNG."];
 }
 - (void)dragFrom:(NSPoint)a to:(NSPoint)b {
     NSRect rect = self.imageRect;
@@ -1914,6 +1934,51 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
             [self mouseUp:event];
     }
 }
+- (void)smokePinLabel {
+    NSPoint anchor = P(850, 150);
+    [self dragFrom:anchor to:anchor];
+    NSData *numbered = self.png;
+    [self dragFrom:anchor to:anchor];
+    NSCAssert(writer && [writer.string isEqual:@"2"] && writer.selectedRange.length == 1,
+              @"clicking the same pin should select its number");
+    [writer insertText:@"Round this" replacementRange:writer.selectedRange];
+    [self finishCard:YES];
+    NSCAssert(marks.count == 4 && [marks.lastObject.text isEqual:@"Round this"] &&
+                  ![self.png isEqual:numbered],
+              @"pin label did not reach the image");
+
+    NSRect image = self.imageRect;
+    CGFloat z = NSWidth(image) / box[0];
+    NSRect label = [marks.lastObject card:image scale:z];
+    NSPoint center =
+        P(round((NSMidX(label) - NSMinX(image)) / z), round((NSMidY(label) - NSMinY(image)) / z));
+    NSPoint destination = P(955, 108);
+    [self dragFrom:center to:destination];
+    Mark *pin = marks.lastObject;
+    NSCAssert(marks.count == 4 && NSEqualPoints(pin.a, anchor) &&
+                  !NSEqualPoints(pin.labelOffset, NSZeroPoint),
+              @"dragging a label must leave its anchor in place");
+    [self dragFrom:destination to:destination];
+    NSCAssert(writer && writer.selectedRange.length == writer.string.length, @"click label to replace");
+    [writer insertText:@"Match this radius" replacementRange:writer.selectedRange];
+    NSCAssert(NSContainsRect(image, card.frame) && [draft.text isEqual:@"Match this radius"],
+              @"live pin editor must follow the label");
+    [self finishCard:YES];
+    pin = marks.lastObject;
+    NSCAssert([pin.text isEqual:@"Match this radius"] && NSEqualPoints(pin.a, anchor) && pin.number == 2,
+              @"replacement changed the pin identity");
+    [self dragFrom:anchor to:P(1098, 2)];
+    label = [marks.lastObject card:image scale:z];
+    NSCAssert(NSContainsRect(image, label) && NSMaxX(label) < NSMaxX(image) - 5 &&
+                  [marks.lastObject.text isEqual:pin.text],
+              @"edge pin must keep the label on the image");
+    [self dragFrom:P(1098, 2) to:anchor];
+    [self dragFrom:destination to:destination];
+    [writer insertText:@"Discard" replacementRange:writer.selectedRange];
+    [self finishCard:NO];
+    NSCAssert([marks.lastObject.text isEqual:pin.text] && NSEqualPoints(marks.lastObject.a, anchor),
+              @"cancel changed the pin");
+}
 - (void)smoke {
     NSCAssert([captureArguments(FullScreen, @"x") containsObject:@"-m"] &&
                   [captureArguments(WindowCapture, @"x") containsObject:@"-W"] &&
@@ -1923,6 +1988,11 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert([NSImage imageNamed:@"Status"] && [NSBundle.mainBundle imageForResource:@"Bloodshot.icns"],
               @"missing icon resources");
     NSCAssert(!photo && controls.hidden && !welcome.hidden, @"normal launch must not load a sample");
+    NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
+    [pb setString:@"Previous clipboard item" forType:NSPasteboardTypeString];
+    NSCAssert(![self copyImageToPasteboard:pb] &&
+                  [[pb stringForType:NSPasteboardTypeString] isEqual:@"Previous clipboard item"],
+              @"an empty editor must leave the clipboard alone");
     [self showLoginOffer:YES];
     for (Shortcut i = FullScreen; i <= WindowCapture; i++)
         [self setShortcutHint:[NSString stringWithFormat:@"⇧⌘%ld", (long)i + 1] forMode:i];
@@ -1975,6 +2045,13 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                   NSMaxY(sidebarTitle.frame) < NSMinY(tools.firstObject.frame) &&
                   NSMaxY(tools.lastObject.frame) < NSHeight(self.bounds) - 59,
               @"sidebar overlaps other controls at minimum size");
+    NSMenuItem *copy = [[NSApp.mainMenu itemWithTitle:@"Edit"].submenu itemWithTitle:@"Copy"];
+    NSCAssert(copy.action == @selector(copy:) && [copy.keyEquivalent isEqual:@"c"] && !copy.target &&
+                  copyButton.action == @selector(copyImage) && copyButton.target == self &&
+                  NSMinX(copyButton.frame) > NSMaxX(hint.frame) &&
+                  NSMaxY(self.imageRect) < NSMinY(hint.frame) &&
+                  NSContainsRect(self.bounds, copyButton.frame),
+              @"copy action or footer layout");
     [self dragFrom:P(300, 50) to:P(385, 50)];
     NSCAssert(undoButton.enabled && marks.count == 1, @"image drag did not create an edit");
     [self undoEdit];
@@ -1993,14 +2070,24 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     }
     [self choose:tools[Move]];
     [self dragFrom:P(150, 55) to:P(194, 55)];
-    NSCAssert([self.prompt containsString:@"44 px right"], @"wrong offset");
-    note.stringValue = @"Give the logo more room.";
+    NSCAssert([self.offsetLabel isEqual:@"44 px →"], @"wrong offset");
+    NSBitmapImageRep *proposal = [NSBitmapImageRep imageRepWithData:self.png];
+    NSCAssert(proposal.pixelsWide == box[0] && proposal.pixelsHigh == box[1] &&
+                  [proposal colorAtX:250 y:123].redComponent > .95,
+              @"the move must include its distance on one source-size image");
+    NSCAssert([self.png writeToFile:@"build/move.png" atomically:YES], @"move write failed");
+    [self choose:tools[Pin]];
+    NSCAssert(!self.showsOriginal, @"pins must appear on the proposed image");
+    [self choose:tools[Redact]];
+    NSCAssert(self.showsOriginal, @"redaction must target original pixels");
+    [self choose:tools[Move]];
     NSBitmapImageRep *result = self.sheet;
-    NSCAssert(result.pixelsHigh > 600, @"missing comparison");
-    NSCAssert([self.png writeToFile:@"build/sheet.png" atomically:YES], @"PNG write failed");
-    note.stringValue = @"Increase the gap before the logo to 44 px. Keep the title in place.";
-    NSCAssert([self.png isEqualToData:[NSData dataWithContentsOfFile:@"build/sheet.png"]],
-              @"prompt leaked into comparison");
+    NSCAssert(result.pixelsHigh == 676, @"missing comparison");
+    NSCAssert([[result representationUsingType:NSBitmapImageFileTypePNG
+                                    properties:@{}] writeToFile:@"build/sheet.png" atomically:YES],
+              @"comparison write failed");
+    bs_move(box, 8, -23, -10, false);
+    NSCAssert([self.offsetLabel isEqual:@"23 px ←  10 px ↑"], @"diagonal offset");
     [self reset];
     [self choose:tools[Spacing]];
     target.stringValue = @"44";
@@ -2008,49 +2095,54 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     Mark *gap = marks.lastObject;
 
     NSCAssert(gap && !gap.vertical && gap.a.x == 112 && gap.b.x > 130 && gap.b.x < 150, @"bad measured gap");
-    NSCAssert([self.prompt containsString:@"→ 44 px"], @"missing target");
+    NSCAssert([[gap dimension:unit] isEqual:@"21 → 44 px"], @"missing target");
     [self dragFrom:P(457, 95) to:P(457, 145)];
     NSCAssert(marks.lastObject.vertical && marks.lastObject.length == 50, @"wrong vertical ruler");
     [self toggleUnits];
-    NSCAssert([self.prompt containsString:@"25 pt"], @"Retina conversion");
+    NSCAssert([[marks.lastObject dimension:unit] isEqual:@"25 pt"], @"Retina conversion");
     [self toggleUnits];
-    Mark *pin = [Mark new];
-    pin.tool = Pin;
-    pin.number = 1;
-    pin.a = P(492, 62);
-    pin.text = @"Keep the breadcrumb aligned.";
-    [marks addObject:pin];
-    NSCAssert([self.prompt containsString:@"#1 at (492, 62)"], @"missing pin");
-    NSCAssert([self.png writeToFile:@"build/spacing.png" atomically:YES], @"spacing write failed");
-    NSData *export = self.png;
-    pin.text = @"Changed request";
-    NSCAssert([self.png isEqual:export] && self.sheet.pixelsHigh == 300, @"prompt in image");
-    NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
-    NSCAssert([self write:pb image:export text:self.prompt] && pb.pasteboardItems.count == 1 &&
-                  [[pb dataForType:NSPasteboardTypePNG] isEqual:export] &&
-                  [[pb stringForType:NSPasteboardTypeString] isEqual:self.prompt],
-              @"combined copy");
-    NSCAssert([self write:pb image:nil text:self.prompt] && ![pb dataForType:NSPasteboardTypePNG],
-              @"prompt only");
-    NSCAssert([self write:pb image:export text:nil] && ![pb stringForType:NSPasteboardTypeString],
-              @"image only");
+    [self choose:tools[Pin]];
+    [self dragFrom:P(492, 62) to:P(492, 62)];
+    NSCAssert(marks.count == 3 && marks.lastObject.number == 1 && !writer && !card &&
+                  self.window.firstResponder == self,
+              @"one click must add a numbered pin");
+    [self smokePinLabel];
+    [self choose:tools[Spacing]];
+    NSData *image = self.png;
+    NSCAssert([image writeToFile:@"build/spacing.png" atomically:YES], @"spacing write failed");
+    NSCAssert(self.hasUnsavedChanges && [self copyImageToPasteboard:pb] && !self.hasUnsavedChanges,
+              @"copy did not acknowledge edits");
+    NSCAssert(pb.pasteboardItems.count == 1 &&
+                  [pb.pasteboardItems.firstObject.types isEqual:@[ NSPasteboardTypePNG ]] &&
+                  [[pb dataForType:NSPasteboardTypePNG] isEqual:image] &&
+                  ![pb stringForType:NSPasteboardTypeString] && [[NSImage alloc] initWithPasteboard:pb],
+              @"copy must write a single readable PNG");
     [pb releaseGlobally];
     saveSnapshot(self.window, @"build/editor.png");
-    NSPanel *preview = [self previewForImage:self.sheet];
+    NSPanel *preview = [self previewForImage:self.annotated];
     [preview.contentView layoutSubtreeIfNeeded];
     NSScrollView *imageScroll = preview.contentView.subviews.lastObject;
-    NSCAssert(
-        NSContainsRect(NSInsetRect(imageScroll.documentVisibleRect, -1, -1), imageScroll.documentView.bounds),
-        @"preview clips the sample image");
+    NSCAssert(preview.contentView.subviews.count == 1 &&
+                  [imageScroll.documentView isKindOfClass:NSImageView.class] &&
+                  NSContainsRect(NSInsetRect(imageScroll.documentVisibleRect, -1, -1),
+                                 imageScroll.documentView.bounds),
+              @"preview clips the sample image");
     NSCAssert(fabs(imageScroll.magnification * box[0] - NSWidth(imageScroll.frame)) < 1,
               @"preview left a gap beside a short, wide image");
     [preview close];
+    [self choose:tools[Pin]];
+    [self dragFrom:P(850, 150) to:P(850, 150)];
+    writer.string = @"";
+    [self finishCard:YES];
+    NSCAssert(marks.lastObject.number == 2 && !marks.lastObject.text && self.hasUnsavedChanges,
+              @"clearing the label must restore the number");
     [self choose:tools[Redact]];
     [self dragFrom:P(20, 150) to:P(320, 270)];
+    NSCAssert(self.hasUnsavedChanges, @"the first edit after copy must be protected");
     [self choose:tools[Move]];
     [self dragFrom:P(20, 150) to:P(320, 270)];
     [self dragFrom:P(60, 200) to:P(420, 200)];
-    NSBitmapImageRep *plain = [NSBitmapImageRep imageRepWithData:self.plain];
+    NSBitmapImageRep *plain = [NSBitmapImageRep imageRepWithData:self.png];
     NSCAssert([plain colorAtX:450 y:210].redComponent < .01, @"moved redaction leaked");
     NSBitmapImageRep *both = self.sheet;
     NSCAssert([both colorAtX:125 y:248].redComponent < .01 && [both colorAtX:462 y:620].redComponent < .01,
@@ -2061,7 +2153,6 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [self undoEdit];
     NSCAssert(box[0] == 1100, @"undo failed");
     [self.window.undoManager removeAllActions];
-    note.stringValue = @"";
     [self loadImage:[[NSImage alloc] initWithContentsOfFile:@"build/spacing.png"]];
     NSCAssert(box[0] == 1100 && marks.count == 0 && NSIsEmptyRect(self.source), @"import failed");
     NSCAssert(!self.window.undoManager.canUndo, @"undo crossed captures");
@@ -2069,7 +2160,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [self dragFrom:P(454, 65) to:P(357, 65)];
     [self choose:tools[Frame]];
     [self dragFrom:P(26, 158) to:P(211, 261)];
-    NSCAssert(marks.count == 2 && self.plain.length > 0, @"annotation export failed");
+    NSCAssert(marks.count == 2 && self.png.length > 0, @"annotation export failed");
     [self choose:tools[Text]];
     [self dragFrom:P(245, 180) to:P(245, 180)];
     [writer insertText:@"Align the folder name\nand size" replacementRange:NSMakeRange(NSNotFound, 0)];
@@ -2101,20 +2192,39 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert([marks.lastObject.text isEqual:@"Native label"], @"cancel modified text");
     [self choose:tools[Pin]];
     [self dragFrom:P(800, 60) to:P(800, 60)];
-    writer.string = @"First request";
-    [self finishCard:YES];
+    [self dragFrom:P(920, 60) to:P(920, 60)];
+    NSCAssert(marks.lastObject.number == 2 && !writer, @"pins must increment without text entry");
+    NSUInteger count = marks.count;
+    [self dragFrom:P(800, 60) to:P(750, 105)];
+    NSCAssert(marks.count == count && marks[count - 2].number == 1 &&
+                  NSEqualPoints(marks[count - 2].a, P(750, 105)),
+              @"drag must move the same pin");
     NSData *withPin = self.png;
-    [self dragFrom:P(800, 60) to:P(800, 60)];
-    writer.string = @"Second request";
-    [self finishCard:YES];
-    NSCAssert([self.prompt containsString:@"Second request"] &&
-                  ![self.prompt containsString:@"First request"] && [self.png isEqual:withPin],
-              @"inline pin text changed the image");
-    NSString *beforeClose = self.prompt;
+    // The smoke test runs in one event. Give the next click its own undo group.
+    if (self.window.undoManager.groupingLevel)
+        [self.window.undoManager endUndoGrouping];
+    [self.window.undoManager beginUndoGrouping];
+    [self dragFrom:P(1, 1) to:P(1, 1)];
+    [self.window.undoManager endUndoGrouping];
+    NSCAssert(marks.lastObject.number == 3 && [self.annotated colorAtX:10 y:16].redComponent > .6,
+              @"edge pin must stay inside the image");
+    [self undoEdit];
+    NSCAssert([self.png isEqual:withPin], @"undo must remove only the last pin");
+    [self.window.undoManager beginUndoGrouping];
+    [self dragFrom:P(920, 60) to:P(920, 60)];
+    [writer insertText:@"Align here" replacementRange:writer.selectedRange];
+    [self textView:writer doCommandBySelector:@selector(insertNewline:)];
+    [self.window.undoManager endUndoGrouping];
+    NSCAssert(!writer && [marks.lastObject.text isEqual:@"Align here"], @"Return must apply the label");
+    [self undoEdit];
+    NSCAssert([self.png isEqual:withPin], @"undo must restore the numbered pin");
+    [self redo:nil];
+    NSCAssert([marks.lastObject.text isEqual:@"Align here"], @"redo must restore the pin label");
+    [self undoEdit];
     NSCAssert(self.pixelData && self.hasUnsavedChanges, @"missing ruler cache or edits");
     [self suspend];
-    NSCAssert(!pixels && !flow && [self.png isEqual:withPin] && [self.prompt isEqual:beforeClose] &&
-                  self.hasUnsavedChanges && self.window.undoManager.canUndo,
+    NSCAssert(!pixels && !flow && [self.png isEqual:withPin] && self.hasUnsavedChanges &&
+                  self.window.undoManager.canUndo,
               @"closing the editor must release caches but retain pending edits and undo");
 }
 @end
@@ -2143,7 +2253,7 @@ static NSString *const dismissedLoginKey = @"DismissedLoginOffer";
     Editor *editor;
     NSStatusItem *statusItem;
     NSMenu *fileMenu, *tray;
-    NSMenuItem *trayPrompt, *trayAnimations, *trayLogin;
+    NSMenuItem *trayAnimations, *trayLogin;
     NSSwitch *loginSwitch;
     NSTextField *loginHint, *screenHint;
     NSButton *reviewLogin, *reviewScreen, *revealApp;
@@ -2176,10 +2286,7 @@ static OSStatus shortcut(EventHandlerCallRef handler, EventRef event, void *data
         key.signature != 'BShT' || key.id >= ShortcutCount)
         return eventNotHandledErr;
     Editor *editor = (__bridge Editor *)data;
-    if (key.id == Prompt)
-        [editor copyPrompt];
-    else
-        [editor captureMode:key.id];
+    [editor captureMode:key.id];
     return noErr;
 }
 
@@ -2388,9 +2495,7 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
             combo = @"(unavailable)";
         }
         NSArray *items =
-            i == Prompt
-                ? @[ trayPrompt ]
-                : @[ [tray itemAtIndex:i], [fileMenu itemAtIndex:i], [editor.captureMenu itemAtIndex:i] ];
+            @[ [tray itemAtIndex:i], [fileMenu itemAtIndex:i], [editor.captureMenu itemAtIndex:i] ];
         for (NSMenuItem *item in items) {
             item.title = !hotKeys[i] && keyIndex[i]
                              ? [shortcutNames()[i] stringByAppendingString:@" (unavailable)"]
@@ -2398,10 +2503,7 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
             item.keyEquivalent = hotKeys[i] ? [keyChoices()[keyIndex[i]] lowercaseString] : @"";
             item.keyEquivalentModifierMask = menuModifiers(modifiers[modIndex[i]]);
         }
-        if (i == Prompt)
-            [editor setPromptShortcut:hotKeys[i] ? combo : @""];
-        else
-            [editor setShortcutHint:hotKeys[i] ? combo : @"" forMode:i];
+        [editor setShortcutHint:hotKeys[i] ? combo : @"" forMode:i];
         [letters[i] selectItemAtIndex:keyIndex[i]];
         [mods[i] selectItemAtIndex:modIndex[i]];
     }
@@ -2517,7 +2619,7 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
     previewPulse = playPulse(settings.contentView, previewEye.frame, previewPulse);
 }
 - (void)buildSettings {
-    settings = [[NSPanel alloc] initWithContentRect:R(0, 0, 460, 676)
+    settings = [[NSPanel alloc] initWithContentRect:R(0, 0, 460, 637)
                                           styleMask:baseWindowStyle
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
@@ -2526,27 +2628,27 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
     settings.releasedWhenClosed = NO;
     NSView *body = settings.contentView;
     body.wantsLayer = YES;
-    settingsHeading(body, @"Open at Login", 612);
-    loginSwitch = [[NSSwitch alloc] initWithFrame:R(390, 610, 46, 26)];
+    settingsHeading(body, @"Open at Login", 573);
+    loginSwitch = [[NSSwitch alloc] initWithFrame:R(390, 571, 46, 26)];
     loginSwitch.accessibilityLabel = @"Open at Login";
     loginSwitch.target = self;
     loginSwitch.action = @selector(toggleLogin:);
     [body addSubview:loginSwitch];
     reviewLogin = [NSButton buttonWithTitle:@"Login Items…" target:self action:@selector(reviewLoginItems)];
-    reviewLogin.frame = R(312, 608, 124, 28);
+    reviewLogin.frame = R(312, 569, 124, 28);
     [body addSubview:reviewLogin];
     loginHint = [NSTextField labelWithString:@""];
-    loginHint.frame = R(24, 589, 412, 18);
-    settingsHeading(body, @"Screen Recording", 551);
+    loginHint.frame = R(24, 550, 412, 18);
+    settingsHeading(body, @"Screen Recording", 512);
     reviewScreen = [NSButton buttonWithTitle:@"Set Up Access…" target:self action:@selector(showAccessGuide)];
-    reviewScreen.frame = R(298, 548, 138, 28);
+    reviewScreen.frame = R(298, 509, 138, 28);
     [body addSubview:reviewScreen];
     revealApp = [NSButton buttonWithTitle:@"Show App" target:self action:@selector(showAppInFinder)];
-    revealApp.frame = R(195, 548, 94, 28);
+    revealApp.frame = R(195, 509, 94, 28);
     revealApp.toolTip = @"Reveal this copy of Bloodshot in Finder";
     [body addSubview:revealApp];
     screenHint = [NSTextField wrappingLabelWithString:@""];
-    screenHint.frame = R(24, 514, 412, 34);
+    screenHint.frame = R(24, 475, 412, 34);
     for (NSTextField *field in @[ loginHint, screenHint ]) {
         field.font = [NSFont systemFontOfSize:12];
         field.textColor = NSColor.secondaryLabelColor;
@@ -2554,11 +2656,11 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
     }
     NSBox *rule = [NSBox new];
     rule.boxType = NSBoxSeparator;
-    rule.frame = R(24, 510, 412, 1);
+    rule.frame = R(24, 471, 412, 1);
     [body addSubview:rule];
-    settingsHeading(body, @"Global Shortcuts", 480);
+    settingsHeading(body, @"Global Shortcuts", 441);
     for (int i = 0; i < ShortcutCount; i++) {
-        CGFloat y = 436 - i * 39;
+        CGFloat y = 397 - i * 39;
         NSTextField *name = [NSTextField labelWithString:shortcutNames()[i]];
         CGFloat labelHeight = name.intrinsicContentSize.height;
         name.frame = R(24, y + round((30 - labelHeight) / 2), 172, labelHeight);
@@ -2661,7 +2763,7 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
     }
     add(fileMenu, @"Open…", editor, @selector(openFile), @"o");
     add(fileMenu, @"Save PNG…", editor, @selector(save), @"s");
-    add(fileMenu, @"Preview Image and Prompt", editor, @selector(preview), @"p");
+    add(fileMenu, @"Preview Image", editor, @selector(preview), @"p");
     add(fileMenu, @"Close", nil, @selector(performClose:), @"w");
     NSMenu *edit = submenu(menu, @"Edit");
     add(edit, @"Undo", nil, @selector(undo:), @"z");
@@ -2671,11 +2773,6 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
     add(edit, @"Copy", nil, @selector(copy:), @"c");
     add(edit, @"Paste", nil, @selector(paste:), @"v");
     add(edit, @"Select All", nil, @selector(selectAll:), @"a");
-    [edit addItem:NSMenuItem.separatorItem];
-    add(edit, @"Copy Image and Prompt", editor, @selector(copyImage), @"\r");
-    add(edit, @"Copy Image", editor, @selector(copyPlain), @"c").keyEquivalentModifierMask =
-        NSEventModifierFlagOption | NSEventModifierFlagCommand;
-    add(edit, @"Copy Prompt", editor, @selector(copyPrompt), @"C");
     NSMenu *tools = submenu(menu, @"Tools");
     for (NSUInteger i = 0; i < names().count; i++) {
         NSMenuItem *item = add(tools, names()[i], editor, @selector(choose:), keys()[i]);
@@ -2692,9 +2789,7 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
     add(tray, @"Show Editor", editor, @selector(show), @"");
     add(tray, @"Open Image…", editor, @selector(openFile), @"");
     add(tray, @"Paste Image", editor, @selector(pasteImage), @"");
-    [tray addItem:NSMenuItem.separatorItem];
-    trayPrompt = add(tray, @"Copy Prompt", editor, @selector(copyPrompt), @"");
-    add(tray, @"Copy Image", editor, @selector(copyPlain), @"");
+    add(tray, @"Copy Image", editor, @selector(copyImage), @"");
     [tray addItem:NSMenuItem.separatorItem];
     trayLogin = add(tray, @"Open at Login", self, @selector(toggleLogin:), @"");
     trayAnimations = add(tray, @"Animations", self, @selector(changeMotion:), @"");
@@ -2749,6 +2844,10 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
         }
     }
     [self buildSettings];
+    NSCAssert(ShortcutCount == 3 && shortcutNames().count == ShortcutCount &&
+                  [tray itemWithTitle:@"Copy Image"].action == @selector(copyImage) &&
+                  NSMinY(letters[WindowCapture].frame) > NSMaxY(warning.frame),
+              @"capture shortcuts and copy");
     [self displayLoginStatus:SMAppServiceStatusEnabled];
     NSCAssert(trayLogin.state && loginSwitch.state && reviewLogin.hidden, @"login on");
     [self displayLoginStatus:SMAppServiceStatusRequiresApproval];
@@ -2809,6 +2908,8 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
             [self prepareEditor];
             [BloodFlow smoke];
             [editor smoke];
+            NSCAssert(NSApp.activationPolicy == NSApplicationActivationPolicyAccessory && !statusItem,
+                      @"tests must stay out of the Dock and menu bar");
         } @catch (NSException *exception) {
             fprintf(stderr, "%s\n", exception.reason.UTF8String);
             exit(1);
@@ -2828,8 +2929,8 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
     handlerReady = InstallApplicationEventHandler(shortcut, 1, &spec, (__bridge void *)editor, NULL) == noErr;
     for (int i = 0; i < ShortcutCount; i++) {
         NSArray *saved = [NSUserDefaults.standardUserDefaults arrayForKey:shortcutNames()[i]];
-        NSString *defaultKey = i == Prompt ? @"P" : @(i + 1).stringValue;
-        NSString *defaultMods = i == Prompt ? @"⌃⌥⌘" : @"⇧⌘";
+        NSString *defaultKey = @(i + 1).stringValue;
+        NSString *defaultMods = @"⇧⌘";
         BOOL valid = saved.count == 2 && [keyChoices() containsObject:saved[0]] &&
                      [modChoices() containsObject:saved[1]];
         keyIndex[i] = [keyChoices() indexOfObject:valid ? saved[0] : defaultKey];

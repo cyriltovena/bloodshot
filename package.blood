@@ -1,5 +1,5 @@
 Package {
     name: "bloodshot"
     toolchain: "0.0.20"
-    ffi: Ffi { symbols: ["bs_gap", "bs_axis", "bs_select", "bs_move", "bs_describe"] }
+    ffi: Ffi { symbols: ["bs_gap", "bs_axis", "bs_select", "bs_move"] }
 }
