@@ -14,14 +14,18 @@ stage=$(mktemp -d 'dist/.bloodshot.XXXXXXXX')
 trap 'rm -rf "$stage"' EXIT
 app="$stage/$name/Bloodshot.app"
 exe="$app/Contents/MacOS/Bloodshot"
+lib="$app/Contents/Frameworks/libBloodshot.dylib"
 
 make -B BUNDLE="$app" SIGN_IDENTITY=- test
 cp -X LICENSE "$stage/$name/"
 plutil -lint "$app/Contents/Info.plist"
-test "$(lipo -archs "$exe")" = arm64
+for binary in "$exe" "$lib"; do
+    test "$(lipo -archs "$binary")" = arm64
+    test "$(xcrun vtool -show-build "$binary" | awk '/minos/ {print $2}')" = "$minimum"
+    codesign -dv "$binary" 2>&1 | grep -q '^Signature=adhoc$'
+done
+otool -L "$exe" | grep -Fq '@rpath/libBloodshot.dylib'
 test "$("$exe" --version)" = "Bloodshot $version"
-test "$(xcrun vtool -show-build "$exe" | awk '/minos/ {print $2}')" = "$minimum"
-codesign -dv "$app" 2>&1 | grep -q '^Signature=adhoc$'
 codesign --verify --deep --strict "$app"
 
 # Keep local account names, Finder metadata and build times out of the archive.

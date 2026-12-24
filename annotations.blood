@@ -1,0 +1,96 @@
+namespace bloodshot
+
+// Preserve fractional points through hit testing and rendering. At export
+// the same layout runs in source pixels, without a second rounding step.
+@repr(C) @derive(Copy)
+pub struct Bounds { x: f64, y: f64, w: f64, h: f64 }
+
+fn fit_image(area: Bounds, w: i64, h: i64) -> Bounds {
+    let wide = area.w * h.to_f64() <= area.h * w.to_f64()
+    let width = if wide { area.w } else { w.to_f64() * (area.h / h.to_f64()) }
+    let height = if wide { h.to_f64() * (area.w / w.to_f64()) } else { area.h }
+    Bounds { x: area.x + (area.w - width) / 2.0, y: area.y + (area.h - height) / 2.0, w: width, h: height }
+}
+
+priv fn inside(image: Bounds, rect: Bounds) -> Bounds {
+    Bounds {
+        x: std.num.max(image.x, std.num.min(image.x + image.w - rect.w, rect.x))
+        y: std.num.max(image.y, std.num.min(image.y + image.h - rect.h, rect.y))
+        w: rect.w, h: rect.h
+    }
+}
+
+// AppKit measures the text with the current system font. The offset is
+// relative to the pin so moving the pin carries its label with it.
+@repr(C)
+pub struct Label {
+    x: f64, y: f64, dx: f64, dy: f64
+    text_w: f64, text_h: f64, size: f64, limit: f64, pin: bool
+}
+
+@export("bs_label")
+pub fn place_label(image: Bounds, label: Label) -> Bounds {
+    let size = label.size
+    let min_w = size * (if label.pin { 2.0 } else { 5.0 })
+    let w = std.num.min(label.limit, std.num.max(min_w, std.f64.ceil(label.text_w) + size))
+    let h = std.num.min(image.h, std.f64.ceil(label.text_h) + size / 2.0)
+    let x = image.x + label.x
+    let y = image.y + label.y
+    if !label.pin { return inside(image, Bounds { x, y, w, h }) }
+
+    let r = inside(image, Bounds { x: x + label.dx - w / 2.0, y: y + label.dy - h / 2.0, w, h })
+    // Keep the anchor exposed when a longer replacement runs into an edge.
+    if x >= r.x - size && x < r.x + w + size && y >= r.y - size && y < r.y + h + size {
+        let gap = size * 1.65
+        if x + gap + w <= image.x + image.w { r.x = x + gap }
+        else if x - gap - w >= image.x { r.x = x - gap - w }
+        else if y + gap + h <= image.y + image.h { r.y = y + gap }
+        else { r.y = y - gap - h }
+    }
+    inside(image, r)
+}
+
+fn mark_scale(width: f64) -> f64 { std.num.clamp(width / 1100.0, 1.0, 2.5) }
+
+@export("bs_mark_scale")
+pub fn scale_for_image(width: f64) -> f64 { mark_scale(width) }
+
+@export("bs_measurement")
+pub fn measurement(image: Bounds, mark: Bounds, text_width: f64, vertical: bool) -> Bounds {
+    let width = text_width + 16.0
+    let scale = std.num.min(mark_scale(image.w), std.num.min(image.w / width, image.h / 26.0))
+    let w = width * scale
+    let h = 26.0 * scale
+    let gap = 12.0 * scale
+    let x = mark.x + (mark.w - w) / 2.0
+    let y = mark.y - h - gap
+    if vertical {
+        y = mark.y + (mark.h - h) / 2.0
+        x = mark.x + mark.w + gap
+        if x + w > image.x + image.w { x = mark.x - gap - w }
+    } else if y < image.y { y = mark.y + mark.h + gap }
+    inside(image, Bounds { x, y, w, h })
+}
+
+test "pin labels keep the anchor visible and follow a manual offset" {
+    let image = Bounds { x: 45.0, y: 70.0, w: 400.0, h: 150.0 }
+    let label = Label { x: 395.0, y: 144.0, dx: 0.0, dy: 0.0, text_w: 80.0, text_h: 17.0, size: 14.0, limit: 322.0, pin: true }
+    let auto = place_label(image, label)
+    assert auto.x + auto.w < 440.0 && auto.y + auto.h <= 220.0
+    label.dx = -130.0
+    label.dy = -50.0
+    let moved = place_label(image, label)
+    assert moved.x + moved.w / 2.0 == 310.0 && moved.y + moved.h / 2.0 == 164.0
+    label.pin = false
+    let plain = place_label(image, label)
+    assert plain.x + plain.w == 445.0 && plain.y + plain.h == 220.0
+}
+
+test "ruler badges flip at the edges and fit narrow images" {
+    let image = Bounds { x: 0.0, y: 0.0, w: 320.0, h: 120.0 }
+    let mark = Bounds { x: 305.0, y: 2.0, w: 0.0, h: 30.0 }
+    let left = measurement(image, mark, 50.0, true)
+    assert left.x + left.w < mark.x
+    let below = measurement(image, mark, 500.0, false)
+    assert below.x == 0.0 && below.w == image.w && below.y > mark.y + mark.h
+}

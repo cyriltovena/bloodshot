@@ -147,6 +147,7 @@ static void styleWindow(NSWindow *window, NSString *title) {
     window.backgroundColor = rgb(0x210910);
 }
 
+static NSString *const closeOnCopyKey = @"CloseEditorAfterCopy";
 static NSString *const animationsKey = @"AnimationsEnabled";
 static NSString *const speedKey = @"AnimationSpeed";
 static NSString *const flyKey = @"AnimateShot";
@@ -294,41 +295,56 @@ static BOOL loginLaunch(NSAppleEventDescriptor *event) {
 - (void)enableLogin;
 - (void)dismissLoginOffer;
 @end
-static NSArray *keys(void) { return @[ @"m", @"s", @"p", @"a", @"b", @"t", @"h", @"r", @"c", @"o", @"i" ]; }
-
-typedef NS_ENUM(NSInteger, Tool) {
-    Move,
-    Spacing,
-    Pin,
-    Arrow,
-    Frame,
-    Text,
-    Highlight,
-    Redact,
-    Crop,
-    OCR,
-    Color
+typedef bloodshot_Tool Tool;
+enum {
+    Move = bloodshot_Tool_Move,
+    Spacing = bloodshot_Tool_Spacing,
+    Pin = bloodshot_Tool_Pin,
+    Arrow = bloodshot_Tool_Arrow,
+    Frame = bloodshot_Tool_Frame,
+    Text = bloodshot_Tool_Text,
+    Highlight = bloodshot_Tool_Highlight,
+    Redact = bloodshot_Tool_Redact,
+    Crop = bloodshot_Tool_Crop,
+    OCR = bloodshot_Tool_OCR,
+    Color = bloodshot_Tool_Color,
+    ToolCount = Color + 1
 };
-static NSArray *names(void) {
-    return @[
-        @"Move", @"Spacing", @"Pin", @"Arrow", @"Box", @"Text", @"Highlight", @"Redact", @"Crop", @"OCR",
-        @"Color"
-    ];
+
+static NSString *uiText(const uint8_t *bytes) { return [NSString stringWithUTF8String:(const char *)bytes]; }
+static const bloodshot_ToolInfo *toolInfo(Tool tool) {
+    static bloodshot_ToolInfo list[ToolCount];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        uint64_t count = bs_tools(list, ToolCount);
+        NSCAssert(count == ToolCount, @"Blood tool table: %s", blood_last_trap_msg());
+        for (int i = 0; i < ToolCount; i++)
+            NSCAssert(list[i].tool == (Tool)i, @"Unexpected tool order");
+    });
+    return &list[tool];
 }
-static NSArray *tips(void) {
-    return @[
-        @"Draw a box, then drag inside it. Shift locks the axis. Arrow keys nudge.",
-        @"Click a gap to measure it. Double-click to set a target. Drag for a ruler. ← or ↑ locks the axis.",
-        @"Click to add a pin. Click it again to edit the label. Drag the pin or its label to move it.",
-        @"Drag from the tail to the arrowhead.", @"Drag around a detail to outline it.",
-        @"Click to add or edit text. Shift-Return adds a line. Return applies. Escape cancels.",
-        @"Drag to highlight a region.",
-        @"Drag to cover pixels in the image. Undo restores them in the editor.",
-        @"Drag to crop. This clears pins, rulers and the move. Other marks become pixels.",
-        @"Drag across text to copy it with on-device text recognition.",
-        @"Click a pixel to copy its hex color."
-    ];
+static NSString *toolKey(Tool tool) { return [NSString stringWithFormat:@"%c", toolInfo(tool)->key]; }
+
+typedef bloodshot_Element Element;
+enum { MaxElements = 64 };
+static NSUInteger presentScene(bloodshot_Model model, Element *elements) {
+    // The Blood ABI validates enum and bool fields even in output slices.
+    memset(elements, 0, MaxElements * sizeof(Element));
+    uint64_t n = bs_frame(&model, elements, MaxElements);
+    NSCAssert(n && n <= MaxElements, @"Blood UI frame: %llu nodes, %s", n, blood_last_trap_msg());
+    return n <= MaxElements ? n : 0;
 }
+static NSRect nativeRect(bloodshot_Bounds r) { return R(r.x, r.y, r.w, r.h); }
+static bloodshot_Bounds bloodRect(NSRect r) {
+    return (bloodshot_Bounds){NSMinX(r), NSMinY(r), NSWidth(r), NSHeight(r)};
+}
+
+@interface SceneButton : NSButton
+@property uint64_t sceneID;
+@end
+@implementation SceneButton
+@end
+
 static NSRect between(NSPoint a, NSPoint b) {
     return R(MIN(a.x, b.x), MIN(a.y, b.y), fabs(a.x - b.x), fabs(a.y - b.y));
 }
@@ -341,30 +357,16 @@ static void line(NSPoint a, NSPoint b, CGFloat w, int color) {
     [rgb(color) setStroke];
     [path stroke];
 }
-static CGFloat markScale(NSRect image) {
-    // Keep numbers legible when a large capture is viewed at chat width.
-    return MAX(1, MIN(2.5, NSWidth(image) / 1100));
-}
 static void drawMeasurement(NSString *text, NSRect image, NSRect region, BOOL vertical) {
-    CGFloat scale = markScale(image);
-    CGFloat width = [text sizeWithAttributes:@{NSFontAttributeName : mono(14)}].width + 16;
-    scale = MIN(scale, MIN(NSWidth(image) / width, NSHeight(image) / 26));
-    CGFloat w = width * scale, h = 26 * scale, gap = 12 * scale;
-    CGFloat x = NSMidX(region) - w / 2, y = NSMinY(region) - h - gap;
-    if (vertical) {
-        y = NSMidY(region) - h / 2;
-        x = NSMaxX(region) + gap;
-        if (x + w > NSMaxX(image))
-            x = NSMinX(region) - gap - w;
-    } else if (y < NSMinY(image))
-        y = NSMaxY(region) + gap;
-    x = MAX(NSMinX(image), MIN(NSMaxX(image) - w, x));
-    y = MAX(NSMinY(image), MIN(NSMaxY(image) - h, y));
-    fill(R(x, y, w, h), 6 * scale, 0xff715d);
-    centeredLabel(text, P(x + w / 2, y + h / 2), mono(14 * scale), 0x210606);
+    CGFloat width = [text sizeWithAttributes:@{NSFontAttributeName : mono(14)}].width;
+    bloodshot_Bounds bounds = bloodRect(image), mark = bloodRect(region);
+    NSRect badge = nativeRect(bs_measurement(&bounds, &mark, width, vertical));
+    CGFloat scale = NSHeight(badge) / 26;
+    fill(badge, 6 * scale, 0xff715d);
+    centeredLabel(text, P(NSMidX(badge), NSMidY(badge)), mono(14 * scale), 0x210606);
 }
 static CGFloat pinRadius(NSRect image) {
-    return MIN(15 * markScale(image), MIN(NSWidth(image), NSHeight(image)) / 2);
+    return MIN(15 * bs_mark_scale(NSWidth(image)), MIN(NSWidth(image), NSHeight(image)) / 2);
 }
 
 @interface Mark : NSObject <NSCopying>
@@ -422,28 +424,17 @@ static CGFloat pinRadius(NSRect image) {
                               options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
                            attributes:@{NSFontAttributeName : font(size)}]
             .size;
-    CGFloat w = MIN(width, MAX(size * (_tool == Pin ? 2 : 5), ceil(text.width) + 2 * inset));
-    CGFloat h = MIN(NSHeight(image), ceil(text.height) + inset);
-    NSPoint anchor = P(NSMinX(image) + _a.x * z, NSMinY(image) + _a.y * z);
-    CGFloat x = anchor.x, y = anchor.y;
-    if (_tool == Pin) {
-        CGFloat gap = size * 1.65;
-        x = anchor.x + _labelOffset.x * z - w / 2;
-        y = anchor.y + _labelOffset.y * z - h / 2;
-        x = MAX(NSMinX(image), MIN(NSMaxX(image) - w, x));
-        y = MAX(NSMinY(image), MIN(NSMaxY(image) - h, y));
-        // Keep the anchor exposed even if a longer replacement runs into an edge.
-        if (NSPointInRect(anchor, NSInsetRect(R(x, y, w, h), -size, -size))) {
-            if (anchor.x + gap + w <= NSMaxX(image))
-                x = anchor.x + gap;
-            else if (anchor.x - gap - w >= NSMinX(image))
-                x = anchor.x - gap - w;
-            else
-                y = anchor.y + gap + h <= NSMaxY(image) ? anchor.y + gap : anchor.y - gap - h;
-        }
-    }
-    return R(MAX(NSMinX(image), MIN(NSMaxX(image) - w, x)), MAX(NSMinY(image), MIN(NSMaxY(image) - h, y)), w,
-             h);
+    bloodshot_Bounds bounds = bloodRect(image);
+    bloodshot_Label label = {.x = _a.x * z,
+                             .y = _a.y * z,
+                             .dx = _labelOffset.x * z,
+                             .dy = _labelOffset.y * z,
+                             .text_w = text.width,
+                             .text_h = text.height,
+                             .size = size,
+                             .limit = width,
+                             .pin = _tool == Pin};
+    return nativeRect(bs_label(&bounds, &label));
 }
 - (void)drawPinLeader:(NSRect)image scale:(CGFloat)z {
     NSRect label = [self card:image scale:z];
@@ -463,7 +454,7 @@ static CGFloat pinRadius(NSRect image) {
     int red = 0xff412e;
     if (_tool == Spacing) {
         BOOL v = self.vertical;
-        CGFloat scale = markScale(r);
+        CGFloat scale = bs_mark_scale(NSWidth(r));
         NSPoint d = v ? P(8 * scale, 0) : P(0, 8 * scale);
         for (int pass = 0; pass < 2; pass++) {
             int c = pass ? 0xff5945 : 0x28090d;
@@ -522,7 +513,9 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 
 // Keep AppKit's button actions, keyboard focus and accessibility, but give
 // the symbol, name and current shortcut a common baseline across all modes.
-@interface CaptureChoice : NSButton
+@interface CaptureChoice : SceneButton
+@property CGFloat radius;
+@property int accent;
 @property(copy) NSString *shortcut;
 @end
 
@@ -556,16 +549,18 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     self.needsDisplay = YES;
 }
 - (NSBezierPath *)outline {
-    return [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, .5, .5) xRadius:17 yRadius:17];
+    return [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, .5, .5)
+                                           xRadius:_radius
+                                           yRadius:_radius];
 }
 - (void)drawFocusRingMask {
     [self.outline fill];
 }
 - (void)drawRect:(NSRect)rect {
-    BOOL primary = self.tag == Area;
+    BOOL primary = _accent != 0;
     NSBezierPath *path = self.outline;
     NSColor *white = NSColor.whiteColor;
-    NSColor *top = primary ? rgb(0xf42143) : [white colorWithAlphaComponent:.115];
+    NSColor *top = primary ? rgb(_accent) : [white colorWithAlphaComponent:.115];
     NSColor *bottom = primary ? rgb(0xb70829) : [white colorWithAlphaComponent:.045];
     [[[NSGradient alloc] initWithStartingColor:top endingColor:bottom] drawInBezierPath:path angle:90];
     if (self.highlighted || !self.enabled) {
@@ -612,17 +607,23 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     : NSView <NSDraggingDestination, NSTextViewDelegate, NSUserInterfaceValidations, NSWindowDelegate> {
     int64_t box[8];
     NSImage *photo;
+    NSPasteboard *clipboard;
     BOOL exported;
     NSPoint start, offset;
     BOOL moving, capturing, draggingLabel;
-    NSButton *units, *resetButton, *captureButton, *undoButton, *copyButton;
+    NSButton *units, *captureButton, *undoButton, *copyButton;
     CaptureChoice *launchButtons[ShortcutCount];
-    NSStackView *loginOffer;
+    NSView *loginOffer;
     NSButton *settingsButton;
-    NSArray<NSButton *> *inputButtons;
+    NSMutableDictionary<NSNumber *, NSView *> *peers;
+    bloodshot_Model lastModel;
+    Element elements[MaxElements];
+    NSUInteger elementCount;
+    BOOL offerLogin;
+    NSRect canvas, backdrop;
     NSTextField *hint, *dimensions;
     NSSegmentedControl *textAlignment;
-    NSMutableArray<NSButton *> *tools;
+    NSMutableArray<SceneButton *> *tools;
     NSView *controls;
     NSStackView *welcome, *sidebarTitle;
     EyeView *welcomeEye, *sidebarEye;
@@ -637,6 +638,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSTextField *target;
     Mark *pending;
     NSPoint hover;
+    BOOL hasHover;
     BOOL dragging;
     Tool tool;
     int axis, unit;
@@ -667,34 +669,6 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 - (BOOL)acceptsFirstResponder {
     return YES;
 }
-- (NSButton *)button:(NSString *)title action:(SEL)action frame:(NSRect)frame {
-    NSButton *button = [NSButton buttonWithTitle:title target:self action:action];
-    button.frame = frame;
-    button.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
-    [controls addSubview:button];
-    return button;
-}
-- (NSButton *)iconButton:(NSString *)image help:(NSString *)help action:(SEL)action x:(CGFloat)x {
-    NSButton *button = [self button:@"" action:action frame:R(x, 10, 32, 30)];
-    button.image = symbol(image, help);
-    button.imagePosition = NSImageOnly;
-    button.toolTip = help;
-    button.accessibilityLabel = help;
-    button.bezelStyle = NSBezelStyleAccessoryBar;
-    button.showsBorderOnlyWhileMouseInside = YES;
-    button.contentTintColor = rgb(0xffece9);
-    button.autoresizingMask =
-        (x < NSMidX(controls.bounds) ? NSViewMaxXMargin : NSViewMinXMargin) | NSViewMaxYMargin;
-    return button;
-}
-- (NSTextField *)caption:(NSString *)title frame:(NSRect)frame {
-    NSTextField *field = [NSTextField labelWithString:title];
-    field.frame = frame;
-    field.textColor = rgb(0xe4c3c6);
-    field.font = [NSFont systemFontOfSize:12];
-    field.lineBreakMode = NSLineBreakByTruncatingTail;
-    return field;
-}
 - (instancetype)initWithFrame:(NSRect)r {
     if (!(self = [super initWithFrame:r]))
         return nil;
@@ -702,78 +676,282 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     _captureMenu = [NSMenu new];
     return self;
 }
+- (bloodshot_Model)sceneModel {
+    return (bloodshot_Model){.width = NSWidth(self.bounds),
+                             .height = NSHeight(self.bounds),
+                             .image_w = box[0],
+                             .image_h = box[1],
+                             .tool = tool,
+                             .displaced = box[6] || box[7],
+                             .points = unit == 2,
+                             .writing = writer != nil,
+                             .offer_login = offerLogin,
+                             .capturing = capturing,
+                             .can_undo = self.window.undoManager.canUndo};
+}
+- (void)performControl:(SceneButton *)button {
+    bloodshot_Model state = self.sceneModel;
+    bloodshot_Action action = bs_route(&state, button.sceneID, 0);
+    switch (action.part) {
+    case bloodshot_Part_CaptureChoice:
+        [self captureMode:action.index];
+        break;
+    case bloodshot_Part_Capture:
+        [self captureMode:Area];
+        break;
+    case bloodshot_Part_CaptureMenu:
+        [self showCaptureMenu:button];
+        break;
+    case bloodshot_Part_Open:
+    case bloodshot_Part_OpenIcon:
+        [self openFile];
+        break;
+    case bloodshot_Part_Paste:
+    case bloodshot_Part_PasteIcon:
+        [self pasteImage];
+        break;
+    case bloodshot_Part_Settings:
+        [(App *)NSApp.delegate showSettings];
+        break;
+    case bloodshot_Part_EnableLogin:
+        [(App *)NSApp.delegate enableLogin];
+        break;
+    case bloodshot_Part_Dismiss:
+        [(App *)NSApp.delegate dismissLoginOffer];
+        break;
+    case bloodshot_Part_SelectTool:
+        [self selectTool:state.tool];
+        break;
+    case bloodshot_Part_Units:
+        [self changeUnits:state.points ? 2 : 1];
+        break;
+    case bloodshot_Part_ResetMove:
+        [self resetMove];
+        break;
+    case bloodshot_Part_Undo:
+        [self undoEdit];
+        break;
+    case bloodshot_Part_Preview:
+        [self preview];
+        break;
+    case bloodshot_Part_Save:
+        [self save];
+        break;
+    case bloodshot_Part_Copy:
+        [self copyImage];
+        break;
+    default:
+        break; // The scene can change while a native button tracks a click.
+    }
+}
+- (SceneButton *)buttonForElement:(const Element *)e {
+    bloodshot_Part part = e->action.part;
+    NSString *text = uiText(e->text), *help = uiText(e->help);
+    SceneButton *b = part == bloodshot_Part_CaptureChoice ? [CaptureChoice new] : [SceneButton new];
+    b.target = self;
+    b.action = @selector(performControl:);
+    b.sceneID = e->id;
+    b.title = text;
+    b.toolTip = help.length ? help : nil;
+    switch (part) {
+    case bloodshot_Part_CaptureChoice: {
+        Shortcut i = e->action.index;
+        CaptureChoice *choice = (CaptureChoice *)b;
+        launchButtons[i] = choice;
+        choice.tag = i;
+        choice.accent = e->background;
+        choice.radius = e->radius;
+        choice.accessibilityLabel = shortcutNames()[i];
+        NSImageSymbolConfiguration *size =
+            [NSImageSymbolConfiguration configurationWithPointSize:22 weight:NSFontWeightMedium];
+        NSImageSymbolConfiguration *ink =
+            [NSImageSymbolConfiguration configurationWithPaletteColors:@[ NSColor.whiteColor ]];
+        b.image =
+            [captureSymbol(i) imageWithSymbolConfiguration:[size configurationByApplyingConfiguration:ink]];
+        [self setShortcutHint:@"" forMode:i];
+        break;
+    }
+    case bloodshot_Part_Open:
+    case bloodshot_Part_Paste:
+        b.image = part == bloodshot_Part_Open ? symbol(@"folder", @"Open Image (⌘O)")
+                                              : symbol(@"doc.on.clipboard", @"Paste Image (⌘V)");
+        b.imagePosition = NSImageLeading;
+        break;
+    case bloodshot_Part_EnableLogin:
+        break;
+    case bloodshot_Part_SelectTool:
+        b.bordered = NO;
+        b.alignment = NSTextAlignmentLeft;
+        b.tag = e->action.tool;
+        b.image = toolSymbol(uiText(toolInfo(b.tag)->icon), text);
+        b.imagePosition = NSImageLeading;
+        b.toolTip = [NSString stringWithFormat:@"%@  (%@)", help, toolKey(b.tag).uppercaseString];
+        [tools addObject:b];
+        break;
+    case bloodshot_Part_Copy:
+        copyButton = b;
+        b.bordered = NO;
+        b.wantsLayer = YES;
+        b.layer.cornerRadius = e->radius;
+        b.layer.backgroundColor = rgb(e->background).CGColor;
+        b.contentTintColor = rgb(e->ink);
+        b.font = [NSFont systemFontOfSize:e->size weight:NSFontWeightSemibold];
+        b.image = symbol(@"doc.on.doc", @"Copy");
+        b.imagePosition = NSImageLeading;
+        b.imageHugsTitle = YES;
+        b.accessibilityLabel = @"Copy";
+        break;
+    case bloodshot_Part_Units:
+        units = b;
+        break;
+    case bloodshot_Part_ResetMove:
+        break;
+    default:
+        b.title = @"";
+        b.image = symbol(text, help);
+        b.imagePosition = NSImageOnly;
+        b.accessibilityLabel = help;
+        b.bezelStyle = NSBezelStyleAccessoryBar;
+        b.showsBorderOnlyWhileMouseInside = YES;
+        b.contentTintColor = rgb(e->ink);
+        if (part == bloodshot_Part_Capture) {
+            captureButton = b;
+            b.bezelStyle = NSBezelStylePush;
+            b.showsBorderOnlyWhileMouseInside = NO;
+            b.bezelColor = rgb(e->background);
+            b.image = [b.image
+                imageWithSymbolConfiguration:[NSImageSymbolConfiguration
+                                                 configurationWithPaletteColors:@[ NSColor.whiteColor ]]];
+            [self setShortcutHint:launchButtons[Area].shortcut forMode:Area];
+        } else if (part == bloodshot_Part_CaptureMenu) {
+            b.symbolConfiguration =
+                [NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightSemibold];
+        } else if (part == bloodshot_Part_Undo) {
+            undoButton = b;
+        } else if (part == bloodshot_Part_Settings) {
+            settingsButton = b;
+            b.contentTintColor = nil;
+            b.accessibilityLabel = @"Settings";
+        } else if (part == bloodshot_Part_Dismiss) {
+            b.bordered = NO;
+            b.controlSize = NSControlSizeSmall;
+            b.contentTintColor = nil;
+            b.accessibilityLabel = @"Dismiss Login Suggestion";
+        }
+    }
+    return b;
+}
+- (NSView *)viewForElement:(const Element *)e {
+    switch (e->action.part) {
+    case bloodshot_Part_WelcomeTitle:
+        welcomeEye = [EyeView new];
+        return welcome = appTitle(welcomeEye, NO);
+    case bloodshot_Part_SidebarTitle:
+        sidebarEye = [EyeView new];
+        return sidebarTitle = appTitle(sidebarEye, YES);
+    case bloodshot_Part_LoginOffer:
+        loginOffer = [NSView new];
+        loginOffer.wantsLayer = YES;
+        loginOffer.layer.backgroundColor = [rgb(0x250711) colorWithAlphaComponent:.85].CGColor;
+        loginOffer.layer.borderWidth = 1;
+        loginOffer.layer.borderColor = [NSColor.whiteColor colorWithAlphaComponent:.12].CGColor;
+        loginOffer.layer.cornerRadius = 16;
+        return loginOffer;
+    case bloodshot_Part_LoginIcon: {
+        NSImageView *bar = [NSImageView imageViewWithImage:symbol(uiText(e->text), @"Menu Bar")];
+        bar.contentTintColor = rgb(e->ink);
+        return bar;
+    }
+    case bloodshot_Part_Hint:
+    case bloodshot_Part_Caption: {
+        NSTextField *field = [NSTextField labelWithString:uiText(e->text)];
+        field.textColor = rgb(e->ink ?: 0xe4c3c6);
+        field.font = [NSFont systemFontOfSize:e->size ?: 12];
+        field.lineBreakMode = NSLineBreakByTruncatingTail;
+        if (e->action.part == bloodshot_Part_Hint)
+            hint = field;
+        else if (photo)
+            dimensions = field;
+        if (!photo)
+            field.alignment = NSTextAlignmentCenter;
+        return field;
+    }
+    case bloodshot_Part_Target:
+        target = [NSTextField textFieldWithString:@""];
+        target.bezelStyle = NSTextFieldRoundedBezel;
+        target.placeholderString = @"Target gap";
+        return target;
+    case bloodshot_Part_Alignment:
+        return textAlignment;
+    default:
+        return [self buttonForElement:e];
+    }
+}
+- (void)updateScene {
+    if (!controls)
+        return;
+    bloodshot_Model model = self.sceneModel;
+    if (elementCount && !memcmp(&lastModel, &model, sizeof(model)))
+        return;
+    lastModel = model;
+    elementCount = presentScene(model, elements);
+    NSMutableSet *unused = [NSMutableSet setWithArray:peers.allKeys];
+    for (NSUInteger i = 0; i < elementCount; i++) {
+        const Element *e = &elements[i];
+        NSRect rect = nativeRect(e->bounds);
+        if (e->action.part == bloodshot_Part_Canvas) {
+            canvas = rect;
+            continue;
+        }
+        if (e->action.part == bloodshot_Part_Backdrop) {
+            backdrop = rect;
+            continue;
+        }
+        if (e->action.part == bloodshot_Part_Rule)
+            continue;
+        NSNumber *key = @(e->id);
+        NSView *view = peers[key];
+        if (!view) {
+            view = [self viewForElement:e];
+            peers[key] = view;
+            [controls addSubview:view];
+        }
+        [unused removeObject:key];
+        view.hidden = NO;
+        if (view == sidebarTitle || view == welcome) {
+            NSSize fit = view.fittingSize;
+            rect = R(round(NSMidX(rect) - fit.width / 2), round(NSMidY(rect) - fit.height / 2), fit.width,
+                     fit.height);
+        }
+        if (!NSEqualRects(view.frame, rect))
+            view.frame = rect;
+        if ([view isKindOfClass:SceneButton.class]) {
+            SceneButton *b = (SceneButton *)view;
+            b.enabled = !e->disabled;
+            if (e->action.part == bloodshot_Part_SelectTool) {
+                b.contentTintColor = rgb(e->ink);
+                b.font = e->selected ? font(e->size) : [NSFont systemFontOfSize:e->size];
+                b.accessibilitySelected = e->selected;
+            } else if (b == units) {
+                b.title = uiText(e->text);
+            }
+        } else if (view == dimensions) {
+            dimensions.stringValue = uiText(e->text);
+        }
+    }
+    for (NSNumber *key in unused)
+        peers[key].hidden = YES;
+    self.needsDisplay = YES;
+}
 - (void)buildControls {
-    CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
+    clipboard = NSPasteboard.generalPasteboard;
     marks = [NSMutableArray array];
     tools = [NSMutableArray array];
+    peers = [NSMutableDictionary dictionary];
     unit = 1;
     controls = [[Controls alloc] initWithFrame:self.bounds];
     controls.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    // The canvas receives pointer events outside the controls.
-    controls.hidden = YES;
     [self addSubview:controls];
-    NSArray *symbols = @[
-        @"arrow.up.and.down.and.arrow.left.and.right", @"ruler", @"pin", @"arrow.up.right", @"rectangle",
-        @"textformat", @"highlighter", @"rectangle.fill", @"crop", @"text.viewfinder", @"eyedropper"
-    ];
-    sidebarEye = [EyeView new];
-    sidebarTitle = appTitle(sidebarEye, YES);
-    [sidebarTitle setFrameSize:sidebarTitle.fittingSize];
-    [sidebarTitle setFrameOrigin:P(round((140 - NSWidth(sidebarTitle.frame)) / 2), 34)];
-    sidebarTitle.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
-    [controls addSubview:sidebarTitle];
-    CGFloat top = NSMaxY(sidebarTitle.frame) + 10;
-    for (NSString *name in names()) {
-        NSInteger i = tools.count;
-        if (i == Arrow || i == Crop)
-            top += 12;
-        NSButton *b = [self button:name action:@selector(choose:) frame:R(15, top, 110, 31)];
-        b.bordered = NO;
-        b.alignment = NSTextAlignmentLeft;
-        b.image = toolSymbol(symbols[i], name);
-        b.imagePosition = NSImageLeading;
-        b.tag = i;
-        b.toolTip = [NSString stringWithFormat:@"%@  (%@)", tips()[i], [keys()[i] uppercaseString]];
-        b.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
-        [tools addObject:b];
-        top += 32;
-    }
-    captureButton = [self iconButton:@"viewfinder" help:@"Capture Area" action:@selector(capture:) x:154];
-    captureButton.tag = Area;
-    captureButton.bezelStyle = NSBezelStylePush;
-    captureButton.showsBorderOnlyWhileMouseInside = NO;
-    captureButton.bezelColor = rgb(0xd81735);
-    captureButton.image = [captureButton.image
-        imageWithSymbolConfiguration:[NSImageSymbolConfiguration
-                                         configurationWithPaletteColors:@[ NSColor.whiteColor ]]];
-    NSButton *more = [self iconButton:@"chevron.down"
-                                 help:@"More Capture Options"
-                               action:@selector(showCaptureMenu:)
-                                    x:187];
-    more.frame = R(187, 10, 21, 30);
-    more.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10
-                                                                               weight:NSFontWeightSemibold];
-    NSButton *open = [self iconButton:@"folder" help:@"Open Image (⌘O)" action:@selector(openFile) x:212];
-    NSButton *paste = [self iconButton:@"doc.on.clipboard"
-                                  help:@"Paste Image (⌘V)"
-                                action:@selector(pasteImage)
-                                     x:246];
-    undoButton = [self iconButton:@"arrow.uturn.backward"
-                             help:@"Undo (⌘Z)"
-                           action:@selector(undoEdit)
-                                x:w - 114];
-    [self iconButton:@"eye" help:@"Preview Image (⌘P)" action:@selector(preview) x:w - 80];
-    [self iconButton:@"square.and.arrow.down" help:@"Save PNG (⌘S)" action:@selector(save) x:w - 46];
-    resetButton = [self button:@"Reset Move" action:@selector(resetMove) frame:R(w - 242, 11, 116, 28)];
-    resetButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
-    units = [self button:@"1×  px" action:@selector(toggleUnits) frame:R(w - 200, 11, 74, 28)];
-    units.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
-    target = [NSTextField textFieldWithString:@""];
-    target.frame = R(w - 326, 13, 120, 24);
-    target.bezelStyle = NSTextFieldRoundedBezel;
-    target.placeholderString = @"Target gap";
-    target.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
-    [controls addSubview:target];
     textAlignment = [NSSegmentedControl segmentedControlWithImages:@[
         symbol(@"text.alignleft", @"Align Left"), symbol(@"text.aligncenter", @"Center"),
         symbol(@"text.alignright", @"Align Right")
@@ -781,8 +959,6 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                                                       trackingMode:NSSegmentSwitchTrackingSelectOne
                                                             target:self
                                                             action:@selector(alignText:)];
-    textAlignment.frame = resetButton.frame;
-    textAlignment.autoresizingMask = resetButton.autoresizingMask;
     textAlignment.refusesFirstResponder = YES;
     textAlignment.selectedSegment = 0;
     textAlignment.selectedSegmentBezelColor = rgb(0xd81735);
@@ -791,113 +967,14 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         [textAlignment setTag:alignments[i] forSegment:i];
         [textAlignment setToolTip:[textAlignment imageForSegment:i].accessibilityDescription forSegment:i];
     }
-    [controls addSubview:textAlignment];
-    CGFloat infoX = NSMaxX(paste.frame) + 12;
-    dimensions = [self caption:@"" frame:R(infoX, 17, NSMinX(target.frame) - infoX - 10, 20)];
-    dimensions.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
-    [controls addSubview:dimensions];
-    copyButton = [self button:@"  Copy   ⌘C" action:@selector(copyImage) frame:R(w - 148, h - 46, 132, 34)];
-    copyButton.bordered = NO;
-    copyButton.wantsLayer = YES;
-    copyButton.layer.cornerRadius = 9;
-    copyButton.layer.backgroundColor = rgb(0xd81735).CGColor;
-    copyButton.contentTintColor = NSColor.whiteColor;
-    copyButton.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
-    copyButton.image = symbol(@"doc.on.doc", @"Copy");
-    copyButton.imagePosition = NSImageLeading;
-    copyButton.imageHugsTitle = YES;
-    copyButton.accessibilityLabel = @"Copy";
-    copyButton.toolTip = @"Copy the annotated image (⌘C)";
-    hint = [self caption:@"" frame:R(18, h - 85, w - 36, 18)];
-    hint.alignment = NSTextAlignmentCenter;
-    hint.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
-    [self addSubview:hint];
-    NSStackView *modes = [NSStackView stackViewWithViews:@[]];
-    modes.spacing = 12;
-    for (Shortcut i = FullScreen; i <= WindowCapture; i++) {
-        CaptureChoice *b = [CaptureChoice new];
-        launchButtons[i] = b;
-        b.tag = i;
-        b.target = self;
-        b.action = @selector(capture:);
-        b.title = @[ @"Full Screen", @"Area", @"Window" ][i];
-        b.accessibilityLabel = shortcutNames()[i];
-        NSImageSymbolConfiguration *size =
-            [NSImageSymbolConfiguration configurationWithPointSize:22 weight:NSFontWeightMedium];
-        NSImageSymbolConfiguration *ink =
-            [NSImageSymbolConfiguration configurationWithPaletteColors:@[ NSColor.whiteColor ]];
-        b.image =
-            [captureSymbol(i) imageWithSymbolConfiguration:[size configurationByApplyingConfiguration:ink]];
-        [b.widthAnchor constraintEqualToConstant:138].active = YES;
-        [b.heightAnchor constraintEqualToConstant:102].active = YES;
-        [modes addArrangedSubview:b];
-        [self setShortcutHint:@"" forMode:i];
-    }
-    NSButton *openFile = [NSButton buttonWithTitle:@"Open   ⌘O" target:self action:@selector(openFile)];
-    NSButton *pasteImage = [NSButton buttonWithTitle:@"Paste   ⌘V" target:self action:@selector(pasteImage)];
-    openFile.image = open.image;
-    pasteImage.image = paste.image;
-    openFile.imagePosition = pasteImage.imagePosition = NSImageLeading;
-    NSStackView *sources = [NSStackView stackViewWithViews:@[ openFile, pasteImage ]];
-    sources.distribution = NSStackViewDistributionFillEqually;
-    inputButtons = @[
-        launchButtons[FullScreen], launchButtons[Area], launchButtons[WindowCapture], openFile, pasteImage,
-        captureButton, more, open, paste
-    ];
-    NSTextField *instructions = [self caption:@"Or drop an image here" frame:NSZeroRect];
-    welcomeEye = [EyeView new];
-    NSStackView *title = appTitle(welcomeEye, NO);
-    welcome = [NSStackView stackViewWithViews:@[ title, modes, sources, instructions ]];
-    [sources.widthAnchor constraintEqualToConstant:246].active = YES;
-    welcome.orientation = NSUserInterfaceLayoutOrientationVertical;
-    welcome.alignment = NSLayoutAttributeCenterX;
-    welcome.spacing = 12;
-    [welcome setCustomSpacing:24 afterView:title];
-    [welcome setCustomSpacing:20 afterView:modes];
-    welcome.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:welcome];
-    [welcome.centerXAnchor constraintEqualToAnchor:self.centerXAnchor].active = YES;
-    [welcome.centerYAnchor constraintEqualToAnchor:self.centerYAnchor constant:-16].active = YES;
-    settingsButton = [NSButton buttonWithImage:symbol(@"gearshape", @"Settings")
-                                        target:NSApp.delegate
-                                        action:@selector(showSettings)];
-    settingsButton.frame = R(w - 46, 6, 34, 30);
-    settingsButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
-    settingsButton.bezelStyle = NSBezelStyleAccessoryBar;
-    settingsButton.showsBorderOnlyWhileMouseInside = YES;
-    settingsButton.toolTip = @"Settings (⌘,)";
-    [self addSubview:settingsButton];
-    NSTextField *offer = [self caption:@"Keep shortcuts ready after a restart." frame:NSZeroRect];
-    NSButton *enable = [NSButton buttonWithTitle:@"Open at Login"
-                                          target:NSApp.delegate
-                                          action:@selector(enableLogin)];
-    NSButton *dismiss = [NSButton buttonWithImage:symbol(@"xmark", @"Dismiss Login Suggestion")
-                                           target:NSApp.delegate
-                                           action:@selector(dismissLoginOffer)];
-    dismiss.bordered = NO;
-    dismiss.controlSize = NSControlSizeSmall;
-    dismiss.toolTip = @"Dismiss this suggestion";
-    NSImageView *bar = [NSImageView imageViewWithImage:symbol(@"menubar.rectangle", @"Menu Bar")];
-    bar.contentTintColor = rgb(0xff99a3);
-    loginOffer = [NSStackView stackViewWithViews:@[ bar, offer, enable, dismiss ]];
-    loginOffer.edgeInsets = NSEdgeInsetsMake(8, 15, 8, 13);
-    loginOffer.wantsLayer = YES;
-    loginOffer.layer.backgroundColor = [rgb(0x250711) colorWithAlphaComponent:.85].CGColor;
-    loginOffer.layer.borderWidth = 1;
-    loginOffer.layer.borderColor = [NSColor.whiteColor colorWithAlphaComponent:.12].CGColor;
-    loginOffer.layer.cornerRadius = 16;
-    loginOffer.spacing = 12;
-    loginOffer.translatesAutoresizingMaskIntoConstraints = NO;
-    [loginOffer.heightAnchor constraintEqualToConstant:44].active = YES;
-    [self addSubview:loginOffer];
-    [loginOffer.centerXAnchor constraintEqualToAnchor:self.centerXAnchor].active = YES;
-    [loginOffer.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-14].active = YES;
-    loginOffer.hidden = YES;
+    [self updateScene];
     [self registerForDraggedTypes:@[ NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeTIFF ]];
 }
 - (void)showLoginOffer:(BOOL)show {
-    loginOffer.hidden = !show || photo != nil;
+    offerLogin = show;
+    [self updateScene];
 }
+
 - (void)showCaptureMenu:(NSButton *)button {
     [self.captureMenu popUpMenuPositioningItem:nil
                                     atLocation:P(NSMinX(captureButton.frame), NSMaxY(button.frame) + 2)
@@ -930,6 +1007,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 - (void)suspend {
     [self stopAnimations];
+    hasHover = NO;
     [flow removeFromSuperview];
     flow = nil;
     [previewPanel close];
@@ -949,15 +1027,11 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [pulse removeAnimationForKey:@"capture"];
 }
 - (BOOL)showsOriginal {
-    // Pixel tools read the source, while pins and markup belong on the proposal.
-    return (box[6] || box[7]) &&
-           (tool == Spacing || tool == OCR || tool == Color || tool == Redact || tool == Crop);
+    return bs_original(tool, box[6] || box[7]);
 }
 - (void)message:(NSString *)s {
-    dimensions.stringValue =
-        [NSString stringWithFormat:@"%@    ·    %lld × %lld px%@", names()[tool], box[0], box[1],
-                                   self.showsOriginal ? @"    ·    Original" : @""];
-    hint.stringValue = s ?: (photo ? tips()[tool] : @"");
+    [self updateScene];
+    hint.stringValue = s ?: (photo ? uiText(toolInfo(tool)->hint) : @"");
     self.needsDisplay = YES;
 }
 - (void)resetMove {
@@ -995,24 +1069,20 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     arrival = nil;
     [flow stop];
     exported = NO;
-    controls.hidden = NO;
-    hint.frame = R(18, NSMidY(copyButton.frame) - 8, NSMinX(copyButton.frame) - 30, 18);
-    hint.alignment = NSTextAlignmentLeft;
-    welcome.hidden = YES;
-    settingsButton.hidden = loginOffer.hidden = YES;
+
     dragging = NO;
+    hasHover = NO;
     box[0] = CGImageGetWidth(ref);
     box[1] = CGImageGetHeight(ref);
     photo = [[NSImage alloc] initWithCGImage:ref size:NSMakeSize(box[0], box[1])];
     recognitionID++;
     [previewPanel close];
     [self.window.undoManager removeAllActions];
-    undoButton.enabled = NO;
     pixels = nil;
     [marks removeAllObjects];
     pending = nil;
     target.stringValue = @"";
-    [self choose:tools.firstObject];
+    [self selectTool:Move];
     [self reset];
     if (!NSIsEmptyRect(shot)) {
         NSWindow *window = self.window;
@@ -1041,12 +1111,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     return R(box[2], box[3], box[4], box[5]);
 }
 - (NSRect)imageRect {
-    NSSize s = self.bounds.size;
-    if (!photo)
-        return NSZeroRect;
-    NSRect canvas = NSInsetRect(R(140, 50, s.width - 140, s.height - 108), 24, 14);
-    CGFloat z = MIN(NSWidth(canvas) / box[0], NSHeight(canvas) / box[1]);
-    return R(NSMidX(canvas) - box[0] * z / 2, NSMidY(canvas) - box[1] * z / 2, box[0] * z, box[1] * z);
+    return canvas;
 }
 - (NSString *)offsetLabel {
     NSMutableArray *parts = [NSMutableArray array];
@@ -1072,7 +1137,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     CGFloat z = r.size.width / box[0];
     NSRect src = R(r.origin.x + box[2] * z, r.origin.y + box[3] * z, box[4] * z, box[5] * z);
     NSRect dst = src;
-    CGFloat scale = markScale(r);
+    CGFloat scale = bs_mark_scale(NSWidth(r));
     if (moved && displaced) {
         dst = NSOffsetRect(src, box[6] * z, box[7] * z);
         // Keep the old site hatched. Never invent the pixels under a moved control.
@@ -1111,34 +1176,37 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         drawMeasurement(@"Drag to move", r, dst, NO);
 }
 - (void)drawRect:(NSRect)dirty {
-    CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
     fill(self.bounds, 0, 0x210910);
-    NSRect field = photo ? R(140, 0, w - 140, h - 58) : self.bounds;
+    NSRect field = photo ? backdrop : self.bounds;
     [[[NSGradient alloc] initWithColors:@[ rgb(0xa70c28), rgb(0x530619), rgb(0x1c050f) ]]
                     drawInRect:field
         relativeCenterPosition:P(-.45, -.65)];
     [[NSColor.whiteColor colorWithAlphaComponent:.10] setFill];
     NSBezierPath *grid = [NSBezierPath bezierPath];
-    for (CGFloat x = NSMinX(field) + 14; x < w; x += 20)
+    for (CGFloat x = NSMinX(field) + 14; x < NSMaxX(field); x += 20)
         for (CGFloat y = 50; y < NSMaxY(field) - (photo ? 0 : 40); y += 20)
             [grid appendBezierPathWithRect:R(x, y, 1, 1)];
     [grid fill];
     if (!photo)
         return;
-    [rgb(0x702033) setFill];
-    NSRectFill(R(139, 0, 1, h - 58));
-    NSRectFill(R(0, h - 59, w, 1));
-    NSRectFill(R(14, NSMinY(tools[Arrow].frame) - 8, 110, 1));
-    NSRectFill(R(14, NSMinY(tools[Crop].frame) - 8, 110, 1));
-    NSRect selected = tools[tool].frame;
-    NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(selected, -7, 0)
-                                                         xRadius:8
-                                                         yRadius:8];
-    [[[NSGradient alloc] initWithStartingColor:rgb(0xff2342) endingColor:rgb(0xb00022)] drawInBezierPath:pill
-                                                                                                   angle:90];
-    for (NSButton *b in tools)
-        centeredLabel([keys()[b.tag] uppercaseString], P(117, NSMidY(b.frame)), mono(10),
-                      b.tag == tool ? 0xffe6e9 : 0xb38892);
+    for (NSUInteger i = 0; i < elementCount; i++) {
+        const Element *e = &elements[i];
+        NSRect rect = nativeRect(e->bounds);
+        if (e->action.part == bloodshot_Part_Rule) {
+            [rgb(e->background) setFill];
+            NSRectFill(rect);
+        } else if (e->action.part == bloodshot_Part_SelectTool) {
+            if (e->selected) {
+                NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, -7, 0)
+                                                                     xRadius:e->radius
+                                                                     yRadius:e->radius];
+                [[[NSGradient alloc] initWithStartingColor:rgb(e->background)
+                                               endingColor:rgb(0xb00022)] drawInBezierPath:pill angle:90];
+            }
+            centeredLabel(toolKey(e->action.tool).uppercaseString, P(NSMaxX(rect) - 8, NSMidY(rect)),
+                          mono(10), e->selected ? 0xffe6e9 : 0xb38892);
+        }
+    }
     NSRect r = self.imageRect;
     [NSGraphicsContext saveGraphicsState];
     NSShadow *shadow = [NSShadow new];
@@ -1150,28 +1218,37 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [NSGraphicsContext restoreGraphicsState];
     [self drawCapture:r moved:!self.showsOriginal handles:YES];
 }
-- (NSPoint)pixel:(NSEvent *)e {
-    NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
+- (NSPoint)pixelAt:(NSPoint)location {
+    NSPoint p = [self convertPoint:location fromView:nil];
     NSRect r = self.imageRect;
     CGFloat z = r.size.width / box[0];
     return P(round((p.x - r.origin.x) / z), round((p.y - r.origin.y) / z));
 }
+- (NSPoint)rulerPixel {
+    // Flip the ruler where the last pointer event placed it, even if a newer
+    // mouse event is still in the queue.
+    return [self pixelAt:hasHover ? hover : self.window.mouseLocationOutsideOfEventStream];
+}
 - (void)choose:(id)sender {
+    // AppKit can deliver a bare tool key through the Tools menu before keyDown:.
+    NSEvent *event = NSApp.currentEvent;
+    if ([sender isKindOfClass:NSMenuItem.class] && event.type == NSEventTypeKeyDown &&
+        [event.charactersIgnoringModifiers.lowercaseString isEqual:[sender keyEquivalent]]) {
+        [self keyDown:event];
+        return;
+    }
+    [self performControl:tools[[sender tag]]];
+}
+- (void)selectTool:(Tool)selection {
     [self finishCard:YES];
     original = nil;
-    tool = [sender tag];
+    tool = selection;
     if (tool != Spacing && tool != Color)
         pixels = nil;
     axis = 0;
     pending = nil;
     dragging = NO;
-    for (NSButton *b in tools) {
-        b.contentTintColor = b.tag == tool ? NSColor.whiteColor : rgb(0xffe9e9);
-        b.font = b.tag == tool ? font(13) : [NSFont systemFontOfSize:13];
-    }
-    resetButton.hidden = tool != Move;
-    textAlignment.hidden = tool != Text;
-    target.hidden = units.hidden = tool != Spacing;
+
     [self.window makeFirstResponder:self];
     [self message:nil];
 }
@@ -1188,17 +1265,17 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 - (void)mouseExited:(NSEvent *)e {
     [flow lift];
+    hasHover = NO;
     if (!dragging) {
         pending = nil;
         self.needsDisplay = YES;
     }
 }
-- (void)toggleUnits {
+- (void)changeUnits:(int)value {
     for (Mark *m in marks)
         if (m.tool == Spacing)
             exported = NO;
-    unit = unit == 1 ? 2 : 1;
-    units.title = unit == 1 ? @"1×  px" : @"2×  pt";
+    unit = value;
     target.stringValue = @"";
     pending = nil;
     [self message:nil];
@@ -1222,13 +1299,13 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                                                                   marks:marks.copy
                                                                geometry:[NSData dataWithBytes:box
                                                                                        length:sizeof box]];
-    undoButton.enabled = YES;
+    [self updateScene];
 }
 - (void)undoEdit {
     [self finishCard:YES];
     [self.window makeFirstResponder:self];
     [self.window.undoManager undo];
-    undoButton.enabled = self.window.undoManager.canUndo;
+    [self updateScene];
 }
 - (void)drawMarks:(NSRect)r interactive:(BOOL)interactive {
     [NSGraphicsContext saveGraphicsState];
@@ -1255,9 +1332,11 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     }
     return pixels;
 }
-- (void)probe:(NSPoint)p {
+- (void)probe:(NSPoint)p flip:(BOOL)flip {
     pending = nil;
     if (!NSPointInRect(p, R(0, 0, box[0], box[1]))) {
+        if (flip)
+            axis = axis == 1 ? 2 : 1;
         self.needsDisplay = YES;
         return;
     }
@@ -1266,6 +1345,10 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     bs_gap(src.bitmapData, src.bytesPerRow * src.pixelsHigh, src.bytesPerRow, box[0], box[1], p.x, p.y, edges,
            4);
     BOOL vertical = axis ? axis == 2 : bs_axis(edges, 4, box[0], box[1]);
+    if (flip) {
+        vertical = !vertical;
+        axis = vertical ? 2 : 1;
+    }
     pending = [Mark new];
     pending.tool = Spacing;
     pending.a = vertical ? P(p.x, edges[2]) : P(edges[0], p.y);
@@ -1274,6 +1357,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     self.needsDisplay = YES;
 }
 - (void)mouseMoved:(NSEvent *)e {
+    hover = e.locationInWindow;
+    hasHover = YES;
     if (flowEnabled && !writer && !capturing && !dragging) {
         NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
         NSRect image = self.imageRect;
@@ -1286,8 +1371,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     }
     if (!photo || writer || tool != Spacing || dragging)
         return;
-    hover = [self pixel:e];
-    [self probe:hover];
+    [self probe:self.rulerPixel flip:NO];
 }
 - (void)layoutCard {
     if (!writer)
@@ -1306,6 +1390,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 - (void)layout {
     [super layout];
+    [self updateScene];
     if (pulse && !NSEqualRects(pulse.frame, NSInsetRect(self.imageRect, -4, -4)))
         [pulse removeAnimationForKey:@"capture"];
     [self layoutCard];
@@ -1322,7 +1407,6 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     draft = mark.copy;
     BOOL pin = mark.tool == Pin;
     draft.textSize = mark.textSize ?: (pin ? 14 : 16) * box[0] / NSWidth(self.imageRect);
-    textAlignment.hidden = NO;
     if (original)
         [textAlignment selectSegmentWithTag:original.alignment];
     draft.alignment = [textAlignment tagForSegment:textAlignment.selectedSegment];
@@ -1377,7 +1461,6 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [card removeFromSuperview];
     card = nil;
     writer = nil;
-    textAlignment.hidden = tool != Text;
     BOOL pin = draft.tool == Pin;
     NSString *trimmed =
         [draft.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -1399,6 +1482,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 - (void)mouseDown:(NSEvent *)e {
     [flow stop];
+    hover = e.locationInWindow;
+    hasHover = YES;
     [self finishCard:YES];
     [self.window makeFirstResponder:self];
     pending = original = nil;
@@ -1407,7 +1492,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         [self.window performWindowDragWithEvent:e];
         return;
     }
-    start = [self pixel:e];
+    start = [self pixelAt:hover];
     dragging = NSPointInRect(start, R(0, 0, box[0], box[1]));
     if (!dragging)
         return;
@@ -1448,7 +1533,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         offset = P(box[6], box[7]);
         moving = NSPointInRect(start, NSOffsetRect(self.source, offset.x, offset.y));
     } else if (tool == Spacing)
-        [self probe:start];
+        [self probe:start flip:NO];
     else if (tool == Color) {
         NSColor *c = [[self.pixelData colorAtX:start.x
                                              y:start.y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -1488,7 +1573,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 - (void)mouseDragged:(NSEvent *)e {
     if (!dragging)
         return;
-    NSPoint p = [self pixel:e];
+    hover = e.locationInWindow;
+    NSPoint p = [self pixelAt:hover];
     p.x = MAX(0, MIN(p.x, box[0]));
     p.y = MAX(0, MIN(p.y, box[1]));
     if (tool == Move) {
@@ -1554,7 +1640,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 - (void)recognize:(NSImage *)image {
     CGImageRef ref = CGImageRetain([image CGImageForProposedRect:NULL context:nil hints:nil]);
     NSUInteger token = ++recognitionID;
-    NSInteger change = NSPasteboard.generalPasteboard.changeCount;
+    NSInteger change = clipboard.changeCount;
     [self message:@"Reading text locally…"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *text = [self recognizedText:ref];
@@ -1562,7 +1648,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (token != self->recognitionID)
                 return;
-            if (change != NSPasteboard.generalPasteboard.changeCount) {
+            if (change != self->clipboard.changeCount) {
                 [self message:@"Clipboard changed. Select the text again."];
                 return;
             }
@@ -1635,14 +1721,37 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     } else
         [self message:nil];
 }
+- (void)showRulerAxis {
+    [self message:@[
+        @"Automatic axis · S flips the ruler", @"Horizontal · S flips the ruler · ← returns to auto",
+        @"Vertical · S flips the ruler · ↑ returns to auto"
+    ][axis]];
+}
+- (BOOL)toolShortcut:(unichar)key {
+    bloodshot_Model state = self.sceneModel;
+    bloodshot_Action action = bs_route(&state, 0, key);
+    if (action.part == bloodshot_Part_FlipRuler) {
+        if (!dragging) {
+            [self probe:self.rulerPixel flip:YES];
+            [self showRulerAxis];
+        }
+        return YES;
+    }
+    if (action.part != bloodshot_Part_SelectTool)
+        return NO;
+    [self selectTool:state.tool];
+    if (tool == Spacing)
+        [self probe:self.rulerPixel flip:NO];
+    return YES;
+}
 - (void)keyDown:(NSEvent *)e {
     if (photo && !(e.modifierFlags &
                    (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))) {
-        NSUInteger index = [keys() indexOfObject:e.charactersIgnoringModifiers.lowercaseString];
-        if (index != NSNotFound) {
-            [self choose:tools[index]];
+        NSString *key = e.charactersIgnoringModifiers.lowercaseString;
+        if (e.isARepeat && tool == Spacing && [key isEqual:toolKey(Spacing)])
             return;
-        }
+        if (key.length == 1 && [self toolShortcut:[key characterAtIndex:0]])
+            return;
     }
     if (!photo || !e.charactersIgnoringModifiers.length)
         return;
@@ -1653,12 +1762,12 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         return;
     }
     if (tool == Spacing && k >= NSUpArrowFunctionKey && k <= NSRightArrowFunctionKey) {
+        if (dragging || e.isARepeat)
+            return;
         int choice = (k == NSUpArrowFunctionKey || k == NSDownArrowFunctionKey) ? 2 : 1;
         axis = axis == choice ? 0 : choice;
-        [self probe:hover];
-        [self message:@[
-            @"Auto axis", @"Horizontal · press again for auto", @"Vertical · press again for auto"
-        ][axis]];
+        [self probe:self.rulerPixel flip:NO];
+        [self showRulerAxis];
         return;
     }
     if (tool == Move && k >= NSUpArrowFunctionKey && k <= NSRightArrowFunctionKey &&
@@ -1682,9 +1791,13 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 - (void)redo:(id)sender {
     [self.window.undoManager redo];
+    [self updateScene];
 }
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
     SEL action = item.action;
+    if (action == @selector(choose:))
+        return photo && self.window.isKeyWindow &&
+               ![self.window.firstResponder isKindOfClass:NSTextView.class];
     if (action == @selector(capture:) || action == @selector(openFile) || action == @selector(pasteImage) ||
         action == @selector(paste:))
         return !capturing;
@@ -1703,9 +1816,9 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 - (void)pasteImage {
     [self show];
-    NSPasteboard *pb = NSPasteboard.generalPasteboard;
-    NSData *png = [pb dataForType:NSPasteboardTypePNG];
-    [self loadImage:png ? [[NSImage alloc] initWithData:png] : [[NSImage alloc] initWithPasteboard:pb]];
+    NSData *png = [clipboard dataForType:NSPasteboardTypePNG];
+    [self
+        loadImage:png ? [[NSImage alloc] initWithData:png] : [[NSImage alloc] initWithPasteboard:clipboard]];
 }
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
     return NSDragOperationCopy;
@@ -1734,8 +1847,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     if (active)
         [flow stop];
     capturing = active;
-    for (NSButton *button in inputButtons)
-        button.enabled = !active;
+    [self updateScene];
 }
 - (void)captureMode:(Shortcut)mode {
     if (capturing || self.window.attachedSheet || NSApp.modalWindow)
@@ -1819,27 +1931,30 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 - (NSData *)png {
     return [self.annotated representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
-- (BOOL)copyImageToPasteboard:(NSPasteboard *)pasteboard {
+- (BOOL)writeImage {
     [self finishCard:YES];
     NSData *image = self.png;
     if (!image.length)
         return NO;
-    [pasteboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
-    if (![pasteboard setData:image forType:NSPasteboardTypePNG])
+    [clipboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    if (![clipboard setData:image forType:NSPasteboardTypePNG])
         return NO;
     exported = YES;
     return YES;
 }
 - (void)copyImage {
-    BOOL copied = [self copyImageToPasteboard:NSPasteboard.generalPasteboard];
-    if (copied)
-        [sidebarEye play];
+    BOOL copied = [self writeImage];
     [self message:copied ? @"Copied the image." : @"Could not copy the image."];
+    if (!copied)
+        return;
+    if ([NSUserDefaults.standardUserDefaults boolForKey:closeOnCopyKey])
+        [self.window close];
+    else
+        [sidebarEye play];
 }
 - (void)copyText:(NSString *)text success:(NSString *)message {
-    NSPasteboard *pasteboard = NSPasteboard.generalPasteboard;
-    [pasteboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
-    BOOL copied = [pasteboard setString:text forType:NSPasteboardTypeString];
+    [clipboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    BOOL copied = [clipboard setString:text forType:NSPasteboardTypeString];
     [self message:copied ? message : @"Could not copy text."];
 }
 - (void)preview {
@@ -1908,31 +2023,24 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         exported = YES;
     [self message:saved ? @"Saved PNG." : @"Could not save PNG."];
 }
-- (void)dragFrom:(NSPoint)a to:(NSPoint)b {
+- (NSEvent *)mouseEvent:(NSEventType)kind atPixel:(NSPoint)p {
     NSRect rect = self.imageRect;
     CGFloat z = rect.size.width / box[0];
-    for (int i = 0; i < 3; i++) {
-        NSPoint p = i ? b : a;
-        NSPoint loc = [self convertPoint:P(rect.origin.x + p.x * z, rect.origin.y + p.y * z) toView:nil];
-        NSEventType kind = i == 0   ? NSEventTypeLeftMouseDown
-                           : i == 1 ? NSEventTypeLeftMouseDragged
-                                    : NSEventTypeLeftMouseUp;
-        NSEvent *event = [NSEvent mouseEventWithType:kind
-                                            location:loc
-                                       modifierFlags:0
-                                           timestamp:0
-                                        windowNumber:self.window.windowNumber
-                                             context:nil
-                                         eventNumber:i
-                                          clickCount:1
-                                            pressure:1];
-        if (!i)
-            [self mouseDown:event];
-        else if (i == 1)
-            [self mouseDragged:event];
-        else
-            [self mouseUp:event];
-    }
+    NSPoint loc = [self convertPoint:P(rect.origin.x + p.x * z, rect.origin.y + p.y * z) toView:nil];
+    return [NSEvent mouseEventWithType:kind
+                              location:loc
+                         modifierFlags:0
+                             timestamp:0
+                          windowNumber:self.window.windowNumber
+                               context:nil
+                           eventNumber:0
+                            clickCount:1
+                              pressure:1];
+}
+- (void)dragFrom:(NSPoint)a to:(NSPoint)b {
+    [self mouseDown:[self mouseEvent:NSEventTypeLeftMouseDown atPixel:a]];
+    [self mouseDragged:[self mouseEvent:NSEventTypeLeftMouseDragged atPixel:b]];
+    [self mouseUp:[self mouseEvent:NSEventTypeLeftMouseUp atPixel:b]];
 }
 - (void)smokePinLabel {
     NSPoint anchor = P(850, 150);
@@ -1987,10 +2095,11 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
               @"capture modes");
     NSCAssert([NSImage imageNamed:@"Status"] && [NSBundle.mainBundle imageForResource:@"Bloodshot.icns"],
               @"missing icon resources");
-    NSCAssert(!photo && controls.hidden && !welcome.hidden, @"normal launch must not load a sample");
+    NSCAssert(!photo && !welcome.hidden && !tools.count, @"normal launch must not load a sample");
     NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
+    clipboard = pb;
     [pb setString:@"Previous clipboard item" forType:NSPasteboardTypeString];
-    NSCAssert(![self copyImageToPasteboard:pb] &&
+    NSCAssert(![self writeImage] &&
                   [[pb stringForType:NSPasteboardTypeString] isEqual:@"Previous clipboard item"],
               @"an empty editor must leave the clipboard alone");
     [self showLoginOffer:YES];
@@ -2007,9 +2116,11 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     for (Shortcut i = FullScreen; i <= WindowCapture; i++) {
         CaptureChoice *button = launchButtons[i];
         NSRect rect = [self convertRect:button.bounds fromView:button];
-        NSCAssert(NSContainsRect(welcome.frame, rect), @"%@ outside welcome %@: %@", shortcutNames()[i],
-                  NSStringFromRect(welcome.frame), NSStringFromRect(rect));
-        NSCAssert(button.tag == i && button.action == @selector(capture:) && button.target == self &&
+        NSCAssert(NSContainsRect(self.bounds, rect) && NSMinY(rect) > NSMaxY(welcome.frame) &&
+                      NSMaxY(rect) < NSMinY(loginOffer.frame),
+                  @"%@ outside welcome %@: %@", shortcutNames()[i], NSStringFromRect(welcome.frame),
+                  NSStringFromRect(rect));
+        NSCAssert(button.tag == i && button.action == @selector(performControl:) && button.target == self &&
                       button.image && [button.shortcut containsString:@(i + 1).stringValue],
                   @"missing capture action for %@", shortcutNames()[i]);
         NSCAssert([self.captureMenu itemAtIndex:i].tag == i, @"editor menu action mismatch");
@@ -2022,18 +2133,21 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSMenuItem *captureItem = [[NSApp.mainMenu itemWithTitle:@"File"].submenu itemAtIndex:Area];
     [self setCapturing:YES];
     NSCAssert(!launchButtons[FullScreen].enabled && !launchButtons[Area].enabled &&
-                  !launchButtons[WindowCapture].enabled && !captureButton.enabled &&
-                  ![self validateUserInterfaceItem:captureItem],
+                  !launchButtons[WindowCapture].enabled && ![self validateUserInterfaceItem:captureItem],
               @"capture reentry");
     [self setCapturing:NO];
     NSCAssert(launchButtons[FullScreen].enabled && launchButtons[Area].enabled &&
-                  launchButtons[WindowCapture].enabled && captureButton.enabled &&
-                  [self validateUserInterfaceItem:captureItem],
+                  launchButtons[WindowCapture].enabled && [self validateUserInterfaceItem:captureItem],
               @"capture recovery");
     [self loadImage:sample()];
     [ShotArrival smokeWithWindow:self.window image:[photo CGImageForProposedRect:NULL context:nil hints:nil]];
     [self layoutSubtreeIfNeeded];
-    [self choose:tools[Spacing]];
+    [self setCapturing:YES];
+    NSCAssert(!captureButton.enabled, @"disabled toolbar capture");
+    [self setCapturing:NO];
+    NSCAssert(captureButton.enabled, @"toolbar capture recovery");
+    [tools[Spacing] performClick:nil];
+    NSCAssert(tool == Spacing && !target.hidden, @"Blood tool action did not update the toolbar");
     NSButton *zoom = [self.window standardWindowButton:NSWindowZoomButton];
     NSRect zoomFrame = [self convertRect:zoom.bounds fromView:zoom];
     NSCAssert(zoom && NSMaxY(zoomFrame) < NSMinY(sidebarTitle.frame) &&
@@ -2047,7 +2161,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
               @"sidebar overlaps other controls at minimum size");
     NSMenuItem *copy = [[NSApp.mainMenu itemWithTitle:@"Edit"].submenu itemWithTitle:@"Copy"];
     NSCAssert(copy.action == @selector(copy:) && [copy.keyEquivalent isEqual:@"c"] && !copy.target &&
-                  copyButton.action == @selector(copyImage) && copyButton.target == self &&
+                  copyButton.action == @selector(performControl:) && copyButton.target == self &&
                   NSMinX(copyButton.frame) > NSMaxX(hint.frame) &&
                   NSMaxY(self.imageRect) < NSMinY(hint.frame) &&
                   NSContainsRect(self.bounds, copyButton.frame),
@@ -2089,18 +2203,33 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     bs_move(box, 8, -23, -10, false);
     NSCAssert([self.offsetLabel isEqual:@"23 px ←  10 px ↑"], @"diagonal offset");
     [self reset];
-    [self choose:tools[Spacing]];
+    NSPoint gapPoint = P(120, 65);
+    [self mouseMoved:[self mouseEvent:NSEventTypeMouseMoved atPixel:gapPoint]];
+    NSCAssert([self toolShortcut:'s'] && tool == Spacing && pending && !pending.vertical &&
+                  pending.length == 21,
+              @"S must show the automatic ruler without a mouse move");
     target.stringValue = @"44";
-    [self dragFrom:P(120, 65) to:P(120, 65)];
+    NSCAssert([self toolShortcut:'s'] && pending.vertical && pending.a.x == gapPoint.x &&
+                  pending.target == 44,
+              @"S must flip the live ruler at the same pixel");
+    NSCAssert([self toolShortcut:'s'] && !pending.vertical && pending.length == 21 && pending.target == 44 &&
+                  !marks.count,
+              @"the next S must flip back without a new mark");
+    [self dragFrom:gapPoint to:gapPoint];
     Mark *gap = marks.lastObject;
 
     NSCAssert(gap && !gap.vertical && gap.a.x == 112 && gap.b.x > 130 && gap.b.x < 150, @"bad measured gap");
     NSCAssert([[gap dimension:unit] isEqual:@"21 → 44 px"], @"missing target");
+    NSCAssert([self toolShortcut:'s'] && pending.vertical && marks.count == 1 && marks.lastObject == gap &&
+                  !gap.vertical,
+              @"flipping must preserve a pinned ruler");
+    [self choose:tools[Spacing]];
+    NSCAssert(!axis && !pending, @"the Spacing button must restore auto detection");
     [self dragFrom:P(457, 95) to:P(457, 145)];
     NSCAssert(marks.lastObject.vertical && marks.lastObject.length == 50, @"wrong vertical ruler");
-    [self toggleUnits];
+    [units performClick:nil];
     NSCAssert([[marks.lastObject dimension:unit] isEqual:@"25 pt"], @"Retina conversion");
-    [self toggleUnits];
+    [units performClick:nil];
     [self choose:tools[Pin]];
     [self dragFrom:P(492, 62) to:P(492, 62)];
     NSCAssert(marks.count == 3 && marks.lastObject.number == 1 && !writer && !card &&
@@ -2110,14 +2239,13 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [self choose:tools[Spacing]];
     NSData *image = self.png;
     NSCAssert([image writeToFile:@"build/spacing.png" atomically:YES], @"spacing write failed");
-    NSCAssert(self.hasUnsavedChanges && [self copyImageToPasteboard:pb] && !self.hasUnsavedChanges,
+    NSCAssert(self.hasUnsavedChanges && [self writeImage] && !self.hasUnsavedChanges,
               @"copy did not acknowledge edits");
     NSCAssert(pb.pasteboardItems.count == 1 &&
                   [pb.pasteboardItems.firstObject.types isEqual:@[ NSPasteboardTypePNG ]] &&
                   [[pb dataForType:NSPasteboardTypePNG] isEqual:image] &&
                   ![pb stringForType:NSPasteboardTypeString] && [[NSImage alloc] initWithPasteboard:pb],
               @"copy must write a single readable PNG");
-    [pb releaseGlobally];
     saveSnapshot(self.window, @"build/editor.png");
     NSPanel *preview = [self previewForImage:self.annotated];
     [preview.contentView layoutSubtreeIfNeeded];
@@ -2226,6 +2354,40 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert(!pixels && !flow && [self.png isEqual:withPin] && self.hasUnsavedChanges &&
                   self.window.undoManager.canUndo,
               @"closing the editor must release caches but retain pending edits and undo");
+
+    // Observe the actual window close, without ordering a test window on screen.
+    __block NSUInteger closes = 0;
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
+                                                                  object:self.window
+                                                                   queue:nil
+                                                              usingBlock:^(__unused NSNotification *note) {
+                                                                  closes++;
+                                                              }];
+    // Override only this test process. Never write the user's preference.
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSDictionary *arguments = [defaults volatileDomainForName:NSArgumentDomain];
+    [defaults removeVolatileDomainForName:NSArgumentDomain];
+    [defaults setVolatileDomain:@{closeOnCopyKey : @NO} forName:NSArgumentDomain];
+    [self copy:copy];
+    NSCAssert(closes == 0 && [[pb dataForType:NSPasteboardTypePNG] isEqual:withPin], @"keep-open copy");
+    [defaults removeVolatileDomainForName:NSArgumentDomain];
+    [defaults setVolatileDomain:@{closeOnCopyKey : @YES} forName:NSArgumentDomain];
+    [self copyText:@"#F00000" success:@"Copied a color"];
+    NSCAssert(closes == 0 && [[pb stringForType:NSPasteboardTypeString] isEqual:@"#F00000"],
+              @"text copy closed the editor");
+    clipboard = nil;
+    [copyButton performClick:nil];
+    NSCAssert(closes == 0 && [hint.stringValue containsString:@"Could not copy"],
+              @"failed copy closed the editor");
+    clipboard = pb;
+    [copyButton performClick:nil];
+    NSCAssert(closes == 1 && [[pb dataForType:NSPasteboardTypePNG] isEqual:withPin] &&
+                  self.window.undoManager.canUndo && [self.png isEqual:withPin],
+              @"successful copy must close only the editor and preserve the session");
+    [defaults removeVolatileDomainForName:NSArgumentDomain];
+    [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    [pb releaseGlobally];
 }
 @end
 
@@ -2254,7 +2416,7 @@ static NSString *const dismissedLoginKey = @"DismissedLoginOffer";
     NSStatusItem *statusItem;
     NSMenu *fileMenu, *tray;
     NSMenuItem *trayAnimations, *trayLogin;
-    NSSwitch *loginSwitch;
+    NSSwitch *loginSwitch, *closeOnCopySwitch;
     NSTextField *loginHint, *screenHint;
     NSButton *reviewLogin, *reviewScreen, *revealApp;
     AccessPanel *captureHelp;
@@ -2309,14 +2471,6 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     if (flags & optionKey)
         mask |= NSEventModifierFlagOption;
     return mask;
-}
-static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
-    NSTextField *header = [NSTextField labelWithString:title];
-    header.font = [NSFont boldSystemFontOfSize:15];
-    header.frame = R(24, y, 220, 22);
-    if (@available(macOS 26.0, *))
-        header.accessibilityRole = NSAccessibilityHeadingRole;
-    [body addSubview:header];
 }
 @implementation App
 - (void)displayLoginStatus:(SMAppServiceStatus)status {
@@ -2618,116 +2772,144 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
     [previewEye play];
     previewPulse = playPulse(settings.contentView, previewEye.frame, previewPulse);
 }
+- (void)toggleCloseOnCopy:(NSSwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.state == NSControlStateValueOn forKey:closeOnCopyKey];
+}
+
+- (NSView *)preferenceView:(const Element *)e {
+    NSString *label = uiText(e->text);
+    bloodshot_Part part = e->action.part;
+    switch (part) {
+    case bloodshot_Part_Caption: {
+        NSTextField *field = [NSTextField labelWithString:label];
+        if (e->size == 15) {
+            field.font = [NSFont boldSystemFontOfSize:e->size];
+            if (@available(macOS 26.0, *))
+                field.accessibilityRole = NSAccessibilityHeadingRole;
+        } else if (e->size == 12) {
+            field.font = [NSFont systemFontOfSize:e->size];
+            field.textColor = NSColor.secondaryLabelColor;
+        }
+        return field;
+    }
+    case bloodshot_Part_Login:
+    case bloodshot_Part_CloseOnCopy:
+    case bloodshot_Part_Animations: {
+        NSSwitch *toggle = [NSSwitch new];
+        toggle.accessibilityLabel = label;
+        toggle.target = self;
+        if (part == bloodshot_Part_Login) {
+            loginSwitch = toggle;
+            toggle.action = @selector(toggleLogin:);
+        } else if (part == bloodshot_Part_CloseOnCopy) {
+            closeOnCopySwitch = toggle;
+            toggle.action = @selector(toggleCloseOnCopy:);
+            toggle.state = [NSUserDefaults.standardUserDefaults boolForKey:closeOnCopyKey]
+                               ? NSControlStateValueOn
+                               : NSControlStateValueOff;
+        } else {
+            animationSwitch = toggle;
+            toggle.action = @selector(changeMotion:);
+        }
+        return toggle;
+    }
+    case bloodshot_Part_LoginItems:
+        return reviewLogin = [NSButton buttonWithTitle:label target:self action:@selector(reviewLoginItems)];
+    case bloodshot_Part_Access:
+        return reviewScreen = [NSButton buttonWithTitle:label target:self action:@selector(showAccessGuide)];
+    case bloodshot_Part_Reveal:
+        revealApp = [NSButton buttonWithTitle:label target:self action:@selector(showAppInFinder)];
+        revealApp.toolTip = @"Reveal this copy of Bloodshot in Finder";
+        return revealApp;
+    case bloodshot_Part_LoginHint:
+    case bloodshot_Part_ScreenHint:
+    case bloodshot_Part_Warning:
+    case bloodshot_Part_MotionHint: {
+        NSTextField *field = (part == bloodshot_Part_Warning || part == bloodshot_Part_ScreenHint)
+                                 ? [NSTextField wrappingLabelWithString:@""]
+                                 : [NSTextField labelWithString:@""];
+        field.font = [NSFont systemFontOfSize:12];
+        field.textColor = NSColor.secondaryLabelColor;
+        if (part == bloodshot_Part_LoginHint)
+            loginHint = field;
+        else if (part == bloodshot_Part_ScreenHint)
+            screenHint = field;
+        else if (part == bloodshot_Part_Warning)
+            warning = field;
+        else
+            motionHint = field;
+        return field;
+    }
+    case bloodshot_Part_Rule: {
+        NSBox *divider = [NSBox new];
+        divider.boxType = NSBoxSeparator;
+        return divider;
+    }
+    case bloodshot_Part_Modifiers:
+    case bloodshot_Part_Letter: {
+        NSUInteger i = e->action.index;
+        NSCAssert(i < ShortcutCount, @"Unknown shortcut");
+        NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+        BOOL modifier = part == bloodshot_Part_Modifiers;
+        if (modifier)
+            mods[i] = popup;
+        else
+            letters[i] = popup;
+        [popup addItemsWithTitles:modifier ? modChoices() : keyChoices()];
+        popup.tag = i;
+        popup.accessibilityLabel =
+            [shortcutNames()[i] stringByAppendingString:modifier ? @" modifiers" : @" key"];
+        popup.target = self;
+        popup.action = @selector(changeShortcut:);
+        return popup;
+    }
+    case bloodshot_Part_Effect: {
+        NSButton *box = [NSButton checkboxWithTitle:label target:self action:@selector(changeMotion:)];
+        box.identifier = @[ flyKey, dripsKey, pulseKey, eyeKey, flowKey ][e->action.index];
+        [effects addObject:box];
+        return box;
+    }
+    case bloodshot_Part_Speed:
+        speed = [NSSegmentedControl segmentedControlWithLabels:@[ @"Slow", @"Normal", @"Fast" ]
+                                                  trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                        target:self
+                                                        action:@selector(changeMotion:)];
+        speed.selectedSegmentBezelColor = rgb(0xd81735);
+        speed.accessibilityLabel = @"Animation speed";
+        return speed;
+    case bloodshot_Part_PreviewEye:
+        return previewEye = [EyeView new];
+    case bloodshot_Part_PreviewMotion:
+        previewEffects = [NSButton buttonWithTitle:label target:self action:@selector(previewMotion)];
+        previewEffects.image = symbol(@"play.fill", @"Preview animations");
+        previewEffects.imagePosition = NSImageLeading;
+        previewEffects.bezelColor = rgb(e->background);
+        return previewEffects;
+    default:
+        return nil;
+    }
+}
 - (void)buildSettings {
-    settings = [[NSPanel alloc] initWithContentRect:R(0, 0, 460, 637)
+    bloodshot_Model state = {.width = 460, .height = 637, .settings = true};
+    settings = [[NSPanel alloc] initWithContentRect:R(0, 0, state.width, state.height)
                                           styleMask:baseWindowStyle
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
     styleWindow(settings, @"Bloodshot Settings");
     settings.delegate = self;
     settings.releasedWhenClosed = NO;
-    NSView *body = settings.contentView;
-    body.wantsLayer = YES;
-    settingsHeading(body, @"Open at Login", 573);
-    loginSwitch = [[NSSwitch alloc] initWithFrame:R(390, 571, 46, 26)];
-    loginSwitch.accessibilityLabel = @"Open at Login";
-    loginSwitch.target = self;
-    loginSwitch.action = @selector(toggleLogin:);
-    [body addSubview:loginSwitch];
-    reviewLogin = [NSButton buttonWithTitle:@"Login Items…" target:self action:@selector(reviewLoginItems)];
-    reviewLogin.frame = R(312, 569, 124, 28);
-    [body addSubview:reviewLogin];
-    loginHint = [NSTextField labelWithString:@""];
-    loginHint.frame = R(24, 550, 412, 18);
-    settingsHeading(body, @"Screen Recording", 512);
-    reviewScreen = [NSButton buttonWithTitle:@"Set Up Access…" target:self action:@selector(showAccessGuide)];
-    reviewScreen.frame = R(298, 509, 138, 28);
-    [body addSubview:reviewScreen];
-    revealApp = [NSButton buttonWithTitle:@"Show App" target:self action:@selector(showAppInFinder)];
-    revealApp.frame = R(195, 509, 94, 28);
-    revealApp.toolTip = @"Reveal this copy of Bloodshot in Finder";
-    [body addSubview:revealApp];
-    screenHint = [NSTextField wrappingLabelWithString:@""];
-    screenHint.frame = R(24, 475, 412, 34);
-    for (NSTextField *field in @[ loginHint, screenHint ]) {
-        field.font = [NSFont systemFontOfSize:12];
-        field.textColor = NSColor.secondaryLabelColor;
-        [body addSubview:field];
-    }
-    NSBox *rule = [NSBox new];
-    rule.boxType = NSBoxSeparator;
-    rule.frame = R(24, 471, 412, 1);
-    [body addSubview:rule];
-    settingsHeading(body, @"Global Shortcuts", 441);
-    for (int i = 0; i < ShortcutCount; i++) {
-        CGFloat y = 397 - i * 39;
-        NSTextField *name = [NSTextField labelWithString:shortcutNames()[i]];
-        CGFloat labelHeight = name.intrinsicContentSize.height;
-        name.frame = R(24, y + round((30 - labelHeight) / 2), 172, labelHeight);
-        [body addSubview:name];
-        mods[i] = [[NSPopUpButton alloc] initWithFrame:R(200, y, 122, 30) pullsDown:NO];
-        letters[i] = [[NSPopUpButton alloc] initWithFrame:R(328, y, 108, 30) pullsDown:NO];
-        [mods[i] addItemsWithTitles:modChoices()];
-        [letters[i] addItemsWithTitles:keyChoices()];
-        for (NSPopUpButton *popup in @[ mods[i], letters[i] ]) {
-            popup.tag = i;
-            popup.target = self;
-            popup.action = @selector(changeShortcut:);
-            [body addSubview:popup];
-        }
-    }
-    warning = [NSTextField wrappingLabelWithString:@""];
-    warning.frame = R(24, 271, 412, 34);
-    warning.font = [NSFont systemFontOfSize:12];
-    warning.textColor = NSColor.secondaryLabelColor;
-    [body addSubview:warning];
-    NSBox *divider = [NSBox new];
-    divider.boxType = NSBoxSeparator;
-    divider.frame = R(24, 262, 412, 1);
-    [body addSubview:divider];
-    settingsHeading(body, @"Animations", 225);
-    animationSwitch = [[NSSwitch alloc] initWithFrame:R(390, 223, 46, 26)];
-    animationSwitch.accessibilityLabel = @"Animations";
-    animationSwitch.target = self;
-    animationSwitch.action = @selector(changeMotion:);
-    [body addSubview:animationSwitch];
+    settings.contentView.wantsLayer = YES;
     effects = [NSMutableArray array];
-    NSArray *keys = @[ flyKey, dripsKey, pulseKey, eyeKey, flowKey ];
-    NSArray *titles = @[
-        @"Move shot into editor", @"Screen glow and drips", @"Image border pulse", @"Eye and blood tear",
-        @"Blood flow on hover"
-    ];
-    for (NSUInteger i = 0; i < keys.count; i++) {
-        NSButton *box = [NSButton checkboxWithTitle:titles[i] target:self action:@selector(changeMotion:)];
-        box.identifier = keys[i];
-        box.frame = R(24 + (i % 2) * 208, 186 - (i / 2) * 31, 204, 24);
-        [effects addObject:box];
-        [body addSubview:box];
+    Element nodes[MaxElements];
+    NSUInteger count = presentScene(state, nodes);
+    for (NSUInteger i = 0; i < count; i++) {
+        NSView *view = [self preferenceView:&nodes[i]];
+        NSCAssert(view, @"Missing native settings control");
+        NSRect rect = nativeRect(nodes[i].bounds);
+        rect.origin.y = state.height - NSMaxY(rect);
+        view.frame = rect;
+        [settings.contentView addSubview:view];
     }
-    NSTextField *label = [NSTextField labelWithString:@"Speed"];
-    label.frame = R(24, 84, 150, 18);
-    [body addSubview:label];
-    speed = [NSSegmentedControl segmentedControlWithLabels:@[ @"Slow", @"Normal", @"Fast" ]
-                                              trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                    target:self
-                                                    action:@selector(changeMotion:)];
-    speed.frame = R(200, 79, 236, 28);
-    speed.selectedSegmentBezelColor = rgb(0xd81735);
-    speed.accessibilityLabel = @"Animation speed";
-    [body addSubview:speed];
-    previewEye = [[EyeView alloc] initWithFrame:R(21, 12, 46, 46)];
-    [body addSubview:previewEye];
-    motionHint = [NSTextField labelWithString:@""];
-    motionHint.frame = R(76, 25, 238, 18);
-    motionHint.font = [NSFont systemFontOfSize:12];
-    motionHint.textColor = NSColor.secondaryLabelColor;
-    [body addSubview:motionHint];
-    previewEffects = [NSButton buttonWithTitle:@"Preview" target:self action:@selector(previewMotion)];
-    previewEffects.frame = R(322, 20, 114, 30);
-    previewEffects.image = symbol(@"play.fill", @"Preview animations");
-    previewEffects.imagePosition = NSImageLeading;
-    previewEffects.bezelColor = rgb(0xd81735);
-    [body addSubview:previewEffects];
     [settings center];
 }
 - (void)showSettings {
@@ -2774,8 +2956,8 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
     add(edit, @"Paste", nil, @selector(paste:), @"v");
     add(edit, @"Select All", nil, @selector(selectAll:), @"a");
     NSMenu *tools = submenu(menu, @"Tools");
-    for (NSUInteger i = 0; i < names().count; i++) {
-        NSMenuItem *item = add(tools, names()[i], editor, @selector(choose:), keys()[i]);
+    for (Tool i = 0; i < ToolCount; i++) {
+        NSMenuItem *item = add(tools, uiText(toolInfo(i)->name), editor, @selector(choose:), toolKey(i));
         item.keyEquivalentModifierMask = 0;
         item.tag = i;
     }
@@ -2848,6 +3030,12 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
                   [tray itemWithTitle:@"Copy Image"].action == @selector(copyImage) &&
                   NSMinY(letters[WindowCapture].frame) > NSMaxY(warning.frame),
               @"capture shortcuts and copy");
+    NSCAssert(closeOnCopySwitch.target == self && closeOnCopySwitch.action == @selector(toggleCloseOnCopy:) &&
+                  closeOnCopySwitch.state ==
+                      [NSUserDefaults.standardUserDefaults boolForKey:closeOnCopyKey] &&
+                  [[[NSUserDefaults.standardUserDefaults volatileDomainForName:NSRegistrationDomain]
+                      objectForKey:closeOnCopyKey] boolValue],
+              @"Close Editor After Copy must default on and show the saved setting");
     [self displayLoginStatus:SMAppServiceStatusEnabled];
     NSCAssert(trayLogin.state && loginSwitch.state && reviewLogin.hidden, @"login on");
     [self displayLoginStatus:SMAppServiceStatusRequiresApproval];
@@ -2863,6 +3051,9 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
     [self displayScreenAccess:AccessWaiting];
     NSCAssert(!revealApp.hidden && reviewScreen.action == @selector(showAccessGuide),
               @"missing screen access recovery actions");
+    [self refreshShortcuts];
+    [self refreshMotion];
+    saveSnapshot(settings, @"build/settings.png");
 }
 - (void)prepareEditor {
     if (window)
@@ -2891,6 +3082,7 @@ static void settingsHeading(NSView *body, NSString *title, CGFloat y) {
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     BOOL atLogin = loginLaunch(NSAppleEventManager.sharedAppleEventManager.currentAppleEvent);
     [NSUserDefaults.standardUserDefaults registerDefaults:@{
+        closeOnCopyKey : @YES,
         animationsKey : @YES,
         flyKey : @YES,
         dripsKey : @YES,

@@ -1,107 +1,144 @@
-# Bloodshot
+<p align="center">
+  <img src="docs/icon.png" width="104" height="104" alt="">
+</p>
 
-**Show the change in one screenshot.**
+<h1 align="center">Bloodshot</h1>
 
-Bloodshot is a native screenshot editor for Apple silicon Macs with macOS 15 or later. Capture an area, move a control or mark a gap, then paste the annotated image into a chat. Everything runs on your Mac without an account or a network connection.
+<p align="center">
+  <strong>Show the change in one screenshot.</strong><br>
+  Move a control, measure a gap or pin a note. Paste the result anywhere.
+</p>
 
-![Bloodshot with a sample Leech window, a gap marked 21 → 44 px, a 50 px ruler, a numbered pin and a label attached to a corner](docs/bloodshot.png)
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#shortcuts">Shortcuts</a> ·
+  <a href="https://github.com/cyriltovena/bloodshot/releases/latest">Download for Mac</a> ·
+  <a href="#build-from-source">Build from source</a>
+</p>
 
-The editor shows a synthetic image. The first ruler measures a **21 px** gap and shows the **44 px** target. The line from “Match this radius” points to the exact corner.
+![Bloodshot measuring a 21 px gap with a 44 px target, a 50 px vertical ruler and a note attached to a corner](docs/bloodshot.png)
+
+<p align="center">
+  <sub>Native macOS app · Apple silicon · macOS 15 or later · Built with <a href="https://github.com/anomalyco/blood">Blood</a> and AppKit</sub>
+</p>
 
 ## Install
-
-### Homebrew
 
 ```sh
 brew install cyriltovena/tap/bloodshot
 bloodshot
 ```
 
-The formula installs the complete app and a launcher. Run `bloodshot --version` to check the version. To find the app in Finder, run this command.
+Look for the eye in the menu bar. Press <kbd>⇧⌘2</kbd> and drag to capture an area. On first capture, follow the **Screen Recording** guide. You can also drop an image into the editor without screen access.
 
-```sh
-open -R "$(brew --prefix cyriltovena/tap/bloodshot)/libexec/Bloodshot.app"
-```
+> [!NOTE]
+> The release uses an ad hoc signature and has no Apple notarization. macOS can block the first launch. Check the source and checksum before you follow [Apple’s guide for downloaded apps](https://support.apple.com/en-us/102445).
 
-### Manual install
+<details>
+<summary><strong>Install without Homebrew</strong></summary>
 
-Download `bloodshot-0.1.0-macos-arm64.tar.gz` and its `.sha256` file from **Releases**. Open Terminal in the download folder. Verify the archive before you extract it.
+Download the [Mac archive](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.0/bloodshot-0.1.0-macos-arm64.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.0/bloodshot-0.1.0-macos-arm64.tar.gz.sha256). Open Terminal in the download folder.
 
 ```sh
 shasum -a 256 -c bloodshot-0.1.0-macos-arm64.tar.gz.sha256 &&
   tar -xzf bloodshot-0.1.0-macos-arm64.tar.gz
 ```
 
-Move `Bloodshot.app` from the extracted folder to **Applications**. Open the app from there.
+Move the complete `Bloodshot.app` from the extracted folder to **Applications**. Open it there.
 
-The release uses an ad hoc signature and has no Apple notarization. macOS can ask for approval or block the first launch. Check the source and checksum before you follow [Apple’s instructions for opening downloaded apps](https://support.apple.com/en-us/102445).
+</details>
 
-## Capture
+<details>
+<summary><strong>Set up or repair screen access</strong></summary>
 
-Choose a capture mode from the welcome screen, the **File** menu or the eye in the menu bar. In the editor, click the viewfinder for an area. Use the arrow beside it for the other modes.
+1. Open **Bloodshot → Settings → Set Up Access**.
+2. Choose **Open System Settings**. Go to **Privacy & Security → Screen & System Audio Recording**.
+3. Drag the app card from the guide into the list. Turn on Bloodshot.
+4. Wait for **Allowed**. The guide checks access every two seconds without taking a screenshot.
+5. If macOS requests a restart, save your work. Quit and reopen Bloodshot.
 
-| Shortcut | Action |
+An old entry can remain enabled after an update or a switch between installations. If capture still fails, remove the old Bloodshot entry and add the current app. Bloodshot never resets permissions. See [Apple’s screen access guide](https://support.apple.com/guide/mac-help/control-access-screen-system-audio-recording-mchld6aa7d23/mac).
+
+To locate the Homebrew app in Finder, run this command.
+
+```sh
+open -R "$(brew --prefix cyriltovena/tap/bloodshot)/libexec/Bloodshot.app"
+```
+
+</details>
+
+## Show the change
+
+**Move a control.** Press <kbd>M</kbd>. Draw a box around a control, then drag it into place. The stripes show where it was. The arrow shows the distance. Hold Shift to lock the axis, or use the arrow keys to move by one pixel. Shift and an arrow move by ten.
+
+![A proposed 44 px move to the right, with a striped strip at the original position](docs/move.png)
+
+**Measure a gap.** Press <kbd>S</kbd> and point at a gap. Tap <kbd>S</kbd> again to flip the ruler between horizontal and vertical. Click to pin the measurement. Double-click to add a target such as **21 → 44 px**. Drag for a manual ruler. For a Retina capture, switch from pixels to points.
+
+**Attach a note.** Press <kbd>P</kbd> and click to drop a numbered pin. Click its number to replace it with text. Drag the label away from the detail it covers. The line stays attached. Drag the dot to move both. Clear the label to restore the number.
+
+**Copy and paste.** Press <kbd>⌘C</kbd> on the canvas. Bloodshot copies one annotated PNG and closes the editor. Press <kbd>⌘V</kbd> in a chat or issue. Type your message there. Bloodshot never sends a message or replaces the clipboard on a timer.
+
+To keep the editor open, turn off **Settings → Close Editor After Copy**. You can always choose **Show Editor** from the eye menu to return to the image and its undo history.
+
+## Shortcuts
+
+| Capture anywhere | In the editor |
 | --- | --- |
-| ⇧⌘1 | Capture the main display |
-| ⇧⌘2 | Drag to capture an area |
-| ⇧⌘3 | Click to capture a window |
+| <kbd>⇧⌘1</kbd> Main display | <kbd>⌘O</kbd> Open an image |
+| <kbd>⇧⌘2</kbd> Drag an area | <kbd>⌘V</kbd> Paste an image |
+| <kbd>⇧⌘3</kbd> Pick a window | <kbd>⌘P</kbd> Preview the result |
+| <kbd>Space</kbd> Switch between area and window | <kbd>⌘S</kbd> Save a PNG |
+| <kbd>Esc</kbd> Cancel capture | <kbd>⌘Z</kbd> Undo · <kbd>⇧⌘Z</kbd> Redo |
 
-Press **Space** to switch between area and window selection. Press **Escape** to cancel. Bloodshot opens the editor near the selection. You can also open a file (⌘O), drop an image or paste one (⌘V).
+Change or disable each global shortcut in **Settings** (<kbd>⌘,</kbd>). If macOS already uses <kbd>⇧⌘3</kbd>, choose another shortcut or change **System Settings → Keyboard → Keyboard Shortcuts → Screenshots**.
 
-Use **Bloodshot → Settings** (⌘,) to change or disable each shortcut. If macOS or another app owns a shortcut, Bloodshot marks it unavailable. This can happen with ⇧⌘3. Choose a free combination or change the conflict in **System Settings → Keyboard → Keyboard Shortcuts → Screenshots**.
+<details>
+<summary><strong>More tools and controls</strong></summary>
 
-Close the editor (⌘W) to keep the image and shortcuts available from the menu bar. Choose **Show Editor** to return. **Open at Login** is optional. Enable it from the welcome screen, the eye menu or Settings. At login, Bloodshot waits until you need the editor before it creates the window.
+| Key | Tool | Use |
+| --- | --- | --- |
+| <kbd>M</kbd> | Move | Show one proposed move per image. **Reset Move** clears it. Save a comparison with **Save PNG**. |
+| <kbd>S</kbd> | Spacing | Use ← or ↑ to lock an axis. Press the same arrow again for automatic detection. Click **Spacing** to reset the axis. |
+| <kbd>P</kbd> | Pin | Click a label to edit it. Return applies the change. Escape cancels it. |
+| <kbd>T</kbd> | Text | Add a label with left, center or right alignment. Shift-Return adds a line. |
+| <kbd>A</kbd> · <kbd>B</kbd> · <kbd>H</kbd> | Arrow · Box · Highlight | Drag to mark a detail. |
+| <kbd>R</kbd> | Redact | Cover source pixels with opaque black. Check your labels before you share. |
+| <kbd>C</kbd> | Crop | Keep the selected area. Crop flattens regular markup and clears pins, rulers and the proposed move. |
+| <kbd>O</kbd> | OCR | Copy text from a region with Apple Vision. |
+| <kbd>I</kbd> | Color | Copy a pixel’s hex value. |
 
-### Screen Recording permission
+While you edit a label, <kbd>⌘C</kbd> copies the selected text. Text and color copies keep the editor open. A failed image copy also leaves it open.
 
-The first capture asks macOS for screen access if the app needs it. File import, drag and drop, and paste work without this permission. Bloodshot takes still screenshots and does not record audio.
+</details>
 
-If macOS denies the request, Bloodshot shows a small setup guide. You can also open it from **Bloodshot → Settings → Set Up Access**. Choose **Open System Settings** to go to **Privacy & Security → Screen & System Audio Recording**. See [Apple’s screen access guide](https://support.apple.com/guide/mac-help/control-access-screen-system-audio-recording-mchld6aa7d23/mac).
+## On your Mac
 
-If Bloodshot already appears enabled, the entry can refer to an older build. This can happen after an ad hoc update or a switch between installations.
-
-1. Remove the old Bloodshot entry if the switch is on but capture still fails.
-2. Drag the **Bloodshot.app** card from the guide into the list. You can also use **Show in Finder** and the **+** button.
-3. Turn on Bloodshot. The guide checks access every two seconds until it shows **Allowed** or you close it.
-4. If the guide asks for a restart, save your edits first. Quit and reopen Bloodshot.
-
-Bloodshot checks access on each capture. It never resets permissions. The guide checks permission without taking a screenshot. After setup, use your shortcut to capture when you are ready.
-
-## Annotate
-
-Choose a tool or press its letter when the canvas has focus. Use ⌘Z to undo and ⇧⌘Z to redo.
-
-- **Move (M)** selects a region. Drag inside it to show the proposed position. Shift locks the axis. The arrow keys move the selection by one pixel, or ten with Shift. Stripes show the old position. A label shows the distance and direction in pixels. **Reset Move** clears the proposal. Each image supports one move.
-- **Spacing (S)** measures the gap under the pointer. Click to pin it. Double-click to enter a target. Drag for a manual ruler on shadows or gradients. Use an arrow key to lock the axis. Repeat to restore automatic detection. Switch from pixels to points for a 2× image.
-- **Pin (P)** places a number with one click. Click the number to replace it with a label. Drag the label to move it independently. Drag the dot to move the pin and its label together. Click the label to edit it again. Clear it and press Return to restore the number.
-- **Text (T)** adds a separate label. Click a label with its tool to edit it. Use the alignment buttons for left, center or right alignment. Shift-Return adds a line. Return applies the change. Escape cancels it.
-- **Arrow (A)**, **Box (B)** and **Highlight (H)** add markup. **OCR (O)** copies text from a region with Apple’s on-device Vision framework. **Color (I)** copies a pixel’s hex value.
-- **Redact (R)** covers source pixels with opaque black. Check your labels for sensitive text before you share the image. **Crop (C)** flattens regular markup and clears pins, measurements and the proposed move.
-
-### Paste into a chat
-
-Choose **Copy** or press ⌘C on the canvas. Paste with ⌘V in your chat. Bloodshot puts one annotated PNG on the local clipboard. Type any message directly in the chat. The app never sends a message or changes the clipboard on a timer.
-
-Use **Preview** (⌘P) to inspect the image that **Copy** produces. A proposed move keeps the original image size. **Save PNG** (⌘S) also lets you include a comparison of the original and proposed positions. While you edit text, ⌘C copies the selected text.
-
-### Motion and privacy
-
-All five effects start enabled. In **Settings**, adjust the capture transition, screen glow, border pulse, eye animation and pointer trail. Choose **Slow**, **Normal** or **Fast**. **Preview** shows the effects without a capture. The welcome screen has waves. After a capture, the trail follows the pointer outside the image. Turn off **Animations** in the eye menu to stop all effects. Bloodshot respects **Reduce Motion**.
-
-Bloodshot removes its private temporary capture folder when the macOS screenshot tool exits. It keeps one session in memory, including undo history. Closing the editor releases the ruler buffer and preview. Save important images before you quit (⌘Q).
+- **Menu bar.** Close the window with <kbd>⌘W</kbd>. The shortcuts stay active. Enable **Open at Login** to start in the menu bar after a restart.
+- **Motion.** Adjust the capture transition, screen glow, border pulse, eye and pointer trail in **Settings**. The eye menu can disable all effects. Bloodshot respects **Reduce Motion**.
+- **Privacy.** Capture, markup and text recognition run on your Mac. Bloodshot needs no account or network connection. It takes still images without audio and removes its temporary capture folder when the screenshot tool exits.
+- **Session.** Bloodshot keeps one image and its undo history in memory. Save important images before you quit with <kbd>⌘Q</kbd>.
 
 ## Build from source
 
-Use an Apple silicon Mac, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood) **0.0.20**. Blood supplies geometry and pixel analysis as a static library. Objective-C hosts the AppKit editor. Metal renders the optional pointer effects.
+Use an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood). The project pins Blood **0.0.22**. The first build fetches the UI packages in [package.lock](package.lock).
 
 ```sh
+git clone https://github.com/cyriltovena/bloodshot.git
+cd bloodshot
+~/.blood/bin/blood toolchain install 0.0.22
 make test
 make run
 ```
 
-The defaults are `BLOOD=~/.blood/bin/blood` and `BUNDLE=build/Bloodshot.app`. Override either variable on the command line if needed.
+Blood’s `ui.Scene` and `ui.View` define the [welcome screen and editor](interface.blood) and [Settings](settings.blood). The [AppKit backend](appkit.blood) connects the scene to native controls. Blood also handles [geometry](annotations.blood) and [pixel measurements](spacing.blood). AppKit handles windows, menus, capture, shortcuts, text input and the clipboard. Metal renders the optional pointer effects.
 
-For repeated local builds, use one Apple Development identity. Quit the installed app first.
+<details>
+<summary><strong>Development builds, tests and packaging</strong></summary>
+
+The default compiler is `~/.blood/bin/blood`. Override `BLOOD` or `BUNDLE` on the make command line if needed. The app includes `Contents/Frameworks/libBloodshot.dylib`. Move the whole bundle.
+
+For a stable local identity across development builds, quit the installed app and use one Apple Development certificate.
 
 ```sh
 security find-identity -v -p codesigning
@@ -111,20 +148,20 @@ open ~/Applications/Bloodshot.app
 
 For later updates, quit Bloodshot and run `make install`. The Makefile reuses the installed development identity.
 
-### Tests and release
+`make test` runs Blood tests and an AppKit smoke test. It checks layout, tool actions, ruler direction, pins, markup, redaction, undo, text recognition, PNG export and both copy preferences. On a Metal device it checks the pointer trail, image mask and fade.
 
-`make test` runs the Blood tests and an AppKit smoke test with synthetic images. It checks capture and permission decisions, menus, window placement, pin labels, markup, redaction, undo, local text recognition, PNG export and image-only copy. On a Metal device it checks the pointer trail, image mask and fade. The tests use a private clipboard and simulated permission responses. They do not capture your screen, register shortcuts, change login items or verify a receiving app.
+Tests use synthetic images, simulated permission responses and a private clipboard. They do not capture your screen, register global shortcuts, change login items or send anything to a chat. The README shows the native editor and an exported image from the synthetic [Leech](https://github.com/cyriltovena/leech) example. To refresh them, inspect `build/editor.png` and `build/move.png` before you copy them to `docs/`.
 
-The native tests save sample views in `build/welcome.png`, `build/editor.png` and `build/text.png`. To refresh the README screenshot, inspect the editor sample and copy it to `docs/bloodshot.png`.
+`make release` builds and tests a separate arm64 app. It verifies the deployment target, signatures and extracted bundle. It writes the archive and SHA-256 checksum to `dist/`.
 
-`make release` builds and tests a separate arm64 app. It verifies the deployment target, signature and extracted bundle. It writes the versioned archive and SHA-256 checksum to `dist/`. It does not install or publish the app.
+</details>
 
 ## Update or uninstall
 
-For a Homebrew update, quit Bloodshot and run `brew update` followed by `brew upgrade cyriltovena/tap/bloodshot`. For a manual update, replace the app at its current location.
+**Update.** Quit Bloodshot. Run `brew update` and then `brew upgrade cyriltovena/tap/bloodshot`. For a manual update, replace the app at its current location.
 
-To uninstall, turn off **Open at Login**, save your work and quit. Run `brew uninstall cyriltovena/tap/bloodshot` for Homebrew. For a manual or development install, move the app to the Trash. You can remove the Bloodshot entry from Screen Recording in System Settings.
+**Uninstall.** Turn off **Open at Login**, save your work and quit. Run `brew uninstall cyriltovena/tap/bloodshot` or move a manual installation to the Trash. You can also remove its Screen Recording entry in System Settings.
 
 ## License
 
-[MIT](LICENSE) © 2026 Cyril Tovena. The app includes the [Blood license](third-party/blood/LICENSE), [third-party notices](third-party/blood/THIRD-PARTY-NOTICES.md) and [Unicode license](third-party/blood/UNICODE-LICENSE.txt).
+[MIT](LICENSE) © 2026 Cyril Tovena. See the [Blood license](third-party/blood/LICENSE), [third-party notices](third-party/blood/THIRD-PARTY-NOTICES.md) and [Unicode license](third-party/blood/UNICODE-LICENSE.txt).

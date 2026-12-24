@@ -1,0 +1,85 @@
+namespace bloodshot
+
+fn heading(mut v: ui.View<Action>, label: str) {
+    let style = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_BOLD) })
+    v.text_box(label, label, .Fill, .Fixed(22.0), style)
+}
+
+fn setting(mut v: ui.View<Action>, title: str, part: Part) {
+    v.row(title, ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+        heading(mut v, title)
+        if part == .Login {
+            // macOS replaces the switch with a review action when approval is pending.
+            v.stack("login", ui.Box.fixed(124.0, 28.0)) { mut v =>
+                v.button_box("review", "Login Items…", .Fill, .Fill, ui.StyleId.none(), Action { part: .LoginItems })
+                v.row("toggle", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                    v.space()
+                    v.button_box("switch", title, .Fixed(46.0), .Fixed(26.0), ui.StyleId.none(), Action { part })
+                }
+            }
+        } else {
+            v.button_box("switch", title, .Fixed(46.0), .Fixed(26.0), ui.StyleId.none(), Action { part })
+        }
+    }
+}
+
+fn settings(mut v: ui.View<Action>) {
+    v.col("settings", ui.Box { h: .Fill, pad: ui.Insets { left: 24.0, right: 24.0, top: 36.0 } }) { mut v =>
+        setting(mut v, "Open at Login", .Login)
+        surface(mut v, "loginHint", .LoginHint, .Fill, .Fixed(18.0))
+        v.spacer("loginGap", .Fill, .Fixed(9.0))
+        setting(mut v, "Close Editor After Copy", .CloseOnCopy)
+        v.text_box("copyHint", "Choose Show Editor in the menu bar to return to the image.", .Fill, .Fixed(18.0), caption(mut v))
+        v.spacer("copyGap", .Fill, .Fixed(9.0))
+        v.row("access", ui.Box { h: .Fixed(28.0), align: .Center, gap: 9.0 }) { mut v =>
+            heading(mut v, "Screen Recording")
+            v.button_box("reveal", "Show App", .Fixed(94.0), .Fill, ui.StyleId.none(), Action { part: .Reveal })
+            v.button_box("guide", "Set Up Access…", .Fixed(138.0), .Fill, ui.StyleId.none(), Action { part: .Access })
+        }
+        surface(mut v, "screenHint", .ScreenHint, .Fill, .Fixed(34.0))
+        v.spacer("accessGap", .Fill, .Fixed(8.0))
+        rule(mut v, "shortcutsRule", .Fill, .Fixed(1.0))
+        v.spacer("headGap", .Fill, .Fixed(10.0))
+        heading(mut v, "Global Shortcuts")
+        v.spacer("shortcutsGap", .Fill, .Fixed(6.0))
+        let titles = ["Capture Full Screen", "Capture Area", "Capture Window"]
+        v.col("shortcuts", ui.Box { gap: 7.0 }) { mut v =>
+            for i in 0..titles.len() {
+                v.row(titles[i], ui.Box { h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
+                    v.text_box("title", titles[i], .Fill, .Fixed(16.0), ui.StyleId.none())
+                    indexed_surface(mut v, "mods", .Modifiers, i, .Fixed(122.0), .Fill)
+                    indexed_surface(mut v, "key", .Letter, i, .Fixed(108.0), .Fill)
+                }
+            }
+        }
+        v.spacer("warningGap", .Fill, .Fixed(4.0))
+        surface(mut v, "warning", .Warning, .Fill, .Fixed(34.0))
+        v.spacer("ruleGap", .Fill, .Fixed(4.0))
+        rule(mut v, "motionRule", .Fill, .Fixed(1.0))
+        v.spacer("motionGap", .Fill, .Fixed(11.0))
+        setting(mut v, "Animations", .Animations)
+        v.spacer("effectsGap", .Fill, .Fixed(8.0))
+        let effects = ["Move shot into editor", "Screen glow and drips", "Image border pulse", "Eye and blood tear", "Blood flow on hover"]
+        v.col("effects", ui.Box { gap: 6.0 }) { mut v =>
+            for row in 0..3 {
+                v.row("row$row", ui.Box { h: .Fixed(24.0), gap: 4.0 }) { mut v =>
+                    for i in row*2..std.num.min(row*2+2, effects.len()) {
+                        v.button_box(effects[i], effects[i], .Fixed(204.0), .Fill, ui.StyleId.none(),
+                            Action { part: .Effect, index: i.to_u32() })
+                    }
+                }
+            }
+        }
+        v.spacer("speedGap", .Fill, .Fixed(8.0))
+        v.row("speed", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            v.text_box("title", "Speed", .Fill, .Fixed(18.0), ui.StyleId.none())
+            surface(mut v, "segment", .Speed, .Fixed(236.0), .Fill)
+        }
+        v.spacer("previewGap", .Fill, .Fixed(9.0))
+        v.row("preview", ui.Box { h: .Fixed(46.0), gap: 8.0, align: .Center }) { mut v =>
+            surface(mut v, "eye", .PreviewEye, .Fixed(46.0), .Fill)
+            surface(mut v, "hint", .MotionHint, .Fill, .Fixed(18.0))
+            v.button_box("play", "Preview", .Fixed(114.0), .Fixed(30.0), accent(mut v), Action { part: .PreviewMotion })
+        }
+    }
+}

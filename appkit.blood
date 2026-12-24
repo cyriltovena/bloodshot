@@ -1,0 +1,219 @@
+namespace bloodshot
+
+// AppKit draws these native peers. No pointer into a Blood arena outlives the
+// call, and no image data, field contents or pasteboard data enter the scene.
+@repr(C)
+pub struct Element {
+    id: u64 = 0
+    action: Action = Action {}
+    bounds: Bounds
+    ink: u32 = 0, background: u32 = 0, radius: f32 = 0.0, size: f32 = 0.0
+    selected: bool = false, disabled: bool = false
+    text: [u8; 128] = [0; 128]
+    help: [u8; 160] = [0; 160]
+}
+
+struct Peer { element: Element, msg: Option<u32> }
+struct AppKit { peers: Vec<Peer> = [], routing: bool = false }
+
+fn packed(color: Option<ui.Color>) -> u32 {
+    let .Some(c) = color else { return 0 }
+    (ui.linear_to_srgb_u8(c.r).to_u32() << 16) | (ui.linear_to_srgb_u8(c.g).to_u32() << 8) | ui.linear_to_srgb_u8(c.b).to_u32()
+}
+
+fn label_bytes(mut dest: [u8], bytes: [u8], start: u32, length: u32) {
+    let n = length.to_u64()
+    assert n < dest.len()
+    for i in 0..n { dest[i] = bytes[start.to_u64() + i] }
+    dest[n] = 0
+}
+
+impl ui.engine.Backend for AppKit {
+    fn present(mut sh: AppKit, decl: ui.engine.Decl, shown: ui.engine.Shown, out: ui.engine.Projected, kind: ui.engine.FrameKind) {
+        if sh.routing { return }
+        let mark = 0u64
+        for i in 0..decl.len() {
+            let style = shown.style[i]
+            let part: Part = match decl.kind[i] {
+                .Surface { slot } => SURFACES[slot.to_u64() % SURFACES.len()]
+                .Text => .Caption
+                .Button => .None
+                .Icon => .LoginIcon
+                .Col { .. } if style.bg.is_some() => .Rule
+                _ => continue
+            }
+            let r = shown.presented[i]
+            let e = Element {
+                id: decl.id[i].bits, action: Action { part }
+                bounds: Bounds { x: r.x.to_f64(), y: r.y.to_f64(), w: r.w.to_f64(), h: r.h.to_f64() }
+                ink: packed(style.color), background: packed(style.bg), radius: style.radius, size: style.font.size_pt
+            }
+            if decl.kind[i] is .Surface { slot } { e.action.index = slot / SURFACES.len().to_u32() }
+            label_bytes(mut e.text, decl.bytes, decl.text_at[i], decl.text_len[i])
+            while mark < decl.marks.len() && decl.marks[mark].node.to_u64() < i { mark += 1 }
+            while mark < decl.marks.len() && decl.marks[mark].node.to_u64() == i {
+                let info = decl.marks[mark]
+                e.disabled = e.disabled || (info.flags & ui.DISABLED) != 0
+                e.selected = e.selected || (info.flags & ui.SELECTED) != 0
+                if info.value_len > 0 { label_bytes(mut e.help, decl.bytes, info.value_at, info.value_len) }
+                mark += 1
+            }
+            sh.peers.push(Peer { element: move e, msg: decl.msg[i] })
+        }
+    }
+
+    // NSControl supplies accessibility and the window delegate handles fullscreen.
+    fn access(mut sh: AppKit, a: ui.engine.Access) {}
+    fn fullscreen(mut sh: AppKit) {}
+    fn projects_paint() -> bool { false }
+}
+
+fn frame(model: Model, mut out: [Element]) -> u64 {
+    let scene = ui.Scene.open<Action>(80, model.width, model.height)
+    let sh = AppKit {}
+    let _ = scene.step_with(State { model }, mut sh, ui.OutlineText {}, draw)
+    if sh.peers.len() > out.len() { return sh.peers.len() }
+    let .Some(block) = scene.routing.displayed.block else { return 0 }
+    let i = 0u64
+    for peer in move sh.peers {
+        out[i] = move peer.element
+        if out[i].action.part == .Canvas {
+            out[i].bounds = fit_image(out[i].bounds, model.image_w, model.image_h)
+        }
+        if peer.msg is .Some(index) { out[i].action = scene.bindings[block].msgs[index.to_u64()] }
+        i += 1
+    }
+    i
+}
+
+@export("bs_frame")
+pub fn render(model: Model, mut out: [Element]) -> u64 { frame(model, mut out) }
+
+fn route(mut model: Model, id: u64, key: u32) -> Action {
+    let s = State { model }
+    let scene = ui.Scene.open<Action>(80, model.width, model.height)
+    let sh = AppKit { routing: true }
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let input: ui.Input = if key == 0 { .Activate { id: ui.Id { bits: id } } } else { .Key { key: .Char { ch: key } } }
+    scene.input_with(mut s, input, draw, on)
+    model = s.model
+    s.action
+}
+
+@export("bs_route")
+pub fn activate(mut model: Model, id: u64, key: u32) -> Action { route(mut model, id, key) }
+
+priv fn elements() -> Vec<Element> {
+    let v: Vec<Element> = []
+    for i in 0..64 { v.push(Element { bounds: Bounds { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }) }
+    move v
+}
+
+test "native peers get their editor messages and geometry from the scene" {
+    let m = Model { width: 1020.0, height: 640.0, image_w: 1100, image_h: 300, tool: .Spacing }
+    let peers = elements()
+    let count = frame(m, mut peers)
+    let tools = 0u64
+    let copies = 0u64
+    for p in peers[0..count] {
+        assert p.bounds.w > 0.0 && p.bounds.h > 0.0
+        if p.action.part == .SelectTool {
+            tools += 1
+            assert p.selected == (p.action.tool == m.tool)
+            let state = m
+            assert route(mut state, p.id, 0) == p.action
+        }
+        if p.action.part == .Copy {
+            copies += 1
+            assert p.bounds.x == 872.0 && p.bounds.w == 132.0
+            let state = m
+            assert route(mut state, p.id, 0) == p.action
+        }
+    }
+    assert tools == 11 && copies == 1
+}
+
+test "settings expose the copy preference, three shortcut rows and all effects" {
+    let m = Model { width: 460.0, height: 637.0, settings: true }
+    let peers = elements()
+    let n = frame(m, mut peers)
+    let copies = 0u32
+    let letters = 0u32
+    let effects = 0u32
+    for p in peers[0..n] {
+        let r = p.bounds
+        assert r.x >= 0.0 && r.y >= 0.0 && r.x+r.w <= m.width.to_f64() && r.y+r.h <= m.height.to_f64()
+        match p.action.part {
+            .CloseOnCopy => { copies += 1 }
+            .Letter => { assert p.action.index == letters; letters += 1 }
+            .Effect => { assert p.action.index == effects; effects += 1 }
+            _ => ()
+        }
+    }
+    assert copies == 1 && letters == 3 && effects == 5
+}
+
+test "capture actions and login offer follow the live welcome state" {
+    let m = Model { width: 780.0, height: 520.0, offer_login: true }
+    let peers = elements()
+    let count = frame(m, mut peers)
+    let choices = 0u32
+    let offer = false
+    for p in peers[0..count] {
+        assert p.action.part != .Copy && p.action.part != .Canvas
+        if p.action.part == .EnableLogin {
+            offer = true
+            assert route(mut m, p.id, 0).part == .EnableLogin
+            m.offer_login = false
+            assert route(mut m, p.id, 0).part == .None
+        }
+        if p.action.part == .CaptureChoice {
+            assert p.action.index == choices && !p.disabled
+            assert route(mut m, p.id, 0) == p.action
+            m.capturing = true
+            assert route(mut m, p.id, 0).part == .None
+            m.capturing = false
+            choices += 1
+        }
+    }
+    assert offer && choices == 3 && route(mut m, 0, 'm').part == .None
+}
+
+test "all tool bindings update the editor and only show relevant controls" {
+    let m = Model { width: 780.0, height: 520.0, image_w: 300, image_h: 1100 }
+    let peers = elements()
+    for t in TOOLS {
+        assert route(mut m, 0, t.key.to_u32()).part == .SelectTool && m.tool == t.tool
+        let n = frame(m, mut peers)
+        let canvas = false
+        let target = false
+        let align = false
+        let reset = false
+        for p in peers[0..n] {
+            let r = p.bounds
+            assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= 780.0 && r.y + r.h <= 520.0
+            match p.action.part {
+                .Canvas => {
+                    canvas = true
+                    assert r.y == 64.0 && r.h == 384.0
+                    assert std.f64.abs(r.w * 1100.0 - r.h * 300.0) < 0.001
+                }
+                .Target => { target = true }
+                .Alignment => { align = true }
+                .ResetMove => { reset = true }
+                .Units => {
+                    assert !m.points
+                    assert route(mut m, p.id, 0).part == .Units && m.points
+                }
+                .Undo => {
+                    assert p.disabled && route(mut m, p.id, 0).part == .None
+                    m.can_undo = true
+                    assert route(mut m, p.id, 0).part == .Undo
+                    m.can_undo = false
+                }
+                _ => ()
+            }
+        }
+        assert canvas && target == (t.tool == .Spacing) && align == (t.tool == .Text) && reset == (t.tool == .Move)
+    }
+}

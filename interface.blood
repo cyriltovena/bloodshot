@@ -1,0 +1,247 @@
+namespace bloodshot
+
+// AppKit owns the windows, their first responders and the image buffers. The
+// scene describes the visible controls and routes activations by stable UI id.
+@repr(C) @derive(Copy)
+pub struct Model {
+    width: f32, height: f32
+    image_w: i64 = 0, image_h: i64 = 0
+    tool: Tool = .Move
+    displaced: bool = false, points: bool = false, writing: bool = false
+    offer_login: bool = false, capturing: bool = false, can_undo: bool = false
+    settings: bool = false
+}
+
+@repr(u32) @derive(Copy, Eq)
+pub enum Part {
+    None, Caption, Rule
+    WelcomeTitle, CaptureChoice, Open, Paste, Settings, LoginOffer, LoginIcon, EnableLogin, Dismiss
+    SidebarTitle, SelectTool, FlipRuler, Capture, CaptureMenu, OpenIcon, PasteIcon, Undo, Preview, Save
+    Target, Units, ResetMove, Alignment, Backdrop, Canvas, Hint, Copy
+    Login, LoginItems, LoginHint, CloseOnCopy, ScreenHint, Reveal, Access
+    Modifiers, Letter, Warning, Animations, Effect, Speed, PreviewEye, MotionHint, PreviewMotion
+}
+
+@repr(C) @derive(Copy, Eq)
+pub struct Action { part: Part = .None, tool: Tool = .Move, index: u32 = 0 }
+
+@derive(Copy)
+struct State { model: Model, action: Action = Action {} }
+
+// Native surfaces keep the field editor, selection and undo chain across frames.
+const SURFACES: [Part; 16] = [
+    .WelcomeTitle, .SidebarTitle, .Target, .Alignment, .Backdrop, .Canvas, .Hint, .LoginOffer,
+    .LoginHint, .ScreenHint, .Modifiers, .Letter, .Warning, .Speed, .PreviewEye, .MotionHint
+]
+
+fn surface(mut v: ui.View<Action>, key: str, part: Part, w: ui.Sizing, h: ui.Sizing) {
+    indexed_surface(mut v, key, part, 0, w, h)
+}
+
+fn indexed_surface(mut v: ui.View<Action>, key: str, part: Part, index: u64, w: ui.Sizing, h: ui.Sizing) {
+    for i in 0..SURFACES.len() {
+        if SURFACES[i] == part {
+            v.surface(key, (index * SURFACES.len() + i).to_u32(), w, h)
+            return
+        }
+    }
+    assert false
+}
+
+fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+fn caption(mut v: ui.View<Action>) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink(0xe4c3c6)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+}
+
+fn accent(mut v: ui.View<Action>) -> ui.StyleId {
+    v.style(ui.Style {
+        color: .Some(ink(0xffffff)), bg: .Some(ink(0xd81735)), radius: 9.0
+        font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+    })
+}
+
+fn rule(mut v: ui.View<Action>, key: str, w: ui.Sizing, h: ui.Sizing) {
+    v.rect(key, ui.Box { w, h, style: v.style(ui.Style { bg: .Some(ink(0x702033)) }) })
+}
+
+fn icon(mut v: ui.View<Action>, key: str, symbol: str, label: str, part: Part, width: f32, disabled: bool) {
+    let style = if part == .Capture { accent(mut v) } else {
+        v.style(ui.Style { color: .Some(ink(0xffece9)) })
+    }
+    v.icon_styled(key, symbol, ui.Size { w: width, h: 30.0 }, ui.IconSpec {}, style)
+    v.on_click(Action { part })
+    v.describe(if disabled { ui.DISABLED } else { 0 }, label)
+}
+
+fn welcome(m: Model, mut v: ui.View<Action>) {
+    v.stack("welcome", ui.Box.fill()) { mut v =>
+        v.row("top", ui.Box { h: .Fixed(36.0), pad: ui.Insets { top: 6.0, right: 12.0 } }) { mut v =>
+            v.space()
+            icon(mut v, "settings", "gearshape", "Settings (⌘,)", .Settings, 34.0, false)
+        }
+        v.col("start", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: 32.0 } }) { mut v =>
+            surface(mut v, "title", .WelcomeTitle, .Fixed(160.0), .Fixed(157.0))
+            v.spacer("brandGap", .Fill, .Fixed(24.0))
+            v.row("modes", ui.Box { w: .Hug, h: .Fixed(102.0), gap: 12.0 }) { mut v =>
+                let modes = ["Full Screen", "Area", "Window"]
+                for i in 0..modes.len() {
+                    let style = v.style(ui.Style {
+                        radius: 17.0, font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+                        color: .Some(ink(0xfff7f5))
+                        bg: if i == 1 { .Some(ink(0xf42143)) } else { .None }
+                    })
+                    v.button_box(modes[i], modes[i], .Fixed(138.0), .Fixed(102.0), style,
+                        Action { part: .CaptureChoice, index: i.to_u32() })
+                    if m.capturing { v.describe(ui.DISABLED, "") }
+                }
+            }
+            v.spacer("sourceGap", .Fill, .Fixed(20.0))
+            v.row("sources", ui.Box { w: .Hug, h: .Fixed(24.0), gap: 8.0 }) { mut v =>
+                v.button_box("open", "Open   ⌘O", .Fixed(119.0), .Fill, ui.StyleId.none(), Action { part: .Open })
+                if m.capturing { v.describe(ui.DISABLED, "") }
+                v.button_box("paste", "Paste   ⌘V", .Fixed(119.0), .Fill, ui.StyleId.none(), Action { part: .Paste })
+                if m.capturing { v.describe(ui.DISABLED, "") }
+            }
+            v.spacer("dropGap", .Fill, .Fixed(12.0))
+            v.text_box("drop", "Or drop an image here", .Fixed(200.0), .Fixed(15.0), caption(mut v))
+        }
+        v.col("bottom", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 14.0 } }) { mut v =>
+            surface(mut v, "hint", .Hint, .Fill, .Fixed(18.0))
+            v.spacer("gap", .Fill, .Fixed(9.0))
+            v.stack("login", ui.Box.fixed(408.0, 44.0)) { mut v =>
+                if m.offer_login {
+                    surface(mut v, "background", .LoginOffer, .Fill, .Fill)
+                    v.row("suggest", ui.Box { h: .Fill, align: .Center, gap: 9.0, pad: ui.Insets { left: 15.0 } }) { mut v =>
+                        v.icon_styled("menu", "menubar.rectangle", ui.Size { w: 17.0, h: 18.0 },
+                            ui.IconSpec {}, v.style(ui.Style { color: .Some(ink(0xff99a3)) }))
+                        v.text_box("message", "Keep shortcuts ready after a restart.", .Fixed(216.0), .Fixed(15.0), caption(mut v))
+                        v.button_box("enable", "Open at Login", .Fixed(109.0), .Fixed(24.0), ui.StyleId.none(), Action { part: .EnableLogin })
+                        icon(mut v, "dismiss", "xmark", "Dismiss this suggestion", .Dismiss, 14.0, false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn sidebar(m: Model, mut v: ui.View<Action>) {
+    v.col("sidebar", ui.Box { w: .Fixed(139.0), h: .Fill, pad: ui.Insets { left: 15.0, top: 34.0 } }) { mut v =>
+        surface(mut v, "title", .SidebarTitle, .Fixed(110.0), .Fixed(36.0))
+        v.spacer("gap", .Fill, .Fixed(10.0))
+        for t in TOOLS {
+            if t.tool == .Arrow || t.tool == .Crop {
+                v.spacer("before-${t.name}", .Fill, .Fixed(4.0))
+                rule(mut v, "rule-${t.name}", .Fixed(110.0), .Fixed(1.0))
+                v.spacer("after-${t.name}", .Fill, .Fixed(7.0))
+            }
+            let selected = m.tool == t.tool
+            let style = v.style(ui.Style {
+                color: .Some(ink(if selected { 0xffffff } else { 0xffe9e9 }))
+                font: ui.Font.sized(13.0, if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+                bg: if selected { .Some(ink(0xff2342)) } else { .None }, radius: 8.0
+            })
+            let action = Action { part: .SelectTool, tool: t.tool }
+            v.button_box(t.name, t.name, .Fixed(110.0), .Fixed(31.0), style, action)
+            v.describe(if selected { ui.SELECTED } else { 0 }, t.hint)
+            let shortcut = if selected && t.tool == .Spacing { Action { part: .FlipRuler } } else { action }
+            v.key(.Char { ch: t.key.to_u32() }, ui.Mods {}, shortcut)
+            v.spacer("gap-${t.name}", .Fill, .Fixed(1.0))
+        }
+    }
+    rule(mut v, "sidebarRule", .Fixed(1.0), .Fill)
+}
+
+fn toolbar(m: Model, mut v: ui.View<Action>) {
+    v.row("toolbar", ui.Box { h: .Fixed(50.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+        icon(mut v, "capture", "viewfinder", "Capture Area", .Capture, 32.0, m.capturing)
+        v.spacer("arrowGap", .Fixed(1.0), .Fill)
+        icon(mut v, "more", "chevron.down", "More Capture Options", .CaptureMenu, 21.0, m.capturing)
+        v.spacer("openGap", .Fixed(4.0), .Fill)
+        icon(mut v, "open", "folder", "Open Image (⌘O)", .OpenIcon, 32.0, m.capturing)
+        v.spacer("pasteGap", .Fixed(2.0), .Fill)
+        icon(mut v, "paste", "doc.on.clipboard", "Paste Image (⌘V)", .PasteIcon, 32.0, m.capturing)
+        v.spacer("infoGap", .Fixed(12.0), .Fill)
+        for t in TOOLS {
+            if t.tool == m.tool {
+                let suffix = if original(m.tool, m.displaced) { "    ·    Original" } else { "" }
+                v.text_box("size", "${t.name}    ·    ${m.image_w} × ${m.image_h} px$suffix", .Fill, .Fixed(16.0), caption(mut v))
+            }
+        }
+        v.spacer("sizeGap", .Fixed(10.0), .Fill)
+        if m.tool == .Spacing {
+            surface(mut v, "target", .Target, .Fixed(120.0), .Fixed(24.0))
+            v.spacer("unitGap", .Fixed(6.0), .Fill)
+            v.button_box("units", if m.points { "2×  pt" } else { "1×  px" }, .Fixed(74.0), .Fixed(28.0),
+                ui.StyleId.none(), Action { part: .Units })
+        } else if m.tool == .Text || m.writing {
+            surface(mut v, "alignment", .Alignment, .Fixed(116.0), .Fixed(28.0))
+        } else if m.tool == .Move {
+            v.button_box("reset", "Reset Move", .Fixed(116.0), .Fixed(28.0), ui.StyleId.none(), Action { part: .ResetMove })
+        }
+        v.spacer("undoGap", .Fixed(12.0), .Fill)
+        v.row("export", ui.Box { w: .Fixed(100.0), h: .Fixed(30.0), gap: 2.0 }) { mut v =>
+            icon(mut v, "undo", "arrow.uturn.backward", "Undo (⌘Z)", .Undo, 32.0, !m.can_undo)
+            icon(mut v, "preview", "eye", "Preview Image (⌘P)", .Preview, 32.0, false)
+            icon(mut v, "save", "square.and.arrow.down", "Save PNG (⌘S)", .Save, 32.0, false)
+        }
+    }
+}
+
+fn editor(m: Model, mut v: ui.View<Action>) {
+    v.col("editor", ui.Box.fill()) { mut v =>
+        v.row("body", ui.Box.fill()) { mut v =>
+            sidebar(m, mut v)
+            v.stack("work", ui.Box.fill()) { mut v =>
+                surface(mut v, "backdrop", .Backdrop, .Fill, .Fill)
+                v.col("content", ui.Box.fill()) { mut v =>
+                    toolbar(m, mut v)
+                    let inset = ui.Insets { left: 24.0, right: 24.0, top: 14.0, bottom: 13.0 }
+                    v.col("inset", ui.Box { h: .Fill, pad: inset }) { mut v =>
+                        surface(mut v, "canvas", .Canvas, .Fill, .Fill)
+                    }
+                }
+            }
+        }
+        rule(mut v, "bottomRule", .Fill, .Fixed(1.0))
+        v.row("footer", ui.Box { h: .Fixed(58.0), align: .Center, gap: 12.0,
+            pad: ui.Insets { left: 18.0, right: 16.0 } }) { mut v =>
+            v.col("status", ui.Box { h: .Fixed(20.0), pad: ui.Insets { top: 2.0 } }) { mut v =>
+                surface(mut v, "hint", .Hint, .Fill, .Fixed(18.0))
+            }
+            v.button_box("copy", "  Copy   ⌘C", .Fixed(132.0), .Fixed(34.0), accent(mut v), Action { part: .Copy })
+            v.describe(0, "Copy the annotated image (⌘C)")
+        }
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Action>) {
+    if s.model.settings { settings(mut v) }
+    else if s.model.image_w > 0 { editor(s.model, mut v) }
+    else { welcome(s.model, mut v) }
+}
+
+fn on(mut s: State, move action: Action, move cmds: ui.Cmds<Action>) -> ui.Cmds<Action> {
+    s.action = action
+    match action.part {
+        .SelectTool => { s.model.tool = action.tool }
+        .Units => { s.model.points = !s.model.points }
+        _ => ()
+    }
+    move cmds
+}
+
+test "UI dispatches tool keys and click messages from the editor" {
+    let s = State { model: Model { width: 780.0, height: 520.0, image_w: 1024, image_h: 768 } }
+    let scene = ui.Scene.open<Action>(80, s.model.width, s.model.height)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 's' } }, draw, on)
+    assert s.model.tool == .Spacing
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 's' } }, draw, on)
+    assert s.action.part == .FlipRuler && s.model.tool == .Spacing
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Activate { id: ui.key("editor").child("footer").child("copy") }, draw, on)
+    assert s.action.part == .Copy
+}

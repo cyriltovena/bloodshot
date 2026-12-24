@@ -7,27 +7,32 @@ SIGN_IDENTITY ?= $(shell codesign -dvv "$(INSTALLED_APP)" 2>&1 | sed -n 's/^Auth
 SIGN := codesign --force --timestamp=none --sign "$(or $(SIGN_IDENTITY),-)"
 APP = $(BUNDLE)/Contents
 BIN = $(APP)/MacOS/Bloodshot
+LIB = libBloodshot.dylib
 MIN_MACOS := $(shell plutil -extract LSMinimumSystemVersion raw Info.plist)
 NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md third-party/blood/UNICODE-LICENSE.txt
 
 .PHONY: all test run install release
 all: $(BIN)
-build/libbs.a: spacing.blood editor.blood package.blood Makefile
+build/$(LIB): $(wildcard *.blood) package.lock Info.plist Makefile
 	mkdir -p build
-	BLOOD_CPU=generic "$(BLOOD)" build bloodshot --release --emit staticlib --emit-header build/bs.h -o $@
+	"$(BLOOD)" pkg fetch --frozen
+	BLOOD_CPU=generic MACOSX_DEPLOYMENT_TARGET=$(MIN_MACOS) "$(BLOOD)" build bloodshot \
+		--release --emit cdylib --emit-header build/bs.h -o $@
 build/Bloodshot.icns: Icon.m Icon.h IconTool.m
 	mkdir -p build/Bloodshot.iconset
 	xcrun clang -Wall -Wextra -fobjc-arc IconTool.m Icon.m -framework AppKit -o build/icon
 	build/icon
 	iconutil -c icns build/Bloodshot.iconset
-$(BIN): Mac.m Access.m Access.h Icon.m Icon.h Capture.m Capture.h Flow.m Flow.h Flow.metal build/libbs.a Info.plist build/Bloodshot.icns LICENSE $(NOTICES) Makefile
-	mkdir -p $(APP)/Resources/Licenses/Blood $(APP)/MacOS
+$(BIN): Mac.m Access.m Access.h Icon.m Icon.h Capture.m Capture.h Flow.m Flow.h Flow.metal build/$(LIB) Info.plist build/Bloodshot.icns LICENSE $(NOTICES) Makefile
+	mkdir -p $(APP)/Resources/Licenses/Blood $(APP)/MacOS $(APP)/Frameworks
+	cp -X build/$(LIB) $(APP)/Frameworks/
+	@$(SIGN) $(APP)/Frameworks/$(LIB)
 	cp -X build/Bloodshot.icns build/Status.png build/Status@2x.png Flow.metal $(APP)/Resources/
 	cp -X LICENSE $(APP)/Resources/Licenses/
 	cp -X $(NOTICES) $(APP)/Resources/Licenses/Blood/
 	cp -X Info.plist $(APP)/
 	xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -mmacosx-version-min=$(MIN_MACOS) \
-		-Ibuild Mac.m Access.m Icon.m Capture.m Flow.m build/libbs.a -Wl,-dead_strip -Wl,-x \
+		-Ibuild Mac.m Access.m Icon.m Capture.m Flow.m build/$(LIB) -Wl,-rpath,@executable_path/../Frameworks -Wl,-dead_strip -Wl,-x \
 		-framework AppKit -framework QuartzCore -framework Metal -framework MetalKit -framework Vision \
 		-framework Carbon -framework UniformTypeIdentifiers -framework ServiceManagement -o $@
 	@$(SIGN) $(BUNDLE)
@@ -42,6 +47,7 @@ install: all
 	@if ps -ax -o comm= | grep -Fxq "$(INSTALLED_APP)/Contents/MacOS/Bloodshot"; then \
 		echo "Quit the installed Bloodshot before replacing it."; exit 1; fi
 	@mkdir -p "$(dir $(INSTALLED_APP))"
+	@$(SIGN) $(APP)/Frameworks/$(LIB)
 	@$(SIGN) $(BUNDLE)
 	ditto $(BUNDLE) "$(INSTALLED_APP)"
 	codesign --verify --deep --strict "$(INSTALLED_APP)"

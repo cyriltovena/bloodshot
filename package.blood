@@ -1,5 +1,23 @@
 Package {
     name: "bloodshot"
-    toolchain: "0.0.20"
-    ffi: Ffi { symbols: ["bs_gap", "bs_axis", "bs_select", "bs_move"] }
+    toolchain: "0.0.22"
+    ffi: Ffi {
+        symbols: [
+            "bs_gap", "bs_axis", "bs_select", "bs_move",
+            "bs_tools", "bs_original", "bs_frame", "bs_route",
+            "bs_label", "bs_measurement", "bs_mark_scale"
+        ]
+    }
+    deps: [
+        Dep {
+            name: "ui"
+            source: .Git {
+                url: "https://github.com/anomalyco/blood.git"
+                rev: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+                path: "pkg/ui"
+            }
+            allow_ffi: true
+            allow_callbacks: ["blood_ui_live_relayout_cb"]
+        }
+    ]
 }
