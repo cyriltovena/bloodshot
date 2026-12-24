@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bloodshot — Screenshot annotation for macOS</title>
+  <meta name="description" content="Show a UI change in one screenshot. Move a control, measure a gap, or pin a note with Bloodshot, a native Mac app built with Blood and AppKit. Try the demo.">
+  <meta name="theme-color" content="#100e10">
+  <meta property="og:title" content="Bloodshot — Show the change.">
+  <meta property="og:description" content="Move a button, measure a gap, or pin a note. Paste the result anywhere as one PNG.">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta property="og:image" content="https://bloodshot-mac.vercel.app/editor.webp">
+  <meta property="og:image:alt" content="Bloodshot editor showing a proposed 44 pixel gap and a note on a Mac screenshot">
+  <link rel="icon" href="icon.png">
+  <link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v18m-7-7 7 7 7-7"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M15.5 4.5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+    <symbol id="pin" viewBox="0 0 24 24"><path d="m14 3 7 7m-6-5-6 5H5l-2 2 9 9 2-2v-4l5-6M3 21l5-5"/></symbol>
+    <symbol id="measure" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 7v4m4-4v2m4-2v4m4-4v2"/></symbol>
+    <symbol id="move" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M9 5l3-3 3 3m4 4 3 3-3 3m-4 4-3 3-3-3m-4-4-3-3 3-3"/></symbol>
+    <symbol id="reset" viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 2.4 7.2"/></symbol>
+    <symbol id="pencil" viewBox="0 0 24 24"><path d="m3 21 5-1L21 7l-4-4L4 16zM14 6l4 4"/></symbol>
+    <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="14" rx="2"/><path d="M12 18v3m-4 0h8"/></symbol>
+    <symbol id="area" viewBox="0 0 24 24"><path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3M8 21H5q-2 0-2-2v-3m5-4h8m-4-4v8"/></symbol>
+    <symbol id="window" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M2 9h20M6 6.5h.1m3 0h.1"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+  </svg>
+
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#top"><img src="icon.png" width="48" height="48" alt="">Bloodshot</a>
+      <nav aria-label="On this page">
+        <a href="#demo">Demo</a>
+        <a href="#shortcuts">Shortcuts</a>
+        <a href="#install">Install</a>
+      </nav>
+      <a class="source" href="https://github.com/cyriltovena/bloodshot">GitHub <svg aria-hidden="true"><use href="#out"/></svg></a>
+      <a class="button subtle download" href="https://github.com/cyriltovena/bloodshot/releases/latest">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M17.2 1c.1 1.4-.5 2.8-1.3 3.8-.9 1-2.2 1.7-3.5 1.6-.2-1.4.4-2.8 1.2-3.7.9-1 2.4-1.7 3.6-1.7ZM21 17.1c-.4 1.1-.7 1.6-1.3 2.6-.9 1.4-2.1 3.1-3.7 3.1-1.4 0-1.8-1-3.8-1-1.9 0-2.6 1-3.9 1-1.6 0-2.7-1.6-3.6-2.9-2.6-4-3-8.5-1.3-11.1 1.1-1.8 2.9-2.8 4.7-2.8 1.6 0 2.7 1 4.1 1 1.3 0 2.1-1 4.1-1 1.6 0 3.2.9 4.2 2.2a5.2 5.2 0 0 0 .5 8.9Z"/></svg>
+        <span>Download<span class="wide"> for Mac</span></span>
+      </a>
+    </div>
+  </header>
+
+  <main class="wrap" id="main">
+    <section class="hero" aria-labelledby="headline">
+      <div class="intro">
+        <p class="eyebrow"><svg aria-hidden="true"><use href="#area"/></svg> Screenshot tool for macOS</p>
+        <h1 id="headline">Show the<br><span class="selection">change.<span class="frame" aria-hidden="true"></span><svg class="pointer" aria-hidden="true" viewBox="0 0 33 37"><path d="M3 2 29 20 17 21 23 32 17 35 11 23 3 31Z"/></svg></span></h1>
+        <p class="lede">Move a button, measure a gap, or pin a note. Paste one annotated screenshot into your chat or pull request.</p>
+        <div class="actions">
+          <a class="button primary" href="#demo">Try the demo <svg aria-hidden="true"><use href="#down"/></svg></a>
+          <button type="button" class="button copy" data-copy>
+            <svg aria-hidden="true"><use href="#copy"/></svg><span>Copy brew command</span>
+          </button>
+        </div>
+      </div>
+      <figure class="preview">
+        <a class="screenshot" href="editor.webp" aria-label="Enlarge the Bloodshot editor screenshot">
+          <img src="editor.webp" width="2040" height="1280" fetchpriority="high" alt="The native Bloodshot editor with a 21 to 44 pixel spacing change, a 50 pixel ruler, and a note on the corner of a panel.">
+          <span class="zoom"><svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </a>
+      </figure>
+    </section>
+
+    <section class="block" id="demo" aria-labelledby="demo-heading">
+      <div class="heading">
+        <h2 id="demo-heading">Playground<span>.</span></h2>
+        <p class="private"><svg aria-hidden="true"><use href="#lock"/></svg>Sample image only. No screen access.</p>
+      </div>
+      <div class="playground" data-mode="pin">
+        <div class="toolbar">
+          <div class="file"><span class="lights" aria-hidden="true"></span>Blood Moon.png</div>
+          <div class="modes" role="group" aria-label="Annotation tool">
+            <button type="button" data-mode="pin" aria-pressed="true"><svg aria-hidden="true"><use href="#pin"/></svg>Pin</button>
+            <button type="button" data-mode="measure" aria-pressed="false"><svg aria-hidden="true"><use href="#measure"/></svg>Measure</button>
+            <button type="button" data-mode="move" aria-pressed="false"><svg aria-hidden="true"><use href="#move"/></svg>Move</button>
+          </div>
+          <button type="button" class="reset" title="Reset demo" aria-label="Reset demo"><svg aria-hidden="true"><use href="#reset"/></svg><span>Reset</span></button>
+        </div>
+        <div class="stage" role="group" aria-label="Sample image of a full moon over mountains" aria-describedby="instruction keys">
+          <div id="origin" hidden></div>
+          <div id="moon"></div>
+          <div id="pin-layer" class="layer">
+            <svg class="leader" width="100%" height="100%" aria-hidden="true"><line/><line/></svg>
+            <button type="button" class="handle marker" data-handle="pin" aria-label="Move pin" aria-describedby="keys"><span></span></button>
+            <label class="note">
+              <input id="pin-note" aria-label="Pin note" autocomplete="off" spellcheck="false" maxlength="28" value="Move the moon left" placeholder="Add a note">
+              <svg aria-hidden="true"><use href="#pencil"/></svg>
+            </label>
+          </div>
+          <div id="measure-layer" class="layer" hidden>
+            <div class="ruler"></div>
+            <button type="button" class="handle tick" data-handle="start" aria-label="Move start of ruler" aria-describedby="keys"></button>
+            <button type="button" class="handle tick" data-handle="end" aria-label="Move end of ruler" aria-describedby="keys"></button>
+            <output class="badge"></output>
+          </div>
+          <div id="move-layer" class="layer" hidden>
+            <button type="button" class="handle box" data-handle="move" aria-label="Move the moon" aria-describedby="keys"></button>
+            <output class="badge"></output>
+          </div>
+        </div>
+        <div class="status">
+          <span id="instruction" aria-live="polite">Drag the pin or click anywhere. Select the note to edit it.</span>
+          <button type="button" id="flip" hidden>Flip ruler <kbd>S</kbd></button>
+          <span id="position" aria-live="polite"></span>
+          <span id="keys" class="sr">Use arrow keys to move by one pixel. Hold Shift to move by ten.</span>
+        </div>
+      </div>
+      <noscript>Enable JavaScript to try the interactive tools on this sample.</noscript>
+    </section>
+
+    <section class="block split" id="shortcuts" aria-labelledby="shortcuts-heading">
+      <div>
+        <h2 id="shortcuts-heading">Capture from anywhere<span>.</span></h2>
+        <p>Bloodshot stays in your menu bar. Change or disable each shortcut in Settings.</p>
+      </div>
+      <dl class="shortcuts">
+        <div><dt><svg aria-hidden="true"><use href="#screen"/></svg>Full screen</dt><dd aria-label="Shift Command 1"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>1</kbd></dd></div>
+        <div><dt><svg aria-hidden="true"><use href="#area"/></svg>Selected area</dt><dd aria-label="Shift Command 2"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>2</kbd></dd></div>
+        <div><dt><svg aria-hidden="true"><use href="#window"/></svg>Window</dt><dd aria-label="Shift Command 3"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>3</kbd></dd></div>
+      </dl>
+    </section>
+
+    <section class="block split" id="install" aria-labelledby="install-heading">
+      <div>
+        <h2 id="install-heading">Get Bloodshot<span>.</span></h2>
+        <p>For Apple silicon Macs with macOS 15 or later. Capture, redaction, and text recognition run on your Mac.</p>
+      </div>
+      <div class="install">
+        <div class="command">
+          <code id="command">brew install cyriltovena/tap/bloodshot</code>
+          <button type="button" data-copy aria-label="Copy Homebrew command" title="Copy Homebrew command"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+        </div>
+        <p>Run the command in Terminal, then run <code>bloodshot</code>. The release is not notarized. See the <a href="https://github.com/cyriltovena/bloodshot#install">first launch guide <svg aria-hidden="true"><use href="#out"/></svg></a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="icon.png" width="36" height="36" alt="">Bloodshot</a>
+      <span>Built with <a href="https://github.com/anomalyco/blood">Blood</a> and AppKit.</span>
+      <a href="https://github.com/cyriltovena/bloodshot/blob/main/LICENSE">MIT License</a>
+      <a href="https://github.com/cyriltovena/bloodshot">Source <svg aria-hidden="true"><use href="#out"/></svg></a>
+    </div>
+  </footer>
+
+  <dialog aria-label="Bloodshot editor screenshot">
+    <form method="dialog"><button class="close" aria-label="Close screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14m0-14L5 19"/></svg></button></form>
+    <div class="detail" tabindex="0" role="region" aria-label="Full-size screenshot. Scroll to inspect the editor.">
+      <img src="editor.webp" alt="Bloodshot showing a 21 to 44 pixel spacing change and the note ‘Match this radius’ on the Leech sample." width="2040" height="1280">
+    </div>
+  </dialog>
+  <div id="notice" role="status"></div>
+</body>
+</html>

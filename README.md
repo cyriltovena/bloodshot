@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" width="104" height="104" alt="">
+  <a href="https://bloodshot-mac.vercel.app/"><img src="docs/icon.png" width="104" height="104" alt="Visit the Bloodshot website"></a>
 </p>
 
 <h1 align="center">Bloodshot</h1>
@@ -10,6 +10,8 @@
 </p>
 
 <p align="center">
+  <a href="https://bloodshot-mac.vercel.app/"><strong>Website</strong></a> ·
+  <a href="https://bloodshot-mac.vercel.app/#demo"><strong>Try the demo</strong></a> ·
   <a href="#install">Install</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
   <a href="https://github.com/cyriltovena/bloodshot/releases/latest">Download for Mac</a> ·
