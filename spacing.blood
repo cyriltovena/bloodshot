@@ -1,0 +1,54 @@
+namespace bloodshot
+
+// Probe both sides of the cursor against its original color. Comparing
+// to the previous pixel instead would let a gradient run to the edge.
+priv fn similar(data: [u8], a: i64, b: i64) -> bool {
+    for k in 0..4 {
+        let v = data[a.to_u64() + k].to_i64() - data[b.to_u64() + k].to_i64()
+        if v < -12 || v > 12 { return false }
+    }
+    true
+}
+
+@export("bs_gap")
+pub fn gap(data: [u8], stride: i64, w: i64, h: i64, x: i64, y: i64, mut bounds: [i64]) {
+    if x < 0 || y < 0 || x >= w || y >= h || w > 100000 || h > 100000 || stride < 4*w || stride > 1000000 || stride*h > data.len().to_i64() || bounds.len() < 4 { return }
+    let base = y*stride + x*4
+    let l = x
+    let r = x + 1
+    let t = y
+    let b = y + 1
+    while l > 0 && similar(data, base, base + (l-x-1)*4) { l -= 1 }
+    while r < w && similar(data, base, base + (r-x)*4) { r += 1 }
+    while t > 0 && similar(data, base, base + (t-y-1)*stride) { t -= 1 }
+    while b < h && similar(data, base, base + (b-y)*stride) { b += 1 }
+    bounds[0] = l
+    bounds[1] = r
+    bounds[2] = t
+    bounds[3] = b
+}
+
+@export("bs_axis")
+pub fn axis(bounds: [i64], w: i64, h: i64) -> bool {
+    let horizontal = bounds[0] > 0 && bounds[1] < w
+    let vertical = bounds[2] > 0 && bounds[3] < h
+    if horizontal != vertical { return vertical }
+    bounds[3]-bounds[2] < bounds[1]-bounds[0]
+}
+
+test "gap counts the background only, tolerates noise and respects row stride" {
+    let bytes: Vec<u8> = []
+    for row in 0..5 {
+        for col in 0..7 {
+            let shade: u8 = if row == 0 || row == 4 || col == 1 || col == 4 { 250 } else { (col*2).to_u8() }
+            bytes.push(shade); bytes.push(8); bytes.push(4); bytes.push(255)
+        }
+    }
+    let edges: Vec<i64> = [0,0,0,0]
+    gap(bytes,28,6,5,3,2,mut edges)
+    assert edges[0] == 2 && edges[1] == 4 && edges[2] == 1 && edges[3] == 4
+    assert !axis(edges,6,5)
+    gap(bytes,28,6,5,0,3,mut edges)
+    assert axis(edges,6,5)
+    assert edges[0] == 0 && edges[1] == 1
+}

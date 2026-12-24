@@ -1,0 +1,70 @@
+namespace bloodshot
+
+// Source pixels from top left. The image size, source rectangle and
+// translation use the same units regardless of the window's zoom.
+@export("bs_select")
+pub fn select(mut box: [i64], ax: i64, ay: i64, bx: i64, by: i64) {
+    let w = box[0]
+    let h = box[1]
+    let x = std.num.clamp(std.num.min(ax, bx), 0, w)
+    let y = std.num.clamp(std.num.min(ay, by), 0, h)
+    box[2] = x
+    box[3] = y
+    box[4] = std.num.clamp(std.num.max(ax, bx), x, w) - x
+    box[5] = std.num.clamp(std.num.max(ay, by), y, h) - y
+    box[6] = 0
+    box[7] = 0
+}
+
+@export("bs_move")
+pub fn translate(mut box: [i64], dx: i64, dy: i64, lock: bool) {
+    let horizontal = magnitude(dx) >= magnitude(dy)
+    box[6] = if lock && !horizontal { 0 } else { std.num.clamp(dx, -box[2], box[0] - box[2] - box[4]) }
+    box[7] = if lock && horizontal { 0 } else { std.num.clamp(dy, -box[3], box[1] - box[3] - box[5]) }
+}
+
+priv fn magnitude(v: i64) -> i64 { if v < 0 { -v } else { v } }
+
+priv fn describe(box: [i64], instruction: bool) -> str {
+    let dx = box[6]
+    let dy = box[7]
+    let words: str = ""
+    if dx != 0 { words.push("${magnitude(dx)} px "); words.push(if dx < 0 { "left" } else { "right" }) }
+    if dy != 0 {
+        if dx != 0 { words.push(" and ") }
+        words.push("${magnitude(dy)} px ")
+        words.push(if dy < 0 { "up" } else { "down" })
+    }
+    if !instruction { return if words.is_empty() { "No offset" } else { words.clone() } }
+    let area = "the marked region at (${box[2]}, ${box[3]}), ${box[4]} x ${box[5]} px"
+    let goal = if words.is_empty() { "Review $area." } else { "Move the content of $area, $words. Keep its size and the surrounding layout unchanged." }
+    "$goal Coordinates are image pixels from the top left of the original ${box[0]} x ${box[1]} image. Account for display scale. Verify against a new screenshot."
+}
+
+@export("bs_describe")
+pub fn write_description(box: [i64], instruction: bool, mut out: [u8]) -> u64 {
+    let s = describe(box, instruction)
+    if s.len() > out.len() { return 0 }
+    for i in 0..s.len() { out[i] = s.byte(i) }
+    s.len()
+}
+
+test "select backwards across image edges and reset displacement" {
+    let b: Vec<i64> = [200, 80, 0, 0, 0, 0, 3, 5]
+    select(mut b, 220, 60, -3, 20)
+    assert b[2] == 0 && b[3] == 20 && b[4] == 200 && b[5] == 40
+    assert b[6] == 0 && b[7] == 0
+}
+
+test "translate stays inside capture, lock follows dominant direction" {
+    let b: Vec<i64> = [200, 80, 5, 10, 70, 50, 0, 0]
+    translate(mut b, 150, -32, false)
+    assert describe(b, false) == "125 px right and 10 px up"
+    translate(mut b, -52, 23, true)
+    assert describe(b, false) == "5 px left"
+    translate(mut b, -1, 21, true)
+    assert describe(b, false) == "20 px down"
+    assert describe(b, true).contains("(5, 10), 70 x 50 px")
+    translate(mut b, 0, 0, false)
+    assert describe(b, true).starts_with("Review")
+}

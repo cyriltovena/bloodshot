@@ -1,0 +1,49 @@
+BLOOD ?= $(HOME)/.blood/bin/blood
+BUNDLE ?= build/Bloodshot.app
+INSTALLED_APP ?= $(HOME)/Applications/Bloodshot.app
+# Reuse the installed development certificate. Ad hoc signatures identify a
+# single binary, so rebuilding can invalidate an existing Screen Recording grant.
+SIGN_IDENTITY ?= $(shell codesign -dvv "$(INSTALLED_APP)" 2>&1 | sed -n 's/^Authority=\(Apple Development:.*\)/\1/p')
+SIGN := codesign --force --timestamp=none --sign "$(or $(SIGN_IDENTITY),-)"
+APP = $(BUNDLE)/Contents
+BIN = $(APP)/MacOS/Bloodshot
+MIN_MACOS := $(shell plutil -extract LSMinimumSystemVersion raw Info.plist)
+NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md third-party/blood/UNICODE-LICENSE.txt
+
+.PHONY: all test run install release
+all: $(BIN)
+build/libbs.a: spacing.blood editor.blood package.blood Makefile
+	mkdir -p build
+	BLOOD_CPU=generic "$(BLOOD)" build bloodshot --release --emit staticlib --emit-header build/bs.h -o $@
+build/Bloodshot.icns: Icon.m Icon.h IconTool.m
+	mkdir -p build/Bloodshot.iconset
+	xcrun clang -Wall -Wextra -fobjc-arc IconTool.m Icon.m -framework AppKit -o build/icon
+	build/icon
+	iconutil -c icns build/Bloodshot.iconset
+$(BIN): Mac.m Access.m Access.h Icon.m Icon.h Capture.m Capture.h Flow.m Flow.h Flow.metal build/libbs.a Info.plist build/Bloodshot.icns LICENSE $(NOTICES) Makefile
+	mkdir -p $(APP)/Resources/Licenses/Blood $(APP)/MacOS
+	cp -X build/Bloodshot.icns build/Status.png build/Status@2x.png Flow.metal $(APP)/Resources/
+	cp -X LICENSE $(APP)/Resources/Licenses/
+	cp -X $(NOTICES) $(APP)/Resources/Licenses/Blood/
+	cp -X Info.plist $(APP)/
+	xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -mmacosx-version-min=$(MIN_MACOS) \
+		-Ibuild Mac.m Access.m Icon.m Capture.m Flow.m build/libbs.a -Wl,-dead_strip -Wl,-x \
+		-framework AppKit -framework QuartzCore -framework Metal -framework MetalKit -framework Vision \
+		-framework Carbon -framework UniformTypeIdentifiers -framework ServiceManagement -o $@
+	@$(SIGN) $(BUNDLE)
+test: all
+	"$(BLOOD)" test
+	$(BIN) --smoke
+run: all
+	open $(BUNDLE)
+install: all
+	@if [ -z "$(SIGN_IDENTITY)" ]; then \
+		echo "For the first install, set SIGN_IDENTITY to your Apple Development certificate. See README.md."; exit 1; fi
+	@if ps -ax -o comm= | grep -Fxq "$(INSTALLED_APP)/Contents/MacOS/Bloodshot"; then \
+		echo "Quit the installed Bloodshot before replacing it."; exit 1; fi
+	@mkdir -p "$(dir $(INSTALLED_APP))"
+	@$(SIGN) $(BUNDLE)
+	ditto $(BUNDLE) "$(INSTALLED_APP)"
+	codesign --verify --deep --strict "$(INSTALLED_APP)"
+release:
+	BLOOD="$(BLOOD)" ./scripts/package-macos.sh
