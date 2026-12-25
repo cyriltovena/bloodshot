@@ -11,8 +11,7 @@ pub enum CaptureDecision { Ignore, Request, Guide, Capture }
 @repr(u32) @derive(Copy, Eq)
 pub enum AccessEvent { Check, Response }
 
-@export("bs_authorize")
-pub fn authorize(mut state: Consent, allowed: bool, event: AccessEvent) -> CaptureDecision {
+fn authorize(mut state: Consent, allowed: bool, event: AccessEvent) -> CaptureDecision {
     if event == .Response {
         if state != .Asking { return .Ignore }
         state = .Answered
@@ -26,39 +25,35 @@ pub fn authorize(mut state: Consent, allowed: bool, event: AccessEvent) -> Captu
 @repr(u32) @derive(Copy, Eq)
 pub enum ScreenAccess { Waiting, Ready, Restart }
 
-@repr(C)
-pub struct AccessInfo {
+struct AccessInfo {
     allowed: bool
-    action: [u8; 32] = [0; 32]
-    hint: [u8; 128] = [0; 128]
-    status: [u8; 24] = [0; 24]
-    instruction: [u8; 128] = [0; 128]
-    detail: [u8; 128] = [0; 128]
+    action: str, hint: str, status: str, instruction: str, detail: str
 }
 
 // Settings and the floating guide must agree when a grant applies only
 // to the next launch of the signed app.
-@export("bs_access")
-pub fn access_info(access: ScreenAccess) -> AccessInfo {
-    let view = AccessInfo { allowed: access != .Waiting }
-    c_text(mut view.action, if view.allowed { "View Access…" } else { "Set Up Access…" })
-    c_text(mut view.status, if view.allowed { "✓  Allowed" } else { "●  Waiting" })
-    c_text(mut view.instruction, if view.allowed {
-        "macOS allows this copy of Bloodshot to capture your screen."
-    } else {
-        "Open Screen & System Audio Recording. Drag the app below into the list and turn it on."
-    })
-    c_text(mut view.hint, match access {
-        .Ready => "✓  Allowed for this copy of Bloodshot."
-        .Restart => "✓  Allowed. Save your edits, then quit and reopen Bloodshot."
-        .Waiting => "Open the guide to drag this copy into System Settings. Bloodshot checks for access automatically."
-    })
-    c_text(mut view.detail, match access {
-        .Ready => "Use a capture shortcut when you’re ready. Bloodshot only captures when you ask."
-        .Restart => "Save your edits. Quit and reopen Bloodshot to use the new permission."
-        .Waiting => "Already on? Remove the old Bloodshot entry first. Then drag this copy into the list."
-    })
-    view
+fn access_info(access: ScreenAccess) -> AccessInfo {
+    let allowed = access != .Waiting
+    AccessInfo {
+        allowed
+        action: if allowed { "View Access…" } else { "Set Up Access…" }
+        status: if allowed { "✓  Allowed" } else { "●  Waiting" }
+        instruction: if allowed {
+            "macOS allows this copy of Bloodshot to capture your screen."
+        } else {
+            "Open Screen & System Audio Recording. Drag the app below into the list and turn it on."
+        }
+        hint: match access {
+            .Ready => "✓  Allowed for this copy of Bloodshot."
+            .Restart => "✓  Allowed. Save your edits, then quit and reopen Bloodshot."
+            .Waiting => "Open the guide to drag this copy into System Settings. Bloodshot checks for access automatically."
+        }
+        detail: match access {
+            .Ready => "Use a capture shortcut when you’re ready. Bloodshot only captures when you ask."
+            .Restart => "Save your edits. Quit and reopen Bloodshot to use the new permission."
+            .Waiting => "Already on? Remove the old Bloodshot entry first. Then drag this copy into the list."
+        }
+    }
 }
 
 fn access_guide(mut v: ui.View<Action>) {

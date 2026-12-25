@@ -97,9 +97,7 @@ enum {
     WindowCapture = bloodshot_CaptureMode_Window,
     ShortcutCount
 };
-static NSString *shortcutName(Shortcut mode) {
-    return (__bridge NSString *)bs_mode_text(mode, NO);
-}
+static NSString *const captureNames[ShortcutCount] = { @"Capture Full Screen", @"Capture Area", @"Capture Window" };
 typedef bloodshot_Tool Tool;
 enum {
     Move = bloodshot_Tool_Move,
@@ -228,8 +226,8 @@ static void smokeShortcut(NSView *editor) {
     ReleaseEvent(event);
 }
 
-static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
-    return (__bridge NSArray *)bs_capture_arguments(&plan, (__bridge bloodshot_NativeString *)path);
+static NSArray *captureArguments(Shortcut mode, NSString *path) {
+    return (__bridge NSArray *)bs_capture_arguments(mode, (__bridge bloodshot_NativeString *)path);
 }
 
 @interface CaptureChoice : SceneButton
@@ -259,9 +257,6 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
 - (NSString *)offsetLabel { return (__bridge NSString *)bs_offset(&editorSession(self)->doc); }
 - (BOOL)showsOriginal { return bs_original(editorSession(self)); }
 - (BOOL)hasUnsavedChanges { return bs_has_changes(peer(self)); }
-- (void)setShortcutHint:(NSString *)shortcut forMode:(Shortcut)mode {
-    bs_shortcut_hint(peer(self), (__bridge bloodshot_NativeString *)shortcut, mode);
-}
 - (void)showLoginOffer:(BOOL)show { bs_show_login_offer(peer(self), show); }
 - (void)setCapturing:(BOOL)active { bs_set_capturing(peer(self), active); }
 - (void)loadImage:(NSImage *)image {
@@ -489,11 +484,10 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     NSCAssert(self.bsMarks.lastObject.shape.number == 3, @"a dot must not consume a number");
 }
 - (void)smoke {
-    bloodshot_Visibility hidden = {0};
     NSString *path = @"temporary folder/capture.png";
-    NSArray *full = captureArguments(bs_capture(FullScreen, &hidden), path);
-    NSArray *area = captureArguments(bs_capture(Area, &hidden), path);
-    NSArray *window = captureArguments(bs_capture(WindowCapture, &hidden), path);
+    NSArray *full = captureArguments(FullScreen, path);
+    NSArray *area = captureArguments(Area, path);
+    NSArray *window = captureArguments(WindowCapture, path);
     NSCAssert(([full isEqual:@[ @"-m", @"-x", path ]] && [area isEqual:@[ @"-i", @"-x", path ]] &&
                   [window isEqual:@[ @"-i", @"-W", @"-x", path ]]),
               @"capture modes");
@@ -514,8 +508,12 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
                   [[pb stringForType:NSPasteboardTypeString] isEqual:@"Previous clipboard item"],
               @"an empty editor must leave the clipboard alone");
     [self showLoginOffer:YES];
+    bloodshot_Receiver *delegate = (__bridge bloodshot_Receiver *)NSApp.delegate;
+    bloodshot_Combo choices[ShortcutCount];
+    bool active[ShortcutCount] = {true, true, true};
     for (Shortcut i = FullScreen; i <= WindowCapture; i++)
-        [self setShortcutHint:[NSString stringWithFormat:@"⇧⌘%ld", (long)i + 1] forMode:i];
+        choices[i] = bs_preferred(i, NSNotFound, NSNotFound);
+    bs_shortcuts(delegate, choices, ShortcutCount, active, ShortcutCount);
     saveSnapshot(self.window, @"build/welcome.png");
     NSSize initialSize = self.bounds.size;
     [self.window setContentSize:self.window.contentMinSize];
@@ -526,18 +524,23 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
               @"start screen clipped or off center");
     for (Shortcut i = FullScreen; i <= WindowCapture; i++) {
         CaptureChoice *button = [self launchButton:i];
+        NSString *expected = [NSString stringWithFormat:@"⇧⌘%ld", (long)i + 1];
         NSRect rect = [self convertRect:button.bounds fromView:button];
         NSCAssert(NSContainsRect(self.bounds, rect) && NSMinY(rect) > NSMaxY(self.bsWelcome.frame) &&
                       NSMaxY(rect) < NSMinY(self.bsLoginOffer.frame),
-                  @"%@ outside welcome %@: %@", shortcutName(i), NSStringFromRect(self.bsWelcome.frame),
+                  @"%@ outside welcome %@: %@", captureNames[i], NSStringFromRect(self.bsWelcome.frame),
                   NSStringFromRect(rect));
         NSCAssert(button.tag == i && button.action == @selector(performControl:) && button.target == self &&
-                      button.image && [button.shortcut containsString:@(i + 1).stringValue],
-                  @"missing capture action for %@", shortcutName(i));
+                      button.image && [button.shortcut isEqual:expected] && [button.toolTip hasSuffix:expected],
+                  @"missing capture action for %@", captureNames[i]);
         NSCAssert([self.captureMenu itemAtIndex:i].tag == i, @"editor menu action mismatch");
     }
-    [self setShortcutHint:@"" forMode:FullScreen];
-    NSCAssert(![self launchButton:FullScreen].shortcut.length, @"disabled shortcut still visible");
+    choices[FullScreen].key = 0;
+    active[FullScreen] = false;
+    bs_shortcuts(delegate, choices, ShortcutCount, active, ShortcutCount);
+    NSCAssert(![self launchButton:FullScreen].shortcut.length &&
+                  [[self launchButton:FullScreen].toolTip isEqual:@"Capture the main display"],
+              @"disabled shortcut still visible");
     NSCAssert(NSEqualSizes(self.bounds.size, self.window.frame.size) &&
                   self.window.titlebarAppearsTransparent && !self.window.toolbar,
               @"the canvas must reach the top edge of the window");
@@ -552,7 +555,6 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
               @"capture recovery");
     [self smokePixelLines];
     [self loadImage:sample()];
-    bloodshot_Receiver *delegate = (__bridge bloodshot_Receiver *)NSApp.delegate;
     NSCAssert(!self.hasUnsavedChanges && bs_update_busy(delegate), @"protect the first shot, even without edits");
     smokeArrival(self.window, [self.bsPhoto CGImageForProposedRect:NULL context:nil hints:nil]);
     CALayer *border = [CALayer layer];
@@ -738,9 +740,11 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     NSCAssert([self writeImage] && !bs_update_busy(delegate),
               @"an explicit new copy must permit a restart again");
     [self.bsUnits performClick:nil];
-    NSCAssert(self.hasUnsavedChanges && [[self.bsMarks.lastObject dimension:(*editorSession(self)).points] isEqual:@"25 pt"],
+    NSCAssert(self.hasUnsavedChanges && [self.bsUnits.title isEqual:@"2×  pt"] &&
+                  [[self.bsMarks.lastObject dimension:(*editorSession(self)).points] isEqual:@"25 pt"],
               @"switching units changes the exported gap labels");
     [self.bsUnits performClick:nil];
+    NSCAssert([self.bsUnits.title isEqual:@"1×  px"], @"the units button must refresh without a resize");
     [self choose:self.bsTools[Pin]];
     [self dragFrom:P(492, 62) to:P(492, 62)];
     NSCAssert(self.bsMarks.count == 3 && self.bsMarks.lastObject.shape.number == 1 && !self.bsMarks.lastObject.text && self.bsWriter &&
@@ -1005,7 +1009,7 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
 @end
 
 #define CountOf(a) (sizeof(a) / sizeof((a)[0]))
-_Static_assert(CountOf(((bloodshot_ShortcutLabels *)0)->modes) == ShortcutCount, "missing capture mode");
+_Static_assert(CountOf(((bloodshot_HotKeys *)0)->combos) == ShortcutCount, "missing capture mode");
 
 @protocol TestDelegate <NSObject, NSApplicationDelegate, NSWindowDelegate>
 - (void)prepareEditor;
@@ -1119,21 +1123,22 @@ static void smokeMenus(id<TestDelegate> owner) {
     AccessPanel *hint = ((AccessPanel *)held(owner, "bsCaptureHelp"));
     bs_screen_status(app, AccessWaiting);
     saveSnapshot(hint, @"build/access.png");
-    smokeGuide(hint);
+    smokeGuide(app, hint);
     saveSnapshot(hint, @"build/allowed.png");
     NSCAssert(!simulateAccess(app, NO, deny) && ((AccessPanel *)held(owner, "bsCaptureHelp")) == hint && !held(owner, "bsSettings") &&
                   requests == 1,
               @"repeated capture asked again or created a second access hint");
     NSCAssert(simulateAccess(app, YES, deny) && !((AccessPanel *)held(owner, "bsCaptureHelp")).visible && requests == 1,
               @"allowed capture left access UI visible");
-    *(bloodshot_Consent *)valueSlot(owner, "_consent") = bloodshot_Consent_Fresh;
+    id fresh = [NSClassFromString(@"BSApp") new];
+    bloodshot_Receiver *firstLaunch = (__bridge bloodshot_Receiver *)fresh;
     BOOL (^allow)(void) = ^BOOL {
         requests++;
-        NSCAssert(!simulateAccess(app, NO, deny),
+        NSCAssert(!simulateAccess(firstLaunch, NO, deny),
                   @"capture reentered the permission prompt");
         return YES;
     };
-    NSCAssert(simulateAccess(app, NO, allow) && requests == 2 && !held(owner, "bsSettings"),
+    NSCAssert(simulateAccess(firstLaunch, NO, allow) && requests == 2 && !held(fresh, "bsSettings"),
               @"newly granted access should continue the capture");
     NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass
                                                                              eventID:kAEOpenApplication
@@ -1149,7 +1154,7 @@ static void smokeMenus(id<TestDelegate> owner) {
         for (Shortcut i = FullScreen; i <= WindowCapture; i++) {
             NSMenuItem *item = [menu itemAtIndex:i];
             NSCAssert(item.target == editor && item.action == @selector(capture:) && item.tag == i &&
-                          [item.title isEqual:shortcutName(i)],
+                          [item.title isEqual:captureNames[i]],
                       @"capture menu mismatch");
         }
     }
@@ -1182,7 +1187,7 @@ static void smokeMenus(id<TestDelegate> owner) {
                   keyChoices.count == 18 && modChoices.count == 6 &&
                   [keyChoices.firstObject isEqual:@"Off"] && [keyChoices.lastObject isEqual:@"P"],
               @"settings controls must match their Blood catalogs");
-    NSCAssert(ShortcutCount == 3 && [shortcutName(Area) isEqual:@"Capture Area"] &&
+    NSCAssert(ShortcutCount == 3 &&
                   [tray itemWithTitle:@"Copy Image"].action == @selector(copyImage) &&
                   NSMinY(windowKey.frame) > NSMaxY(warning.frame),
               @"capture shortcuts and copy");
@@ -1211,7 +1216,7 @@ static void smokeMenus(id<TestDelegate> owner) {
     for (Shortcut i = FullScreen; i < ShortcutCount; ++i) {
         bloodshot_Combo choice = bs_preferred(i, NSNotFound, NSNotFound);
         NSCAssert([keyChoices[choice.key] isEqual:@(i + 1).stringValue] &&
-                      [modChoices[choice.modifiers] isEqual:@"⇧⌘"], @"wrong default for %@", shortcutName(i));
+                      [modChoices[choice.modifiers] isEqual:@"⇧⌘"], @"wrong default for %@", captureNames[i]);
         NSCAssert(!bs_register_mode(app, i, &choice) &&
                       !bs_hotkeys(app).combos[i].key,
                   @"a failed registration must preserve the previous binding");
@@ -1228,20 +1233,23 @@ static void smokeMenus(id<TestDelegate> owner) {
     [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
     NSCAssert(off.key == 0 && off.modifiers == 5 && area.key == 11 && area.modifiers == 3 &&
                   bad.key == 3 && bad.modifiers == 0, @"shortcut preference compatibility");
-    bloodshot_CaptureMenus menus = bs_capture_menus(app);
     bloodshot_Combo choices[] = {off, area, bad};
     bool active[] = {false, true, false};
-    uint64_t masks[6] = {[3] = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption};
-    bs_shortcuts(&menus, choices, ShortcutCount, active, ShortcutCount, masks, CountOf(masks));
+    NSEventModifierFlags mask = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption;
+    bs_shortcuts(app, choices, CountOf(choices), active, CountOf(active));
+    bloodshot_Combo shown = bs_selected_combo(&preferences, Area);
+    NSCAssert(shown.key == area.key && shown.modifiers == area.modifiers &&
+                  [warning.stringValue isEqual:@"Unavailable: ⇧⌘3. Choose another shortcut."],
+              @"settings must match the registration result in the menus");
     for (NSMenu *menu in @[ tray, fileMenu, editor.captureMenu ]) {
         NSMenuItem *item = [menu itemAtIndex:Area];
-        NSCAssert([item.keyEquivalent isEqual:@"s"] && item.keyEquivalentModifierMask == masks[area.modifiers] &&
+        NSCAssert([item.keyEquivalent isEqual:@"s"] && item.keyEquivalentModifierMask == mask &&
                       ![menu itemAtIndex:FullScreen].keyEquivalent.length &&
                       [[menu itemAtIndex:WindowCapture].title hasSuffix:@"(unavailable)"],
                   @"capture menu key equivalents");
     }
     choices[Area] = (bloodshot_Combo){.key = 1, .modifiers = -1};
-    bs_shortcuts(&menus, choices, ShortcutCount, active, ShortcutCount, masks, CountOf(masks));
+    bs_shortcuts(app, choices, CountOf(choices), active, CountOf(active));
     NSMenuItem *invalid = [tray itemAtIndex:Area];
     NSCAssert(!blood_last_trap_code() && !invalid.keyEquivalent.length && !invalid.keyEquivalentModifierMask,
               @"an invalid modifier must clear the old menu binding");

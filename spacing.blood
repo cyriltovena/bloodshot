@@ -87,8 +87,7 @@ priv fn finish_ruler(mut result: Probe, edges: [i64], doc: Document, manual: boo
 
 fn gap_unit(points: bool) -> f64 { if points { 2.0 } else { 1.0 } }
 
-@export("bs_target")
-pub fn target_pixels(value: f64, points: bool) -> f64 {
+fn target_pixels(value: f64, points: bool) -> f64 {
     let pixels = value * gap_unit(points)
     if pixels > 0.0 && std.f64.is_finite(pixels) { pixels } else { 0.0 }
 }
@@ -102,8 +101,7 @@ priv fn rotated_endpoint(start: i64, delta: i64, limit: i64) -> i64 {
     else { std.num.min(limit, start + delta.abs()) }
 }
 
-@export("bs_probe")
-pub fn probe(mut s: Session, p: Point, flip: bool, target: f64) -> Probe {
+fn probe(mut s: Session, p: Point, flip: bool, target: f64) -> Probe {
     let doc = s.doc
     let lock = s.axis
     let drag = s.gesture.kind == .Ruler

@@ -103,30 +103,10 @@ pub fn install_shortcuts(owner: Receiver) {
     }
 }
 
-@export("bs_capture_menus")
-pub fn capture_menus(owner: Receiver) -> CaptureMenus {
-    provide { Cocoa } {
-        CaptureMenus {
-            tray: Menu { raw: held_object(owner.raw, c"bsTray") }
-            file: Menu { raw: held_object(owner.raw, c"bsFileMenu") }
-            editor: editor_menu(app_editor(owner))
-        }
-    }
-}
-
 @export("bs_refresh_shortcuts")
 pub fn update_shortcuts(owner: Receiver) {
-    provide { Cocoa, Graphics, std.Unsafe } {
-        let keys = shortcut_state(owner)
-        let masks = [0u64; 6]
-        for i in 0..masks.len() { masks[i] = menu_modifiers(KEY_MODIFIERS[i]) }
-        let active = registered(keys)
-        let labels = refresh_shortcuts(capture_menus(owner), keys.combos, active, masks)
-        for i in 0..MODES.len() {
-            shortcut_hint(app_editor(owner), .Some(element_text(labels.modes[i].hint)), i)
-        }
-        if app_settings(owner) is .Some(panel) { panel_shortcuts(panel, keys.combos, labels) }
-    }
+    let keys = shortcut_state(owner)
+    refresh_shortcuts(owner, keys.combos, registered(keys))
 }
 
 @c_fn("bs_change_shortcut")

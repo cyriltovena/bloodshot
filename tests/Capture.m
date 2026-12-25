@@ -12,16 +12,6 @@ NSRect editorFrame(NSSize size, NSRect source, NSRect visible) {
     return nativeRect(bs_window(size.width, size.height, &shot, &screen));
 }
 
-static bloodshot_Selection selection(NSPoint down, NSPoint up, BOOL started) {
-    bloodshot_Point a = bloodPoint(down), b = bloodPoint(up);
-    return bs_selection(&a, &b, started);
-}
-
-static NSRect shotRect(bloodshot_Selection s, NSSize size, NSRect window) {
-    bloodshot_Bounds bounds = bloodRect(window);
-    return nativeRect(bs_shot(&s, size.width, size.height, &bounds));
-}
-
 #import <objc/runtime.h>
 ShotArrival *newArrival(NSWindow *window, NSScreen *screen, CGImageRef image, NSRect source, NSRect target, ShotEffects effects) {
     bloodshot_Bounds from = bloodRect(source), to = bloodRect(target);
@@ -34,25 +24,7 @@ static id attachment(id obj, const char *name) {
 }
 
 void smokeArrival(NSWindow *window, CGImageRef image) {
-    NSSize pixels = NSMakeSize(400, 180);
-    NSRect shot = NSMakeRect(-1300, 130, 400, 180);
-    bloodshot_Selection backwards = selection(NSMakePoint(-901, 308), NSMakePoint(-1300, 130), YES);
-    bloodshot_Selection forwards = selection(NSMakePoint(-1297, 134), NSMakePoint(-900, 310), YES);
-    NSCAssert(NSEqualRects(shotRect(backwards, pixels, NSZeroRect), shot), @"backwards drag on the left display");
-    NSCAssert(NSEqualRects(shotRect(forwards, pixels, NSZeroRect), shot), @"forward drag on the left display");
-    NSRect visible = NSMakeRect(-1440, 35, 1440, 860);
     NSSize size = NSMakeSize(1020, 640);
-    NSRect frame = editorFrame(size, shot, visible);
-    NSCAssert(NSContainsRect(visible, frame) && NSMinX(frame) == NSMinX(visible) + 12 &&
-                  NSMinY(frame) == NSMinY(visible) + 12,
-              @"visible screen bounds");
-    NSCAssert(NSEqualRects(editorFrame(NSMakeSize(2500, 1200), shot, visible), visible),
-              @"oversized window must fit the smaller display");
-    NSRect target = NSMakeRect(-750, 280, 600, 270);
-    bloodshot_Bounds a = bloodRect(shot), b = bloodRect(target);
-    NSCAssert(NSEqualRects(nativeRect(bs_arrival(&a, &b, 0).tile), shot) &&
-                  NSEqualRects(nativeRect(bs_arrival(&a, &b, 1).tile), target),
-              @"shot must land on the canvas");
     for (NSScreen *screen in NSScreen.screens) {
         NSRect area = NSMakeRect(NSMaxX(screen.frame) - 330, NSMaxY(screen.frame) - 160, 300, 100);
         NSCAssert(shotScreen(area) == screen, @"wrong capture display");

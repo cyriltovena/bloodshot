@@ -43,7 +43,7 @@ pub fn align_text(view: NativeView, cmd: Selector, sender: NativeView) {
 
 @export("bs_edit_card")
 pub fn edit_card(view: NativeView, mark: NativeMark) {
-    provide { Cocoa, Workspace, Responders, Cards, Controls, History, Marks, Graphics } {
+    provide { Cocoa, Workspace, Responders, Cards, Controls, History, Marks, Graphics, TextKit } {
         let marks = saved_marks(view)
         let existing = History.index(marks, mark) < Marks.count(marks)
         keep_object(view.raw, c"bsOriginal", if existing { mark.raw } else { 0 })
@@ -66,7 +66,7 @@ pub fn edit_card(view: NativeView, mark: NativeMark) {
         let n = Graphics.length(Responders.text(writer))
         Cards.select(writer, if note.select_all { CharacterRange { location: 0, length: n } }
             else { CharacterRange { location: n, length: 0 } })
-        editor_message(view, .Some(element_text(note.hint)))
+        editor_message(view, .Some(native_label(note.hint)))
     }
 }
 

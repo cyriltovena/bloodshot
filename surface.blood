@@ -99,20 +99,13 @@ fn capture_hint(view: NativeView) needs { Cocoa, Workspace, Controls, Graphics }
     }
 }
 
-@export("bs_shortcut_hint")
-pub fn shortcut_hint(view: NativeView, shortcut: Option<NativeString>, index: u64) {
-    provide { Cocoa, Workspace, Controls, Graphics, Buttons } {
-        if index >= MODES.len() { return }
-        let .Some(button) = component(view, mode_button(index)) else { return }
-        button_hint(button, shortcut)
-        Buttons.invalidate(button, true)
-        let hint = mode_text(index, true)
-        if shortcut is .Some(key) && Graphics.length(key) != 0 {
-            hint = Graphics.append_text(Graphics.append_text(hint, native_label("  ")), key)
-        }
-        Controls.tooltip(button, hint)
-        if index == 1 { capture_hint(view) }
-    }
+fn shortcut_hint(view: NativeView, key: str, index: u64) needs { Cocoa, Workspace, Controls, Graphics, Buttons } {
+    let .Some(button) = component(view, mode_button(index)) else { return }
+    Cocoa.associate(button.raw, Cocoa.sel(c"bsShortcut"), native_label(key).raw, 3) // OBJC_ASSOCIATION_COPY_NONATOMIC
+    Buttons.invalidate(button, true)
+    let hint = MODES[index].hint
+    Controls.tooltip(button, native_label(if key.is_empty() { hint } else { "$hint  $key" }))
+    if index == 1 { capture_hint(view) }
 }
 
 fn scene_peer(owner: Receiver, id: u64) -> Option<NativeView> needs { Cocoa, Workspace, Numbers } {

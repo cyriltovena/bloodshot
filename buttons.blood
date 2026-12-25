@@ -72,14 +72,6 @@ pub fn button_id(view: Option<NativeView>) -> u64 {
     }
 }
 
-@export("bs_button_hint")
-pub fn button_hint(view: NativeView, key: Option<NativeString>) {
-    provide { Cocoa } {
-        let raw = match key { .Some(k) => k.raw, .None => 0 }
-        Cocoa.associate(view.raw, Cocoa.sel(c"bsShortcut"), raw, 3) // OBJC_ASSOCIATION_COPY_NONATOMIC
-    }
-}
-
 @c_fn("bs_choice_hint")
 pub fn choice_hint(view: NativeView, cmd: Selector) -> Option<NativeString> {
     provide { Cocoa } {

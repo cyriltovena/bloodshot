@@ -87,12 +87,7 @@ fn settings(mut v: ui.View<Action>) {
     }
 }
 
-@repr(C)
-pub struct LoginView {
-    offer: bool
-    title: [u8; 32] = [0; 32]
-    hint: [u8; 80] = [0; 80]
-}
+struct LoginView { offer: bool, title: str, hint: str }
 
 @repr(u32) @derive(Copy, Eq)
 pub enum Login { Off, Enabled, Review }
@@ -105,8 +100,7 @@ pub enum LoginPhase { Request, Result }
 
 // Approval is a system state. Never register again while approval is pending,
 // and never treat a failed change as a dismissal of the login offer.
-@export("bs_login_change")
-pub fn login_change(state: Login, desired: bool, phase: LoginPhase) -> LoginChange {
+fn login_change(state: Login, desired: bool, phase: LoginPhase) -> LoginChange {
     if state == .Review { return .Review }
     if (state == .Enabled) == desired { return .Done }
     if phase == .Result { return .Failed }
@@ -116,12 +110,12 @@ pub fn login_change(state: Login, desired: bool, phase: LoginPhase) -> LoginChan
 fn login_view(state: Login, dismissed: bool) -> LoginView {
     let review = state == .Review
     // macOS may report NotFound until it creates a login item record.
-    let view = LoginView { offer: state == .Off && !dismissed }
-    c_text(mut view.title, if review { "Review Login Items…" } else { "Open at Login" })
-    c_text(mut view.hint, if review {
-        "Allow Bloodshot in System Settings → Login Items."
-    } else { "Start in the menu bar without opening the editor." })
-    view
+    LoginView {
+        offer: state == .Off && !dismissed
+        title: if review { "Review Login Items…" } else { "Open at Login" }
+        hint: if review { "Allow Bloodshot in System Settings → Login Items." }
+            else { "Start in the menu bar without opening the editor." }
+    }
 }
 
 @repr(C) @derive(Copy)
@@ -130,13 +124,13 @@ pub struct MotionOptions {
     fly: bool = true, drips: bool = true, pulse: bool = true, eye: bool = true, flow: bool = true
 }
 
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct Motion {
     speed: i64, scale: f64
     enabled: bool, selected: [bool; 5]
     adjustable: bool, preview: bool
     fly: bool, drips: bool, pulse: bool, eye: bool, flow: bool
-    hint: [u8; 64] = [0; 64]
+    reduced: bool
 }
 
 // Respect Reduce Motion without losing the user's individual effect choices.
@@ -144,19 +138,23 @@ fn motion(options: MotionOptions) -> Motion {
     let o = options
     let any = o.fly || o.drips || o.pulse || o.eye || o.flow
     let play = o.enabled && any && !o.reduced
-    let m = Motion {
+    Motion {
+        reduced: o.reduced
         speed: if o.speed < 0 || o.speed > 2 { 1 } else { o.speed }
         scale: match o.speed { 0 => 1.5, 2 => 0.65, _ => 1.0 }
         enabled: o.enabled, selected: [o.fly, o.drips, o.pulse, o.eye, o.flow]
         adjustable: o.enabled && any, preview: play
         fly: play && o.fly, drips: play && o.drips, pulse: play && o.pulse, eye: play && o.eye, flow: play && o.flow
     }
-    c_text(mut m.hint, if o.reduced { "Reduce Motion is on in macOS." }
-        else if !o.enabled { "Animations are off." }
-        else if !any { "Select an effect to preview it." }
-        else if o.flow { "Move the pointer to see the blood trail." }
-        else { "Preview uses the app icon." })
-    m
+}
+
+// Build the hint only for the settings panel, never on a pointer event.
+fn motion_hint(effect: Motion) -> str {
+    if effect.reduced { "Reduce Motion is on in macOS." }
+    else if !effect.enabled { "Animations are off." }
+    else if !effect.adjustable { "Select an effect to preview it." }
+    else if effect.flow { "Move the pointer to see the blood trail." }
+    else { "Preview uses the app icon." }
 }
 
 test "login approval and dismissal suppress the login offer" {
@@ -168,16 +166,21 @@ test "login approval and dismissal suppress the login offer" {
 test "Reduce Motion stops every effect and preserves speed and selection" {
     let options = MotionOptions { reduced: true, speed: 2 }
     let off = motion(options)
+    assert motion_hint(off) == "Reduce Motion is on in macOS."
     assert !off.preview && off.adjustable && off.scale == 0.65
     assert !off.fly && !off.drips && !off.pulse && !off.eye && !off.flow
     options.reduced = false
     options.flow = false
     let play = motion(options)
+    assert motion_hint(play) == "Preview uses the app icon."
     assert play.preview && play.fly && play.drips && play.pulse && play.eye && !play.flow
     options.enabled = false
     options.speed = -1
+    assert motion_hint(motion(options)) == "Animations are off."
     assert motion(options).speed == 1 && !motion(options).adjustable
     let none = MotionOptions { fly: false, drips: false, pulse: false, eye: false, flow: false }
+    assert motion_hint(motion(none)) == "Select an effect to preview it."
+    assert motion_hint(motion(MotionOptions {})) == "Move the pointer to see the blood trail."
     assert !motion(none).adjustable && !motion(none).preview
 }
 

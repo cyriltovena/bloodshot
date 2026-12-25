@@ -112,21 +112,16 @@ pub fn guide_ready(card: NativeView) -> bool {
     provide { Cocoa, std.Unsafe } { slot<bool>(card.raw, c"_accessReady").read() }
 }
 
-@export("bs_display_access")
-pub fn display_access(win: NativeWindow, info: AccessInfo) {
-    let views = guide_views(win)
-    let .Some(card) = panel_control(views, .GuideCard, 0) else { return }
-    provide { Cocoa, Guide, Graphics, Buttons, std.Unsafe } {
-        slot<bool>(card.raw, c"_accessReady").write(info.allowed)
-        Guide.help(card, native_label(if info.allowed { "Screen access granted" } else { "Drag this app into System Settings" }))
-        Guide.invalidate(win, card)
-        Buttons.invalidate(card, true)
-        let time = Guide.time(Guide.formatters(), Guide.now(Guide.dates()), 0, 2)
-        let prefix = if info.allowed { "Verified at " } else { "Checked at " }
-        let value = Graphics.append_text(native_label(prefix), time)
-        let checked = if info.allowed { value } else { Graphics.append_text(value, native_label("   ·   Updates every 2 seconds")) }
-        guide_status(views, info, checked)
-    }
+fn display_access(win: NativeWindow, views: PanelControls, card: NativeView, info: AccessInfo) needs { Cocoa, Guide, Graphics, Buttons, Controls, Menus, std.Unsafe } {
+    slot<bool>(card.raw, c"_accessReady").write(info.allowed)
+    Guide.help(card, native_label(if info.allowed { "Screen access granted" } else { "Drag this app into System Settings" }))
+    Guide.invalidate(win, card)
+    Buttons.invalidate(card, true)
+    let time = Guide.time(Guide.formatters(), Guide.now(Guide.dates()), 0, 2)
+    let prefix = if info.allowed { "Verified at " } else { "Checked at " }
+    let value = Graphics.append_text(native_label(prefix), time)
+    let checked = if info.allowed { value } else { Graphics.append_text(value, native_label("   ·   Updates every 2 seconds")) }
+    guide_status(views, info, checked)
 }
 
 @c_fn("bs_guide_paint")
