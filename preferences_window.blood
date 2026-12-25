@@ -1,0 +1,136 @@
+namespace bloodshot
+
+extern service MotionPreview {
+    @objc("preview") fn preview(flow: NativeView)
+    @objc("screen") fn display(window: NativeWindow) -> Option<Display>
+    @objc("applicationIconImage") fn icon(app: Receiver) -> Image
+}
+
+@export("bs_refresh_motion")
+pub fn refresh_motion(owner: Receiver) {
+    let effect = current_motion()
+    provide { Cocoa, Menus, std.Unsafe } {
+        configure_flow(app_editor(owner), effect.flow)
+        let item = MenuItem { raw: held_object(owner.raw, c"bsTrayAnimations") }
+        Menus.state(item, if effect.enabled { 1 } else { 0 })
+        if app_settings(owner) is .Some(panel) { panel_motion(panel, effect) }
+    }
+}
+
+@export("bs_stop_preview")
+pub fn stop_preview(owner: Receiver) {
+    provide { Cocoa, History, Documents, Graphics } {
+        let flow = held_object(owner.raw, c"bsPreviewFlow")
+        if flow != 0 { History.stop(NativeView { raw: flow }) }
+        let flight = held_object(owner.raw, c"bsPreviewArrival")
+        if flight != 0 {
+            Documents.cancel(Animator { raw: flight })
+            keep_object(owner.raw, c"bsPreviewArrival", 0)
+        }
+        let eye = held_object(owner.raw, c"bsPreviewEye")
+        if eye != 0 { History.stop(NativeView { raw: eye }) }
+        let pulse = held_object(owner.raw, c"bsPreviewPulse")
+        if pulse != 0 { Documents.remove(Layer { raw: pulse }, native_label("capture")) }
+    }
+}
+
+@c_fn("bs_motion_changed")
+pub fn motion_changed(owner: Receiver, cmd: Selector, note: u64) {
+    provide { Cocoa } {
+        stop_animations(app_editor(owner))
+        stop_preview(owner)
+        refresh_motion(owner)
+    }
+}
+
+@c_fn("bs_toggle_motion")
+pub fn toggle_motion(owner: Receiver, cmd: Selector, sender: NativeView) {
+    provide { Cocoa, Controls, std.Unsafe } {
+        if sender.raw == held_object(owner.raw, c"bsTrayAnimations") {
+            change_setting(.Animations, 0, if Controls.checked(sender) == 0 { 1 } else { 0 })
+        } else if app_settings(owner) is .Some(panel) {
+            change_motion(panel, sender)
+        }
+        motion_changed(owner, Cocoa.sel(c"motionDidChange:"), 0)
+    }
+}
+
+@c_fn("bs_preview_motion")
+pub fn preview_motion(owner: Receiver, cmd: Selector) {
+    stop_preview(owner)
+    let effect = current_motion()
+    provide { Cocoa, Application, MotionPreview, Responders, TextKit, Samples, Controls, Frames, EditorViews, Pointer, Documents } {
+        let .Some(window) = app_window(owner, c"bsSettings") else { return }
+        let parent = Responders.content(window)
+        let eye = NativeView { raw: held_object(owner.raw, c"bsPreviewEye") }
+        if effect.flow {
+            let flow = held_object(owner.raw, c"bsPreviewFlow")
+            if flow == 0 && hover_view(parent) is .Some(view) {
+                Controls.place(view, Bounds { w: TextKit.bounds(parent).w, h: 70.0 })
+                keep_object(owner.raw, c"bsPreviewFlow", view.raw)
+                flow = view.raw
+            }
+            if flow != 0 {
+                Pointer.speed(NativeView { raw: flow }, effect.scale)
+                MotionPreview.preview(NativeView { raw: flow })
+            }
+        }
+        let target = Documents.screen(window, Documents.convert(eye, TextKit.bounds(eye), 0))
+        let middle = center(Frames.frame(window))
+        let source = rect(middle.x - 92.0, middle.y - 92.0, 184.0, 184.0)
+        let options = ShotEffects { flight: effect.fly, screen: effect.drips, scale: effect.scale }
+        if MotionPreview.display(window) is .Some(screen) &&
+            Samples.image(MotionPreview.icon(application()), 0, 0, 0) is .Some(icon) &&
+            new_flight(.None, screen, icon, source, target, options) is .Some(arrival) {
+            keep_object(owner.raw, c"bsPreviewArrival", arrival.raw)
+            Documents.present(arrival)
+        }
+        Documents.play(eye)
+        let last = held_object(owner.raw, c"bsPreviewPulse")
+        let previous: Option<Layer> = if last != 0 { .Some(Layer { raw: last }) } else { .None }
+        if play_pulse(parent, EditorViews.frame(eye), previous) is .Some(pulse) {
+            keep_object(owner.raw, c"bsPreviewPulse", pulse.raw)
+        }
+    }
+}
+
+@c_fn("bs_toggle_close")
+pub fn toggle_close(owner: Receiver, cmd: Selector, sender: NativeView) {
+    provide { Controls } { change_setting(.CloseOnCopy, 0, Controls.checked(sender)) }
+}
+
+@export("bs_build_settings")
+pub fn build_settings(owner: Receiver) -> NativeWindow {
+    provide { Cocoa, Panels, Windows, Files, Responders, Frames, Layers, std.Unsafe } {
+        if app_window(owner, c"bsSettings") is .Some(panel) { return panel }
+        let model = Model { width: 460.0, height: 637.0, screen: .Settings }
+        let size = Bounds { w: model.width.to_f64(), h: model.height.to_f64() }
+        let panel = new_window(c"NSPanel", size, PANEL_STYLE)
+        window_style(panel, .Settings)
+        Files.delegate(panel, owner)
+        let parent = Responders.content(panel)
+        Layers.backing(parent, true)
+        let eye = new_eye()
+        keep_object(owner.raw, c"bsPreviewEye", eye.raw)
+        let preferences = build_panel(model, owner, parent, eye)
+        native_check(preferences.count != 0)
+        slot<PanelControls>(owner.raw, c"_preferences").write(preferences)
+        keep_object(owner.raw, c"bsSettings", panel.raw)
+        Frames.center(panel)
+        panel
+    }
+}
+
+@c_fn("bs_show_settings")
+pub fn show_settings(owner: Receiver, cmd: Selector) {
+    provide { Cocoa, Workspace, Application, Documents } {
+        if app_window(owner, c"bsCaptureHelp") is .Some(guide) { Workspace.close(guide) }
+        let window = build_settings(owner)
+        refresh_login(owner)
+        update_shortcuts(owner)
+        refresh_motion(owner)
+        activate_editor()
+        Documents.show(window, 0)
+        refresh_access(owner)
+    }
+}

@@ -146,12 +146,12 @@ Blood’s `ui.Scene` and `ui.View` define the [editor](interface.blood), [Settin
 
 The [Blood session](session.blood) handles tool input, gestures and [ruler measurements](spacing.blood). The [canvas](canvas.blood) and [export path](export.blood) share the same drawing code. Blood also builds the [menus](menus.blood), draws the [eye](icon.blood), places the [capture](capture.blood) and submits the [Metal effects](metal.blood).
 
-The [Objective-C host](Mac.m) owns the macOS event loop, windows, image and text objects, and undo history. It calls the system screenshot tool, Vision, global hotkeys and login services. The [Metal shader](Flow.metal) runs on the GPU.
+The [Blood entry point](main.blood) starts [AppKit](app.blood) and registers the [native editor](editor_class.blood). Blood owns the [undo history](history.blood), [text cards](cards.blood), [permission guide](permission.blood) and calls to [screencapture](screenshot.blood), [Vision](recognition.blood), [Carbon hotkeys](hotkeys.blood) and [login services](login.blood). The [Metal shader](Flow.metal) runs on the GPU. The Objective-C files in [tests](tests) and [bench](bench) drive the native controls from outside the application.
 
 <details>
 <summary><strong>Development builds, tests and packaging</strong></summary>
 
-The default compiler is `~/.blood/bin/blood`. Override `BLOOD` or `BUNDLE` on the make command line if needed. The app includes `Contents/Frameworks/libBloodshot.dylib`. Move the whole bundle.
+The default compiler is `~/.blood/bin/blood`. Override `BLOOD` or `BUNDLE` on the make command line if needed. The app contains a single universal executable. Move the whole bundle to keep the shader, artwork and licenses with it.
 
 For a stable local identity across development builds, quit the installed app and use one Apple Development certificate.
 
@@ -163,13 +163,13 @@ open ~/Applications/Bloodshot.app
 
 For later updates, quit Bloodshot and run `make install`. The Makefile reuses the installed development identity.
 
-`make test` runs Blood tests and an AppKit smoke test. It checks layout, tool actions, ruler direction, pins, markup, redaction, undo, text recognition, PNG export and both copy preferences. On a Metal device it checks the pointer trail, image mask and fade.
+`make test` runs the Blood tests, a clipboard round trip in the production executable and a separate AppKit test bundle. It checks layout, tool actions, ruler direction, pins, markup, redaction, undo, text recognition, PNG export and both copy preferences. On a Metal device it checks the pointer trail, image mask and fade.
 
 See the [local benchmark guide](bench/README.md) to compare CPU time, memory, GPU time and app size across builds.
 
 Tests use synthetic images, simulated permission responses and a private clipboard. They do not capture your screen, register global shortcuts, change login items or send anything to a chat. The README shows the native editor and an exported image from the synthetic [Leech](https://github.com/cyriltovena/leech) example. To refresh them, inspect `build/editor.png` and `build/move.png` before you copy them to `docs/`.
 
-`make release` tests the app on the build Mac. It checks both architectures in the executable and library, their deployment targets, signatures and the extracted bundle. It writes the archive and SHA-256 checksum to `dist/`. On an Intel Mac, run `mkdir -p build && Bloodshot.app/Contents/MacOS/Bloodshot --smoke` from the extracted directory. The test saves sample images in `build/`.
+`make release` tests the app on the build Mac. It checks both architectures, deployment targets, signatures and the extracted bundle. It writes the archive and SHA-256 checksum to `dist/`. To test the extracted app on either architecture, run `Bloodshot.app/Contents/MacOS/Bloodshot --smoke` from its parent directory.
 
 </details>
 

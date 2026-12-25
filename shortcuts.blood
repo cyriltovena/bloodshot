@@ -1,7 +1,7 @@
 namespace bloodshot
 
 // Keep the menu, welcome panel, settings and preference keys in agreement.
-// The native host maps these indices to Carbon virtual key codes and flags.
+// The indices also select the Carbon virtual key codes and modifier masks.
 struct Mode { name: str, title: str, icon: str, hint: str }
 
 const MODES: [Mode; 3] = [

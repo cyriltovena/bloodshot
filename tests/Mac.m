@@ -1,14 +1,11 @@
 #import "Access.h"
 #import "Capture.h"
 #import "Flow.h"
-#import "Icon.h"
 #import "Bridge.h"
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ServiceManagement/ServiceManagement.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-#import <Vision/Vision.h>
 
 #define R NSMakeRect
 #define P NSMakePoint
@@ -89,29 +86,10 @@ static NSImage *sample(void) {
     return [[NSImage alloc] initWithCGImage:rep.CGImage size:NSZeroSize];
 }
 
-static const NSWindowStyleMask baseWindowStyle =
-    NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView;
-
 static NSString *const closeOnCopyKey = @"CloseEditorAfterCopy";
 static bloodshot_Motion playback(void) {
     return bs_playback();
 }
-static ShotEffects shotEffects(void) {
-    bloodshot_Motion effect = playback();
-    return (ShotEffects){effect.fly, effect.drips, effect.scale};
-}
-
-@interface EyeView : NSView
-- (void)play;
-- (void)stop;
-@end
-
-static CALayer *playPulse(NSView *view, NSRect rect, CALayer *pulse) {
-    bloodshot_Bounds area = bloodRect(rect);
-    return (__bridge CALayer *)bs_play_pulse((__bridge bloodshot_NativeView *)view, &area,
-                                              (__bridge bloodshot_Layer *)pulse);
-}
-
 typedef bloodshot_CaptureMode Shortcut;
 enum {
     FullScreen = bloodshot_CaptureMode_FullScreen,
@@ -122,23 +100,6 @@ enum {
 static NSString *shortcutName(Shortcut mode) {
     return (__bridge NSString *)bs_mode_text(mode, NO);
 }
-static void activateEditor(void) {
-    if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular)
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-    [NSApp activateIgnoringOtherApps:YES];
-}
-static BOOL loginLaunch(NSAppleEventDescriptor *event) {
-    return event.eventID == kAEOpenApplication &&
-           [event paramDescriptorForKeyword:keyAEPropData].enumCodeValue == keyAELaunchedAsLogInItem;
-}
-
-@interface App : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate>
-- (void)prepareEditor;
-- (void)showSettings;
-- (BOOL)prepareCapture;
-- (void)enableLogin;
-- (void)dismissLoginOffer;
-@end
 typedef bloodshot_Tool Tool;
 enum {
     Move = bloodshot_Tool_Move,
@@ -175,21 +136,13 @@ typedef NSButton SceneButton;
 // Read native controls and document state in place. The tests drive the
 // actual AppKit responders and Blood handlers, including the undo manager.
 static inline bloodshot_NativeView *peer(NSView *view) { return (__bridge bloodshot_NativeView *)view; }
-static inline id held(NSView *view, const char *name) { return objc_getAssociatedObject(view, sel_registerName(name)); }
-static inline void *valueSlot(NSView *view, const char *name) {
-    Ivar ivar = class_getInstanceVariable(view.class, name);
+static inline id held(id view, const char *name) { return objc_getAssociatedObject(view, sel_registerName(name)); }
+static inline void *valueSlot(id view, const char *name) {
+    Ivar ivar = class_getInstanceVariable([view class], name);
     NSCAssert(ivar, @"missing %s", name);
     return (char *)(__bridge void *)view + ivar_getOffset(ivar);
 }
 static bloodshot_Session *editorSession(NSView *view) { return valueSlot(view, "_session"); }
-static NSView *makeEditor(void) {
-    bs_register_views();
-    NSCAssert(!blood_last_trap_code(), @"Blood classes: %s", blood_last_trap_msg());
-    bloodshot_Bounds frame = {0, 0, 1020, 640};
-    NSView *view = (__bridge NSView *)bs_new_editor(&frame);
-    NSCAssert(view, @"Blood editor: %s", blood_last_trap_msg());
-    return view;
-}
 static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     return (__bridge NSArray *)bs_capture_arguments(&plan, (__bridge bloodshot_NativeString *)path);
 }
@@ -221,10 +174,6 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
 - (NSString *)offsetLabel { return (__bridge NSString *)bs_offset(&editorSession(self)->doc); }
 - (BOOL)showsOriginal { return bs_original(editorSession(self)); }
 - (BOOL)hasUnsavedChanges { return bs_has_changes(peer(self)); }
-- (void)buildControls {
-    bs_build_controls(peer(self), (__bridge bloodshot_Pasteboard *)NSPasteboard.generalPasteboard);
-}
-- (void)captureMode:(Shortcut)mode { bs_capture_mode(peer(self), mode); }
 - (void)setShortcutHint:(NSString *)shortcut forMode:(Shortcut)mode {
     bs_shortcut_hint(peer(self), (__bridge bloodshot_NativeString *)shortcut, mode);
 }
@@ -235,13 +184,9 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     bs_editor_load(peer(self), (__bridge bloodshot_Image *)image, &empty);
 }
 - (void)configureFlow:(BOOL)enabled { bs_configure_flow(peer(self), enabled); }
-- (void)stopAnimations { bs_stop_animations(peer(self)); }
 - (void)suspend { bs_suspend(peer(self)); }
 - (void)editCard:(Mark *)mark { bs_edit_card(peer(self), (__bridge bloodshot_NativeMark *)mark); }
 - (void)finishCard:(BOOL)apply { bs_finish_card(peer(self), apply); }
-- (NSTextView *)fieldEditorFor:(id)client {
-    return (__bridge NSTextView *)bs_field_editor(peer(self), (uintptr_t)(__bridge void *)client);
-}
 - (BOOL)toolShortcut:(unichar)key { return bs_dispatch_button(peer(self), NULL, key, NO); }
 - (void)undoEdit { bs_history(peer(self), NO); }
 - (id)pixelData { return (__bridge id)bs_pixel_data(peer(self)); }
@@ -847,9 +792,11 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
                   NSEqualPoints(nativePoint(self.bsMarks[count - 2].shape.a), P(750, 105)),
               @"drag must move the same pin");
     NSData *withPin = self.png;
-    // The smoke test runs in one event. Give the next click its own undo group.
-    if (self.window.undoManager.groupingLevel)
-        [self.window.undoManager endUndoGrouping];
+    // Give AppKit a turn to close its automatic group before the next click.
+    // Manually ending it leaves its scheduled endUndoGrouping outstanding.
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    NSCAssert(!self.window.undoManager.groupingLevel, @"unfinished gesture group");
+    self.window.undoManager.groupsByEvent = NO;
     [self.window.undoManager beginUndoGrouping];
     [self dragFrom:P(1, 1) to:P(1, 1)];
     [self.window.undoManager endUndoGrouping];
@@ -868,6 +815,7 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     [self.bsWriter insertText:@"Align here" replacementRange:self.bsWriter.selectedRange];
     [self textView:self.bsWriter doCommandBySelector:@selector(insertNewline:)];
     [self.window.undoManager endUndoGrouping];
+    self.window.undoManager.groupsByEvent = YES;
     NSCAssert(!self.bsWriter && [self.bsMarks.lastObject.text isEqual:@"Align here"], @"Return must apply the label");
     [self undoEdit];
     NSCAssert([self.png isEqual:withPin], @"undo must restore the numbered pin");
@@ -935,375 +883,51 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
 }
 @end
 
-static const UInt32 codes[] = {0,          kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
-                               kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0, kVK_ANSI_S,
-                               kVK_ANSI_B, kVK_ANSI_A, kVK_ANSI_W, kVK_ANSI_F, kVK_ANSI_X, kVK_ANSI_P};
-static const UInt32 modifiers[] = {shiftKey | cmdKey,
-                                   optionKey | cmdKey,
-                                   controlKey | cmdKey,
-                                   controlKey | optionKey | cmdKey,
-                                   controlKey | shiftKey | cmdKey,
-                                   optionKey | shiftKey | cmdKey};
-
 #define CountOf(a) (sizeof(a) / sizeof((a)[0]))
 _Static_assert(CountOf(((bloodshot_ShortcutLabels *)0)->modes) == ShortcutCount, "missing capture mode");
 
-@interface App () {
-    NSWindow *window;
-    NSView *editor;
-    NSStatusItem *statusItem;
-    NSMenu *fileMenu, *tray;
-    NSMenuItem *trayAnimations, *trayLogin;
-    bloodshot_PanelControls preferences;
-    AccessPanel *captureHelp;
-    NSTimer *accessTimer;
-    NSTask *accessProbe;
-    bloodshot_Consent consent;
-    EyeView *previewEye;
-    BloodFlow *previewFlow;
-    CALayer *previewPulse;
-    ShotArrival *previewArrival;
-    NSPanel *settings;
-    EventHotKeyRef hotKeys[ShortcutCount];
-    bloodshot_Combo shortcuts[ShortcutCount];
-    BOOL handlerReady;
-}
+@protocol TestDelegate <NSObject, NSApplicationDelegate, NSWindowDelegate>
+- (void)prepareEditor;
 @end
 
-static OSStatus shortcut(EventHandlerCallRef handler, EventRef event, void *data) {
-    (void)handler;
-    EventHotKeyID key;
-    if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof key, NULL, &key) ||
-        key.signature != 'BShT' || key.id >= ShortcutCount)
-        return eventNotHandledErr;
-    NSView *editor = (__bridge NSView *)data;
-    [editor captureMode:key.id];
-    return noErr;
+// Finish AppKit launch before attaching the app delegate. This exercises the
+// native control tree without installing hotkeys or starting a live capture.
+static id<TestDelegate> testApp(void) {
+    [NSApp finishLaunching];
+    bs_register_views();
+    NSCAssert(!blood_last_trap_code(), @"Blood classes: %s", blood_last_trap_msg());
+    bs_register_app();
+    NSCAssert(!blood_last_trap_code(), @"Blood delegate: %s", blood_last_trap_msg());
+    id<TestDelegate> app = [NSClassFromString(@"BSApp") new];
+    NSApp.delegate = app;
+    bs_bootstrap((__bridge bloodshot_Receiver *)app);
+    NSCAssert(!blood_last_trap_code(), @"Blood menus: %s", blood_last_trap_msg());
+    return app;
 }
 
-static NSEventModifierFlags menuModifiers(UInt32 flags) {
-    NSEventModifierFlags mask = NSEventModifierFlagCommand;
-    if (flags & shiftKey)
-        mask |= NSEventModifierFlagShift;
-    if (flags & controlKey)
-        mask |= NSEventModifierFlagControl;
-    if (flags & optionKey)
-        mask |= NSEventModifierFlagOption;
-    return mask;
-}
-static bloodshot_Login loginState(SMAppServiceStatus status) {
-    switch (status) {
-    case SMAppServiceStatusEnabled: return bloodshot_Login_Enabled;
-    case SMAppServiceStatusRequiresApproval: return bloodshot_Login_Review;
-    default: return bloodshot_Login_Off;
-    }
+static BOOL loginLaunch(NSAppleEventDescriptor *event) {
+    return bs_login_launch((__bridge bloodshot_Receiver *)event);
 }
 
-@implementation App
-- (void)displayLoginStatus:(SMAppServiceStatus)status {
-    bloodshot_Login state = loginState(status);
-    bloodshot_LoginView view = bs_login(state, (__bridge bloodshot_MenuItem *)trayLogin);
-    if (settings)
-        bs_panel_login(&preferences, state, &view);
-    [editor showLoginOffer:view.offer];
-}
-- (void)refreshLogin {
-    [self displayLoginStatus:SMAppService.mainAppService.status];
-}
-- (void)dismissLoginOffer {
-    bs_setting(bloodshot_Part_Dismiss, 0, YES);
-    [editor showLoginOffer:NO];
-}
-- (void)reviewLoginItems {
-    [SMAppService openSystemSettingsLoginItems];
-}
-- (void)setOpenAtLogin:(BOOL)enabled {
-    SMAppService *service = SMAppService.mainAppService;
-    NSError *error = nil;
-    switch (bs_login_change(loginState(service.status), enabled, bloodshot_LoginPhase_Request)) {
-    case bloodshot_LoginChange_Review:
-        [self refreshLogin];
-        [self reviewLoginItems];
-        return;
-    case bloodshot_LoginChange_Register: [service registerAndReturnError:&error]; break;
-    case bloodshot_LoginChange_Unregister: [service unregisterAndReturnError:&error]; break;
-    default: break;
-    }
-    SMAppServiceStatus status = service.status;
-    bloodshot_LoginChange result = bs_login_change(loginState(status), enabled, bloodshot_LoginPhase_Result);
-    if (result != bloodshot_LoginChange_Failed)
-        [self dismissLoginOffer];
-    [self displayLoginStatus:status];
-    if (result != bloodshot_LoginChange_Done)
-        [self showSettings];
-    if (result == bloodshot_LoginChange_Failed) {
-        NSAlert *alert = [NSAlert new];
-        alert.messageText = @"Could not change Open at Login";
-        alert.informativeText =
-            error.localizedDescription ?: @"Check Bloodshot in System Settings → Login Items.";
-        [alert beginSheetModalForWindow:settings completionHandler:nil];
-    }
-}
-- (void)enableLogin {
-    [self setOpenAtLogin:YES];
-}
-- (void)toggleLogin:(id)sender {
-    [self setOpenAtLogin:sender == trayLogin ? trayLogin.state == NSControlStateValueOff
-                                              : [sender state] == NSControlStateValueOn];
-}
-- (void)menuNeedsUpdate:(NSMenu *)menu {
-    [self refreshLogin];
-}
-- (void)showAccessGuide {
-    if (!captureHelp) {
-        captureHelp = (__bridge AccessPanel *)bs_new_guide();
-        captureHelp.delegate = self;
-    }
-    if (statusItem) {
-        [captureHelp makeKeyAndOrderFront:nil];
-        [self refreshScreenAccess];
-    }
-}
-- (BOOL)prepareCaptureWithAccess:(BOOL)allowed request:(BOOL (^)(void))request {
-    bloodshot_CaptureDecision decision = bs_authorize(&consent, allowed, bloodshot_AccessEvent_Check);
+static BOOL simulateAccess(bloodshot_Receiver *app, BOOL granted, BOOL (^request)(void)) {
+    bloodshot_CaptureDecision decision = bs_access_decision(app, granted, bloodshot_AccessEvent_Check);
     if (decision == bloodshot_CaptureDecision_Request)
-        decision = bs_authorize(&consent, request(), bloodshot_AccessEvent_Response);
-    if (decision == bloodshot_CaptureDecision_Guide)
-        [self showAccessGuide];
-    if (decision != bloodshot_CaptureDecision_Capture)
-        return NO;
-    [captureHelp close];
-    if (settings.visible)
-        [settings close];
-    return YES;
-}
-- (BOOL)prepareCapture {
-    // Only a user-initiated capture can ask. A subsequent attempt always rechecks
-    // the grant, including when the user has replaced a stale entry in Settings.
-    return
-        [self prepareCaptureWithAccess:CGPreflightScreenCaptureAccess()
-                               request:^BOOL {
-                                   return CGRequestScreenCaptureAccess() || CGPreflightScreenCaptureAccess();
-                               }];
-}
-- (void)stopCheckingAccess {
-    [accessTimer invalidate];
-    accessTimer = nil;
-    accessProbe = nil;
-}
-- (void)displayScreenAccess:(ScreenAccess)access {
-    bloodshot_AccessInfo info = bs_access(access);
-    if (settings)
-        bs_panel_access(&preferences, &info);
-    if (captureHelp)
-        bs_display_access((__bridge bloodshot_NativeWindow *)captureHelp, &info);
-    if (info.allowed)
-        [self stopCheckingAccess];
-}
-- (void)refreshScreenAccess {
-    if (!settings.visible && !captureHelp.visible)
-        return;
-    if (CGPreflightScreenCaptureAccess()) {
-        [self displayScreenAccess:AccessReady];
-        return;
-    }
-    [self displayScreenAccess:AccessWaiting];
-    if (!accessTimer) {
-        accessTimer = [NSTimer scheduledTimerWithTimeInterval:2
-                                                       target:self
-                                                     selector:@selector(checkForGrant:)
-                                                     userInfo:nil
-                                                      repeats:YES];
-        accessTimer.tolerance = .2;
-    }
-}
-- (void)checkForGrant:(NSTimer *)timer {
-    [self refreshScreenAccess];
-    if (!accessTimer || !captureHelp.visible || accessProbe)
-        return;
-    // A grant can apply to the next launch before it applies to this process.
-    // Ask this same signed executable for a fresh, read-only preflight.
-    NSTask *probe = [NSTask new];
-    probe.executableURL = NSBundle.mainBundle.executableURL;
-    probe.arguments = @[ @"--check-screen-access" ];
-    probe.terminationHandler = ^(NSTask *task) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (self->accessProbe != task)
-                return;
-            self->accessProbe = nil;
-            if (task.terminationReason == NSTaskTerminationReasonExit && task.terminationStatus == 0)
-                [self displayScreenAccess:CGPreflightScreenCaptureAccess() ? AccessReady : AccessRestart];
-        });
-    };
-    if ([probe launchAndReturnError:NULL])
-        accessProbe = probe;
-}
-- (void)showAppInFinder {
-    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ NSBundle.mainBundle.bundleURL ]];
-}
-- (void)applicationDidBecomeActive:(NSNotification *)note {
-    if (trayLogin)
-        [self refreshLogin];
-    [self refreshScreenAccess];
-}
-- (void)readRegisteredModes:(bool *)active {
-    for (int i = 0; i < ShortcutCount; i++)
-        active[i] = hotKeys[i] != NULL;
-}
-- (bloodshot_CaptureMenus)captureMenus {
-    return (bloodshot_CaptureMenus){.tray = (__bridge bloodshot_Menu *)tray,
-                                      .file = (__bridge bloodshot_Menu *)fileMenu,
-                                      .editor = (__bridge bloodshot_Menu *)editor.captureMenu};
-}
-- (void)refreshShortcuts {
-    bool active[ShortcutCount];
-    [self readRegisteredModes:active];
-    bloodshot_CaptureMenus menus = self.captureMenus;
-    uint64_t masks[CountOf(modifiers)];
-    for (size_t i = 0; i < CountOf(masks); i++)
-        masks[i] = menuModifiers(modifiers[i]);
-    bloodshot_ShortcutLabels labels = bs_shortcuts(&menus, shortcuts, ShortcutCount, active, ShortcutCount,
-                                                    masks, CountOf(masks));
-    NSCAssert(!blood_last_trap_code(), @"Blood shortcut menus: %s", blood_last_trap_msg());
-    for (int i = 0; i < ShortcutCount; i++)
-        [editor setShortcutHint:uiText(labels.modes[i].hint) forMode:i];
-    if (settings)
-        bs_panel_shortcuts(&preferences, shortcuts, ShortcutCount, &labels);
-}
-- (BOOL)registerMode:(int)i key:(NSInteger)k modifier:(NSInteger)m {
-    bool active[ShortcutCount];
-    [self readRegisteredModes:active];
-    bloodshot_Combo combo = {.key = k, .modifiers = m};
-    bloodshot_Binding change = bs_binding(i, &combo, shortcuts, ShortcutCount, active, ShortcutCount);
-    if (change != bloodshot_Binding_Replace)
-        return change == bloodshot_Binding_Keep;
-    EventHotKeyRef next = NULL;
-    if ((NSUInteger)k >= CountOf(codes) || (NSUInteger)m >= CountOf(modifiers))
-        return NO;
-    if (k && (!handlerReady || RegisterEventHotKey(codes[k], modifiers[m], (EventHotKeyID){'BShT', i},
-                                                   GetApplicationEventTarget(), 0, &next)))
-        return NO;
-    if (hotKeys[i])
-        UnregisterEventHotKey(hotKeys[i]);
-    hotKeys[i] = next;
-    shortcuts[i] = combo;
-    return YES;
-}
-- (void)changeShortcut:(NSPopUpButton *)sender {
-    int i = (int)sender.tag;
-    bloodshot_Combo combo = bs_selected_combo(&preferences, i);
-    if (![self registerMode:i key:combo.key modifier:combo.modifiers]) {
-        [self refreshShortcuts];
-        NSTextField *warning = panelControl(&preferences, bloodshot_Part_Warning, 0);
-        warning.stringValue = @"Shortcut in use. Choose another combination.";
-        NSBeep();
-        return;
-    }
-    bs_save_combo(i, &shortcuts[i]);
-    [self refreshShortcuts];
-}
-- (void)refreshMotion {
-    bloodshot_Motion effect = playback();
-    [editor configureFlow:effect.flow];
-    trayAnimations.state = effect.enabled ? NSControlStateValueOn : NSControlStateValueOff;
-    if (settings)
-        bs_panel_motion(&preferences, &effect);
-}
-- (void)stopPreview {
-    [previewFlow stop];
-    [previewArrival cancel];
-    previewArrival = nil;
-    [previewEye stop];
-    [previewPulse removeAnimationForKey:@"capture"];
-}
-- (void)motionDidChange:(NSNotification *)notification {
-    [editor stopAnimations];
-    [self stopPreview];
-    [self refreshMotion];
-}
-- (void)changeMotion:(id)sender {
-    if (sender == trayAnimations)
-        bs_setting(bloodshot_Part_Animations, 0, trayAnimations.state == NSControlStateValueOff);
-    else if (settings)
-        bs_change_motion(&preferences, (__bridge bloodshot_NativeView *)sender);
-    [self motionDidChange:nil];
-}
-- (void)previewMotion {
-    [self stopPreview];
-    bloodshot_Motion effect = playback();
-    if (effect.flow) {
-        if (!previewFlow) {
-            previewFlow = (__bridge BloodFlow *)bs_hover_view((__bridge bloodshot_NativeView *)settings.contentView);
-            previewFlow.frame = R(0, 0, NSWidth(settings.contentView.bounds), 70);
-        }
-        previewFlow.durationScale = effect.scale;
-        [previewFlow preview];
-    }
-    NSRect target = [settings convertRectToScreen:[previewEye convertRect:previewEye.bounds toView:nil]];
-    NSRect source = R(NSMidX(settings.frame) - 92, NSMidY(settings.frame) - 92, 184, 184);
-    CGImageRef icon = [NSApp.applicationIconImage CGImageForProposedRect:NULL context:nil hints:nil];
-    previewArrival = newArrival(nil, settings.screen, icon, source, target, shotEffects());
-    [previewArrival present];
-    [previewEye play];
-    previewPulse = playPulse(settings.contentView, previewEye.frame, previewPulse);
-}
-- (void)toggleCloseOnCopy:(NSSwitch *)sender {
-    bs_setting(bloodshot_Part_CloseOnCopy, 0, sender.state);
+        decision = bs_access_decision(app, request(), bloodshot_AccessEvent_Response);
+    return decision == bloodshot_CaptureDecision_Capture;
 }
 
-- (void)buildSettings {
-    bloodshot_Model state = {.width = 460, .height = 637, .screen = bloodshot_Screen_Settings};
-    settings = [[NSPanel alloc] initWithContentRect:R(0, 0, state.width, state.height)
-                                          styleMask:baseWindowStyle
-                                            backing:NSBackingStoreBuffered
-                                              defer:NO];
-    bs_window_style((__bridge bloodshot_NativeWindow *)settings, bloodshot_WindowKind_Settings);
-    settings.delegate = self;
-    settings.contentView.wantsLayer = YES;
-    previewEye = (__bridge EyeView *)bs_eye();
-    preferences = bs_panel(&state, (__bridge bloodshot_Receiver *)self,
-                           (__bridge bloodshot_NativeView *)settings.contentView,
-                           (__bridge bloodshot_NativeView *)previewEye);
-    NSCAssert(preferences.count, @"Blood settings: %s", blood_last_trap_msg());
-    [settings center];
-}
-- (void)showSettings {
-    [captureHelp close];
-    if (!settings)
-        [self buildSettings];
-    [self refreshLogin];
-    [self refreshShortcuts];
-    [self refreshMotion];
-    activateEditor();
-    [settings makeKeyAndOrderFront:nil];
-    [self refreshScreenAccess];
-}
-- (void)buildMenus {
-    NSMenu *menu = [NSMenu new];
-    tray = [NSMenu new];
-    tray.delegate = self;
-    bloodshot_MenuRoots roots = {.main = (__bridge bloodshot_Menu *)menu,
-                                 .tray = (__bridge bloodshot_Menu *)tray,
-                                 .capture = (__bridge bloodshot_Menu *)editor.captureMenu,
-                                 .app = (__bridge bloodshot_Receiver *)NSApp,
-                                 .owner = (__bridge bloodshot_Receiver *)self,
-                                 .editor = (__bridge bloodshot_Receiver *)editor};
-    bloodshot_MenuLinks links = bs_menus(&roots);
-    NSCAssert(links.file && links.windows && links.login && links.animations,
-              @"Blood menus: %s", blood_last_trap_msg());
-    fileMenu = (__bridge NSMenu *)links.file;
-    trayLogin = (__bridge NSMenuItem *)links.login;
-    trayAnimations = (__bridge NSMenuItem *)links.animations;
-    NSApp.windowsMenu = (__bridge NSMenu *)links.windows;
-    NSApp.mainMenu = menu;
-}
-- (void)smokeMenus {
+static void smokeMenus(id<TestDelegate> owner) {
+    bloodshot_Receiver *app = (__bridge bloodshot_Receiver *)owner;
+    NSView *editor = held(owner, "bsEditor");
+    NSMenu *tray = held(owner, "bsTray");
+    NSMenu *fileMenu = held(owner, "bsFileMenu");
+    NSMenuItem *trayLogin = held(owner, "bsTrayLogin");
     for (NSMenu *menu in @[ NSApp.mainMenu, tray, editor.captureMenu ]) {
         for (NSMenuItem *section in menu.itemArray) {
             NSArray *items = section.submenu ? section.submenu.itemArray : @[ section ];
             // AppKit inserts its own submenus (for example AutoFill).
             for (NSMenuItem *item in items)
-                if (item.target == editor || item.target == self || item.target == NSApp)
+                if (item.target == editor || item.target == owner || item.target == NSApp)
                     NSCAssert(item.action && [item.target respondsToSelector:item.action],
                               @"unknown menu action %@", item);
         }
@@ -1324,28 +948,28 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
         requests++;
         return NO;
     };
-    NSCAssert([self prepareCaptureWithAccess:YES request:deny] && requests == 0 && !captureHelp,
+    NSCAssert(simulateAccess(app, YES, deny) && requests == 0 && !((AccessPanel *)held(owner, "bsCaptureHelp")),
               @"existing access must not prompt");
-    NSCAssert(![self prepareCaptureWithAccess:NO request:deny] && captureHelp && !settings && requests == 1,
+    NSCAssert(!simulateAccess(app, NO, deny) && ((AccessPanel *)held(owner, "bsCaptureHelp")) && !held(owner, "bsSettings") && requests == 1,
               @"blocked capture opened Settings or started a capture");
-    AccessPanel *hint = captureHelp;
-    [self displayScreenAccess:AccessWaiting];
+    AccessPanel *hint = ((AccessPanel *)held(owner, "bsCaptureHelp"));
+    bs_screen_status(app, AccessWaiting);
     saveSnapshot(hint, @"build/access.png");
     smokeGuide(hint);
     saveSnapshot(hint, @"build/allowed.png");
-    NSCAssert(![self prepareCaptureWithAccess:NO request:deny] && captureHelp == hint && !settings &&
+    NSCAssert(!simulateAccess(app, NO, deny) && ((AccessPanel *)held(owner, "bsCaptureHelp")) == hint && !held(owner, "bsSettings") &&
                   requests == 1,
               @"repeated capture asked again or created a second access hint");
-    NSCAssert([self prepareCaptureWithAccess:YES request:deny] && !captureHelp.visible && requests == 1,
+    NSCAssert(simulateAccess(app, YES, deny) && !((AccessPanel *)held(owner, "bsCaptureHelp")).visible && requests == 1,
               @"allowed capture left access UI visible");
-    consent = bloodshot_Consent_Fresh;
+    *(bloodshot_Consent *)valueSlot(owner, "_consent") = bloodshot_Consent_Fresh;
     BOOL (^allow)(void) = ^BOOL {
         requests++;
-        NSCAssert(![self prepareCaptureWithAccess:NO request:deny],
+        NSCAssert(!simulateAccess(app, NO, deny),
                   @"capture reentered the permission prompt");
         return YES;
     };
-    NSCAssert([self prepareCaptureWithAccess:NO request:allow] && requests == 2 && !settings,
+    NSCAssert(simulateAccess(app, NO, allow) && requests == 2 && !held(owner, "bsSettings"),
               @"newly granted access should continue the capture");
     NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass
                                                                              eventID:kAEOpenApplication
@@ -1355,7 +979,7 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
     NSCAssert(!loginLaunch(nil) && !loginLaunch(event), @"manual launch must open the editor");
     [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithEnumCode:keyAELaunchedAsLogInItem]
                    forKeyword:keyAEPropData];
-    NSCAssert(loginLaunch(event) && ![self applicationShouldTerminateAfterLastWindowClosed:NSApp],
+    NSCAssert(loginLaunch(event) && ![owner applicationShouldTerminateAfterLastWindowClosed:NSApp],
               @"login must leave the app in the menu bar");
     for (NSMenu *menu in @[ tray, fileMenu, editor.captureMenu ]) {
         for (Shortcut i = FullScreen; i <= WindowCapture; i++) {
@@ -1365,7 +989,8 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
                       @"capture menu mismatch");
         }
     }
-    [self buildSettings];
+    NSPanel *settings = (__bridge NSPanel *)bs_build_settings(app);
+    bloodshot_PanelControls preferences = *(bloodshot_PanelControls *)valueSlot(owner, "_preferences");
     for (NSView *view in settings.contentView.subviews) {
         if (![view isKindOfClass:NSControl.class])
             continue;
@@ -1387,40 +1012,41 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
     for (uint32_t i = 0; i < 5; i++)
         NSCAssert(panelControl(&preferences, bloodshot_Part_Effect, i), @"missing motion control %d", i);
     NSCAssert(speed.segmentCount == 3 && [[speed labelForSegment:1] isEqual:@"Normal"] &&
-                  keyChoices.count == CountOf(codes) && modChoices.count == CountOf(modifiers) &&
+                  keyChoices.count == 18 && modChoices.count == 6 &&
                   [keyChoices.firstObject isEqual:@"Off"] && [keyChoices.lastObject isEqual:@"P"],
               @"settings controls must match their Blood catalogs");
     NSCAssert(ShortcutCount == 3 && [shortcutName(Area) isEqual:@"Capture Area"] &&
                   [tray itemWithTitle:@"Copy Image"].action == @selector(copyImage) &&
                   NSMinY(windowKey.frame) > NSMaxY(warning.frame),
               @"capture shortcuts and copy");
-    NSCAssert(closeOnCopySwitch.target == self && closeOnCopySwitch.action == @selector(toggleCloseOnCopy:) &&
+    NSCAssert(closeOnCopySwitch.target == owner && closeOnCopySwitch.action == @selector(toggleCloseOnCopy:) &&
                   closeOnCopySwitch.state ==
                       [NSUserDefaults.standardUserDefaults boolForKey:closeOnCopyKey] &&
                   [[[NSUserDefaults.standardUserDefaults volatileDomainForName:NSRegistrationDomain]
                       objectForKey:closeOnCopyKey] boolValue],
               @"Close Editor After Copy must default on and show the saved setting");
-    [self displayLoginStatus:SMAppServiceStatusEnabled];
+    bs_display_login(app, SMAppServiceStatusEnabled);
     NSCAssert(trayLogin.state && loginSwitch.state && reviewLogin.hidden, @"login on");
-    [self displayLoginStatus:SMAppServiceStatusRequiresApproval];
+    bs_display_login(app, SMAppServiceStatusRequiresApproval);
     NSCAssert(!trayLogin.state && [trayLogin.title isEqual:@"Review Login Items…"] &&
                   loginSwitch.hidden && !reviewLogin.hidden, @"login needs approval");
     for (NSNumber *inactive in @[ @(SMAppServiceStatusNotRegistered), @(SMAppServiceStatusNotFound) ]) {
-        [self displayLoginStatus:inactive.integerValue];
+        bs_display_login(app, inactive.integerValue);
         NSCAssert(!trayLogin.state && !loginSwitch.state && !loginSwitch.hidden && reviewLogin.hidden,
                   @"login off");
     }
-    [self displayScreenAccess:AccessReady];
-    NSCAssert(revealApp.hidden && !accessTimer && [screenHint.stringValue containsString:@"Allowed"],
+    bs_screen_status(app, AccessReady);
+    NSCAssert(revealApp.hidden && !held(owner, "bsAccessTimer") && [screenHint.stringValue containsString:@"Allowed"],
               @"granted access must stop permission checks");
-    [self displayScreenAccess:AccessWaiting];
+    bs_screen_status(app, AccessWaiting);
     NSCAssert(!revealApp.hidden && reviewScreen.action == @selector(showAccessGuide),
               @"missing screen access recovery actions");
     for (Shortcut i = FullScreen; i < ShortcutCount; ++i) {
         bloodshot_Combo choice = bs_preferred(i, NSNotFound, NSNotFound);
         NSCAssert([keyChoices[choice.key] isEqual:@(i + 1).stringValue] &&
                       [modChoices[choice.modifiers] isEqual:@"⇧⌘"], @"wrong default for %@", shortcutName(i));
-        NSCAssert(![self registerMode:i key:choice.key modifier:choice.modifiers] && !shortcuts[i].key,
+        NSCAssert(!bs_register_mode(app, i, &choice) &&
+                      !bs_hotkeys(app).combos[i].key,
                   @"a failed registration must preserve the previous binding");
     }
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -1435,10 +1061,10 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
     [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
     NSCAssert(off.key == 0 && off.modifiers == 5 && area.key == 11 && area.modifiers == 3 &&
                   bad.key == 3 && bad.modifiers == 0, @"shortcut preference compatibility");
-    bloodshot_CaptureMenus menus = self.captureMenus;
+    bloodshot_CaptureMenus menus = bs_capture_menus(app);
     bloodshot_Combo choices[] = {off, area, bad};
     bool active[] = {false, true, false};
-    uint64_t masks[CountOf(modifiers)] = {[3] = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption};
+    uint64_t masks[6] = {[3] = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption};
     bs_shortcuts(&menus, choices, ShortcutCount, active, ShortcutCount, masks, CountOf(masks));
     for (NSMenu *menu in @[ tray, fileMenu, editor.captureMenu ]) {
         NSMenuItem *item = [menu itemAtIndex:Area];
@@ -1452,7 +1078,7 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
     NSMenuItem *invalid = [tray itemAtIndex:Area];
     NSCAssert(!blood_last_trap_code() && !invalid.keyEquivalent.length && !invalid.keyEquivalentModifierMask,
               @"an invalid modifier must clear the old menu binding");
-    [self refreshShortcuts];
+    bs_refresh_shortcuts(app);
     bloodshot_Motion disabled = playback();
     disabled.enabled = disabled.adjustable = disabled.preview = false;
     bs_panel_motion(&preferences, &disabled);
@@ -1460,126 +1086,34 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
     NSButton *preview = panelControl(&preferences, bloodshot_Part_PreviewMotion, 0);
     NSCAssert(!effect.enabled && effect.state == disabled.selected[0] && !speed.enabled && !preview.enabled,
               @"disabling animations must preserve each selection");
-    [self refreshMotion];
+    bs_refresh_motion(app);
     bloodshot_Combo current = bs_selected_combo(&preferences, Area);
     NSCAssert(!current.key && !current.modifiers && speed.selectedSegment == playback().speed,
               @"shortcut or speed control has a stale value");
     saveSnapshot(settings, @"build/settings.png");
 }
-- (void)prepareEditor {
-    if (window)
-        return;
-    // macOS may cache the old Dock icon when a local build replaces the bundle in place.
-    NSApp.applicationIconImage = [NSBundle.mainBundle imageForResource:@"Bloodshot.icns"];
-    window = [[NSWindow alloc]
-        initWithContentRect:editor.frame
-                  styleMask:baseWindowStyle | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable
-                    backing:NSBackingStoreBuffered
-                      defer:NO];
-    window.undoManager.levelsOfUndo = 12;
-    bs_window_style((__bridge bloodshot_NativeWindow *)window, bloodshot_WindowKind_Editor);
-    window.delegate = self;
-    [editor buildControls];
-    window.contentView = editor;
-    [window center];
-    [window makeFirstResponder:editor];
-    [self refreshShortcuts];
-    [self refreshLogin];
-}
-- (void)applicationDidFinishLaunching:(NSNotification *)n {
-    BOOL atLogin = loginLaunch(NSAppleEventManager.sharedAppleEventManager.currentAppleEvent);
-    bs_defaults();
-    editor = makeEditor();
-    [self buildMenus];
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"--smoke"]) {
+int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        if (argc != 2 || strcmp(argv[1], "--smoke"))
+            return 2;
+        [NSApplication sharedApplication];
         @try {
-            [self smokeMenus];
-            NSCAssert(!window && !editor.window, @"menu bar launch must defer the editor");
-            [self prepareEditor];
+            id<TestDelegate> owner = testApp();
+            smokeMenus(owner);
+            NSView *editor = held(owner, "bsEditor");
+            NSCAssert(!held(owner, "bsWindow") && !editor.window, @"menu bar launch must defer the editor");
+            [owner prepareEditor];
+            NSCAssert(!blood_last_trap_code(), @"Blood editor: %s", blood_last_trap_msg());
             [FlowChecks smoke];
             [editor smoke];
             [FlowChecks checkView];
-            NSCAssert(NSApp.activationPolicy == NSApplicationActivationPolicyAccessory && !statusItem,
+            NSCAssert(NSApp.activationPolicy == NSApplicationActivationPolicyAccessory && !held(owner, "bsStatusItem"),
                       @"tests must stay out of the Dock and menu bar");
         } @catch (NSException *exception) {
-            fprintf(stderr, "%s\n", exception.reason.UTF8String);
-            exit(1);
+            fprintf(stderr, "%s\n%s\n", exception.reason.UTF8String, exception.callStackSymbols.description.UTF8String);
+            return 1;
         }
         puts("Native export OK");
-        exit(0);
-    }
-    statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-    statusItem.autosaveName = @"Bloodshot";
-    bs_status_button((__bridge bloodshot_NativeView *)statusItem.button);
-    statusItem.menu = tray;
-    EventTypeSpec spec = {kEventClassKeyboard, kEventHotKeyPressed};
-    handlerReady = InstallApplicationEventHandler(shortcut, 1, &spec, (__bridge void *)editor, NULL) == noErr;
-    for (int i = 0; i < ShortcutCount; i++) {
-        shortcuts[i] = bs_load_combo(i);
-        [self registerMode:i key:shortcuts[i].key modifier:shortcuts[i].modifiers];
-    }
-    [NSWorkspace.sharedWorkspace.notificationCenter
-        addObserver:self
-           selector:@selector(motionDidChange:)
-               name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
-             object:nil];
-    [self refreshShortcuts];
-    [self refreshMotion];
-    if (!atLogin)
-        [editor show];
-}
-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {
-    return NO;
-}
-- (id)windowWillReturnFieldEditor:(NSWindow *)sender toObject:(id)client {
-    return sender == window ? [editor fieldEditorFor:client] : nil;
-}
-- (void)windowWillClose:(NSNotification *)note {
-    if (note.object == settings) {
-        [self stopPreview];
-        [previewFlow removeFromSuperview];
-        previewFlow = nil;
-    }
-    if (note.object == window)
-        [editor suspend];
-    BOOL guideClosed = note.object == captureHelp || !captureHelp.visible;
-    if (guideClosed && (note.object == settings || !settings.visible)) {
-        [self stopCheckingAccess];
-        if (note.object == window || !window.visible)
-            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-    }
-}
-- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
-    [editor finishCard:YES];
-    if (!editor.hasUnsavedChanges)
-        return NSTerminateNow;
-    [editor show];
-    NSAlert *alert = [NSAlert new];
-    bs_discard_alert((__bridge bloodshot_Alert *)alert, true);
-    if (blood_last_trap_code())
-        return NSTerminateCancel;
-    return alert.runModal == NSAlertSecondButtonReturn ? NSTerminateNow : NSTerminateCancel;
-}
-- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
-    [editor show];
-    return YES;
-}
-@end
-
-int main(int argc, const char *argv[]) {
-    @autoreleasepool {
-        if (argc == 2 && !strcmp(argv[1], "--check-screen-access"))
-            return CGPreflightScreenCaptureAccess() ? 0 : 1;
-        if (argc == 2 && !strcmp(argv[1], "--version")) {
-            NSString *version =
-                [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-            printf("Bloodshot %s\n", version.UTF8String);
-            return 0;
-        }
-        [NSApplication sharedApplication];
-        App *delegate = [App new];
-        NSApp.delegate = delegate;
-        [NSApp run];
     }
     return 0;
 }

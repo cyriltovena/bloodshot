@@ -1,0 +1,65 @@
+namespace bloodshot
+
+extern service AppMethods {
+    @c_symbol("bs_app_launch") fn app_launch() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
+    @c_symbol("bs_keep_running") fn keep_running() -> std.ffi.CFn<fn(Receiver, Selector, Receiver) -> bool>
+    @c_symbol("bs_app_terminate") fn app_terminate() -> std.ffi.CFn<fn(Receiver, Selector, Receiver) -> u64>
+    @c_symbol("bs_app_reopen") fn app_reopen() -> std.ffi.CFn<fn(Receiver, Selector, Receiver, bool) -> bool>
+    @c_symbol("bs_app_active") fn app_active() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
+    @c_symbol("bs_window_field_editor") fn window_field_editor() -> std.ffi.CFn<fn(Receiver, Selector, NativeWindow, u64) -> Option<NativeView>>
+    @c_symbol("bs_window_closed") fn window_closed() -> std.ffi.CFn<fn(Receiver, Selector, Receiver) -> ()>
+    @c_symbol("bs_menu_update") fn menu_update() -> std.ffi.CFn<fn(Receiver, Selector, Menu) -> ()>
+    @c_symbol("bs_prepare_editor") fn prepare_editor() -> std.ffi.CFn<fn(Receiver, Selector) -> ()>
+    @c_symbol("bs_prepare_capture") fn prepare_capture() -> std.ffi.CFn<fn(Receiver, Selector) -> bool>
+    @c_symbol("bs_show_settings") fn show_settings() -> std.ffi.CFn<fn(Receiver, Selector) -> ()>
+    @c_symbol("bs_enable_login") fn enable_login() -> std.ffi.CFn<fn(Receiver, Selector) -> ()>
+    @c_symbol("bs_dismiss_offer") fn dismiss_offer() -> std.ffi.CFn<fn(Receiver, Selector) -> ()>
+    @c_symbol("bs_toggle_login") fn toggle_login() -> std.ffi.CFn<fn(Receiver, Selector, NativeView) -> ()>
+    @c_symbol("bs_review_login") fn review_login() -> std.ffi.CFn<fn(Receiver, Selector) -> ()>
+    @c_symbol("bs_show_access") fn show_access() -> std.ffi.CFn<fn(Receiver, Selector) -> ()>
+    @c_symbol("bs_check_grant") fn check_grant() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
+    @c_symbol("bs_reveal_app") fn reveal_app() -> std.ffi.CFn<fn(Receiver, Selector) -> ()>
+    @c_symbol("bs_toggle_close") fn toggle_close() -> std.ffi.CFn<fn(Receiver, Selector, NativeView) -> ()>
+    @c_symbol("bs_change_shortcut") fn change_shortcut() -> std.ffi.CFn<fn(Receiver, Selector, Receiver) -> ()>
+    @c_symbol("bs_motion_changed") fn motion_changed() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
+    @c_symbol("bs_toggle_motion") fn toggle_motion() -> std.ffi.CFn<fn(Receiver, Selector, NativeView) -> ()>
+    @c_symbol("bs_preview_motion") fn preview_motion() -> std.ffi.CFn<fn(Receiver, Selector) -> ()>
+}
+
+@export("bs_register_app")
+pub fn register_app() {
+    provide { Cocoa, AppMethods } {
+        let cls = subclass(c"NSObject", c"BSApp")
+        add_slot<PanelControls>(cls, c"_preferences")
+        add_slot<Consent>(cls, c"_consent")
+        add_slot<HotKeys>(cls, c"_hotKeys")
+        conform(cls, c"NSApplicationDelegate")
+        conform(cls, c"NSWindowDelegate")
+        conform(cls, c"NSMenuDelegate")
+        let intel = std.os.host_arch_raw() is .Some(.X86_64)
+        implement(cls, c"applicationDidFinishLaunching:", AppMethods.app_launch(), c"v@:@")
+        implement(cls, c"applicationShouldTerminateAfterLastWindowClosed:", AppMethods.keep_running(), if intel { c"c@:@" } else { c"B@:@" })
+        implement(cls, c"applicationShouldTerminate:", AppMethods.app_terminate(), c"Q@:@")
+        implement(cls, c"applicationShouldHandleReopen:hasVisibleWindows:", AppMethods.app_reopen(), if intel { c"c@:@c" } else { c"B@:@B" })
+        implement(cls, c"applicationDidBecomeActive:", AppMethods.app_active(), c"v@:@")
+        implement(cls, c"windowWillReturnFieldEditor:toObject:", AppMethods.window_field_editor(), c"@@:@@")
+        implement(cls, c"windowWillClose:", AppMethods.window_closed(), c"v@:@")
+        implement(cls, c"menuNeedsUpdate:", AppMethods.menu_update(), c"v@:@")
+        implement(cls, c"prepareEditor", AppMethods.prepare_editor(), c"v@:")
+        implement(cls, c"prepareCapture", AppMethods.prepare_capture(), if intel { c"c@:" } else { c"B@:" })
+        implement(cls, c"showSettings", AppMethods.show_settings(), c"v@:")
+        implement(cls, c"enableLogin", AppMethods.enable_login(), c"v@:")
+        implement(cls, c"dismissLoginOffer", AppMethods.dismiss_offer(), c"v@:")
+        implement(cls, c"toggleLogin:", AppMethods.toggle_login(), c"v@:@")
+        implement(cls, c"reviewLoginItems", AppMethods.review_login(), c"v@:")
+        implement(cls, c"showAccessGuide", AppMethods.show_access(), c"v@:")
+        implement(cls, c"checkForGrant:", AppMethods.check_grant(), c"v@:@")
+        implement(cls, c"showAppInFinder", AppMethods.reveal_app(), c"v@:")
+        implement(cls, c"toggleCloseOnCopy:", AppMethods.toggle_close(), c"v@:@")
+        implement(cls, c"changeShortcut:", AppMethods.change_shortcut(), c"v@:@")
+        implement(cls, c"motionDidChange:", AppMethods.motion_changed(), c"v@:@")
+        implement(cls, c"changeMotion:", AppMethods.toggle_motion(), c"v@:@")
+        implement(cls, c"previewMotion", AppMethods.preview_motion(), c"v@:")
+        Cocoa.register(cls)
+    }
+}

@@ -1,0 +1,158 @@
+namespace bloodshot
+
+// Carbon uses virtual key codes, not character codes. Keep these in the
+// same order as KEYS and MODIFIERS so saved preferences remain valid.
+const KEY_CODES: [u32; 18] = [0, 18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 1, 11, 0, 13, 3, 7, 35]
+const CMD: u32 = 0x100
+const SHIFT: u32 = 0x200
+const OPTION: u32 = 0x800
+const CONTROL: u32 = 0x1000
+const KEY_MODIFIERS: [u32; 6] = [
+    SHIFT | CMD, OPTION | CMD, CONTROL | CMD, CONTROL | OPTION | CMD, CONTROL | SHIFT | CMD, OPTION | SHIFT | CMD
+]
+const HOTKEY_SIGNATURE: u32 = 0x42536854 // BShT
+
+@repr(C) @derive(Copy)
+pub struct HotKeys {
+    combos: [Combo; 3] = [Combo { key: 0, modifiers: 0 }; 3]
+    refs: [u64; 3] = [0; 3]
+    ready: bool = false
+}
+
+@repr(C) @derive(Copy)
+struct EventType { family: u32, kind: u32 }
+
+@repr(C) @derive(Copy)
+struct HotKeyID { signature: u32 = 0, index: u32 = 0 }
+
+extern service Carbon {
+    @c_symbol("bs_hotkey") fn handler() -> std.ffi.CFn<fn(u64, u64, NativeView) -> i32>
+    fn target() -> u64 = "GetApplicationEventTarget"
+    fn install(target: u64, handler: std.ffi.CFn<fn(u64, u64, NativeView) -> i32>, count: u64,
+        events: EventType, view: NativeView, out: u64) -> i32 = "InstallEventHandler"
+    fn parameter(event: u64, name: u32, kind: u32, actual: u64, size: u64, length: u64, mut key: HotKeyID) -> i32 = "GetEventParameter"
+    fn register(key: u32, flags: u32, move id: HotKeyID, target: u64, options: u32, mut handle: u64) -> i32 = "RegisterEventHotKey"
+    fn unregister(handle: u64) -> i32 = "UnregisterEventHotKey"
+    fn beep() = "NSBeep"
+}
+
+fn hotkeys(owner: Receiver) -> std.ffi.MutPtr<HotKeys> needs { Cocoa, std.Unsafe } {
+    slot<HotKeys>(owner.raw, c"_hotKeys")
+}
+
+@export("bs_hotkeys")
+pub fn shortcut_state(owner: Receiver) -> HotKeys {
+    provide { Cocoa, std.Unsafe } { hotkeys(owner).read() }
+}
+
+fn menu_modifiers(flags: u32) -> u64 {
+    let mask = 0x100000u64 // Command
+    if (flags & SHIFT) != 0 { mask |= SHIFT_FLAG }
+    if (flags & CONTROL) != 0 { mask |= 0x40000 }
+    if (flags & OPTION) != 0 { mask |= 0x80000 }
+    mask
+}
+
+fn registered(keys: HotKeys) -> [bool; 3] {
+    [keys.refs[0] != 0, keys.refs[1] != 0, keys.refs[2] != 0]
+}
+
+@c_fn("bs_hotkey")
+pub fn hotkey(handler: u64, event: u64, view: NativeView) -> i32 {
+    provide { Carbon } {
+        let key = HotKeyID {}
+        // kEventParamDirectObject, typeEventHotKeyID
+        if Carbon.parameter(event, 0x2d2d2d2d, 0x686b6964, 0, 8, 0, mut key) != 0 ||
+            key.signature != HOTKEY_SIGNATURE || key.index.to_u64() >= MODES.len() { return -9874 }
+        capture_mode(view, key.index.to_u64())
+        0
+    }
+}
+
+@export("bs_register_mode")
+pub fn register_mode(owner: Receiver, index: u64, combo: Combo) -> bool {
+    provide { Cocoa, Carbon, std.Unsafe } {
+        let keys = shortcut_state(owner)
+        let active = registered(keys)
+        let change = binding(index, combo, keys.combos, active)
+        if change != .Replace { return change == .Keep }
+        let next = 0u64
+        if combo.key != 0 {
+            let id = HotKeyID { signature: HOTKEY_SIGNATURE, index: index.to_u32() }
+            if !keys.ready || Carbon.register(KEY_CODES[combo.key.to_u64()], KEY_MODIFIERS[combo.modifiers.to_u64()],
+                id, Carbon.target(), 0, mut next) != 0 { return false }
+        }
+        // The current shortcut remains active if the replacement is taken.
+        if keys.refs[index] != 0 { let _ = Carbon.unregister(keys.refs[index]) }
+        keys.refs[index] = next
+        keys.combos[index] = combo
+        hotkeys(owner).write(keys)
+        true
+    }
+}
+
+@export("bs_install_shortcuts")
+pub fn install_shortcuts(owner: Receiver) {
+    provide { Cocoa, Carbon, std.Unsafe } {
+        let spec = EventType { family: 0x6b657962, kind: 5 } // keyboard, hot key pressed
+        let status = Carbon.install(Carbon.target(), Carbon.handler(), 1, spec, app_editor(owner), 0)
+        let keys = HotKeys { ready: status == 0 }
+        for i in 0..MODES.len() { keys.combos[i] = load_combo(i) }
+        hotkeys(owner).write(keys)
+        for i in 0..MODES.len() { let _ = register_mode(owner, i, keys.combos[i]) }
+    }
+}
+
+@export("bs_capture_menus")
+pub fn capture_menus(owner: Receiver) -> CaptureMenus {
+    provide { Cocoa } {
+        CaptureMenus {
+            tray: Menu { raw: held_object(owner.raw, c"bsTray") }
+            file: Menu { raw: held_object(owner.raw, c"bsFileMenu") }
+            editor: editor_menu(app_editor(owner))
+        }
+    }
+}
+
+@export("bs_refresh_shortcuts")
+pub fn update_shortcuts(owner: Receiver) {
+    provide { Cocoa, Graphics, std.Unsafe } {
+        let keys = shortcut_state(owner)
+        let masks = [0u64; 6]
+        for i in 0..masks.len() { masks[i] = menu_modifiers(KEY_MODIFIERS[i]) }
+        let active = registered(keys)
+        let labels = refresh_shortcuts(capture_menus(owner), keys.combos, active, masks)
+        for i in 0..MODES.len() {
+            shortcut_hint(app_editor(owner), .Some(element_text(labels.modes[i].hint)), i)
+        }
+        if app_settings(owner) is .Some(panel) { panel_shortcuts(panel, keys.combos, labels) }
+    }
+}
+
+@c_fn("bs_change_shortcut")
+pub fn change_shortcut(owner: Receiver, cmd: Selector, sender: Receiver) {
+    provide { Cocoa, KeyEvents, Controls, Graphics, Carbon, std.Unsafe } {
+        let .Some(panel) = app_settings(owner) else { return }
+        let index = KeyEvents.tag(sender)
+        if index < 0 || index >= MODES.len().to_i64() { return }
+        let combo = selected_combo(panel, index.to_u32())
+        if !register_mode(owner, index.to_u64(), combo) {
+            update_shortcuts(owner)
+            if panel_control(panel, .Warning, 0) is .Some(warning) {
+                Controls.value(warning, native_label("Shortcut in use. Choose another combination."))
+            }
+            Carbon.beep()
+            return
+        }
+        save_combo(index.to_u64(), combo)
+        update_shortcuts(owner)
+    }
+}
+
+test "Carbon shortcut tables match the menu and the default capture keys" {
+    assert KEY_CODES.len() == KEYS.len() && KEY_MODIFIERS.len() == MODIFIERS.len()
+    assert KEY_CODES[1] == 18 && KEY_CODES[2] == 19 && KEY_CODES[3] == 20
+    assert KEY_CODES[13] == 0 && KEYS[13] == "A"
+    assert menu_modifiers(KEY_MODIFIERS[0]) == 0x120000
+    assert menu_modifiers(KEY_MODIFIERS[3]) == 0x1c0000
+}

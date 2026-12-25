@@ -38,9 +38,9 @@ def prepare(root, metal):
         "fixture_sha256": None if metal else digest(root / "build/bench/fixture.png"),
         "app_bytes": sum(f.stat().st_size for f in app.rglob("*") if f.is_file()),
         "executable_bytes": binary.stat().st_size,
-        "dylib_bytes": library.stat().st_size,
+        "dylib_bytes": library.stat().st_size if library.exists() else 0,
         "executable_sha256": digest(binary),
-        "dylib_sha256": digest(library),
+        "dylib_sha256": digest(library) if library.exists() else None,
     }
 
 

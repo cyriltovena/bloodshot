@@ -1,0 +1,186 @@
+namespace bloodshot
+
+extern service Application {
+    @objc_class("NSApplication") fn applications() -> NativeClass
+    @objc("sharedApplication") fn shared(cls: NativeClass) -> Receiver
+    @objc("currentEvent") fn event(app: Receiver) -> Option<Receiver>
+    @objc("delegate") fn delegate(app: Receiver) -> Option<Receiver>
+    @objc("modalWindow") fn modal(app: Receiver) -> Option<NativeWindow>
+    @objc("activationPolicy") fn policy(app: Receiver) -> i64
+    @objc("setActivationPolicy:") fn change(app: Receiver, policy: i64) -> bool
+    @objc("activateIgnoringOtherApps:") fn activate(app: Receiver, force: bool)
+}
+
+fn application() -> Receiver needs { Application } { Application.shared(Application.applications()) }
+
+fn app_editor(owner: Receiver) -> NativeView needs { Cocoa } {
+    let raw = held_object(owner.raw, c"bsEditor")
+    native_check(raw != 0)
+    NativeView { raw }
+}
+
+fn app_window(owner: Receiver, key: std.ffi.CStr) -> Option<NativeWindow> needs { Cocoa } {
+    let raw = held_object(owner.raw, key)
+    if raw == 0 { .None } else { .Some(NativeWindow { raw }) }
+}
+
+fn app_settings(owner: Receiver) -> Option<PanelControls> needs { Cocoa, std.Unsafe } {
+    if held_object(owner.raw, c"bsSettings") == 0 { return .None }
+    .Some(slot<PanelControls>(owner.raw, c"_preferences").read())
+}
+
+fn is_visible(owner: Receiver, key: std.ffi.CStr) -> bool needs { Cocoa, Frames } {
+    if app_window(owner, key) is .Some(window) { return Frames.visible(window) }
+    false
+}
+
+extern service Desktop {
+    @objc("setDelegate:") fn delegate(app: Receiver, owner: Receiver)
+    @objc("setDelegate:") fn menu_delegate(menu: Menu, owner: Receiver)
+    @objc("run") fn run(app: Receiver)
+    @objc("finishLaunching") fn finish(app: Receiver)
+    @objc("setApplicationIconImage:") fn icon(app: Receiver, image: Image)
+    @objc("setWindowsMenu:") fn window_menu(app: Receiver, menu: Menu)
+    @objc("setMainMenu:") fn main_menu(app: Receiver, menu: Menu)
+    @objc("setContentView:") fn content(window: NativeWindow, view: NativeView)
+    @objc("undoManager") fn manager(window: NativeWindow) -> Receiver
+    @objc("setLevelsOfUndo:") fn levels(manager: Receiver, count: u64)
+    @objc_class("NSStatusBar") fn bars() -> NativeClass
+    @objc("systemStatusBar") fn bar(cls: NativeClass) -> Receiver
+    @objc("statusItemWithLength:") fn item(bar: Receiver, length: f64) -> Receiver
+    @objc("setAutosaveName:") fn name(item: Receiver, value: NativeString)
+    @objc("button") fn button(item: Receiver) -> NativeView
+    @objc("setMenu:") fn menu(item: Receiver, menu: Menu)
+    @objc("notificationCenter") fn notifications(workspace: Receiver) -> Receiver
+}
+
+@export("bs_build_menus")
+pub fn build_app_menus(owner: Receiver) {
+    provide { Cocoa, Desktop, Application } {
+        let view = app_editor(owner)
+        let main = Cocoa.create(Cocoa.lookup(c"NSMenu"))
+        defer Cocoa.release(main.raw)
+        let tray = Menu { raw: keep_new(owner.raw, c"bsTray", c"NSMenu").raw }
+        Desktop.menu_delegate(tray, owner)
+        let roots = MenuRoots {
+            main: Menu { raw: main.raw }, tray, capture: editor_menu(view)
+            app: application(), owner, editor: receiver(view)
+        }
+        let links = menus(roots)
+        keep_object(owner.raw, c"bsFileMenu", links.file.raw)
+        keep_object(owner.raw, c"bsTrayLogin", links.login.raw)
+        keep_object(owner.raw, c"bsTrayAnimations", links.animations.raw)
+        Desktop.window_menu(roots.app, links.windows)
+        Desktop.main_menu(roots.app, roots.main)
+    }
+}
+
+// Create the menu targets at login. Defer the window, image buffers, and
+// controls until a capture, manual launch or Show Editor needs them.
+@export("bs_bootstrap")
+pub fn bootstrap(owner: Receiver) {
+    register_defaults()
+    provide { Cocoa } {
+        let editor = new_editor(Bounds { w: 1020.0, h: 640.0 })
+        keep_object(owner.raw, c"bsEditor", editor.raw)
+        build_app_menus(owner)
+    }
+}
+
+@c_fn("bs_prepare_editor")
+pub fn prepare_window(owner: Receiver, cmd: Selector) {
+    provide { Cocoa, Desktop, Application, Workspace, Panels, Windows, EditorViews, Frames, Files, Graphics, Guide, Bundle } {
+        if held_object(owner.raw, c"bsWindow") != 0 { return }
+        // Refresh the Dock icon even after a local build replaces a cached bundle.
+        Desktop.icon(application(), Guide.image(app_bundle(), native_label("Bloodshot.icns")))
+        let view = app_editor(owner)
+        let window = new_window(c"NSWindow", EditorViews.frame(view), PANEL_STYLE | 8 | 4)
+        keep_object(owner.raw, c"bsWindow", window.raw)
+        Desktop.levels(Desktop.manager(window), 12)
+        window_style(window, .Editor)
+        Files.delegate(window, owner)
+        build_controls(view, Workspace.clipboard(Cocoa.lookup(c"NSPasteboard")))
+        Desktop.content(window, view)
+        Frames.center(window)
+        let _ = Workspace.focus(window, view)
+        update_shortcuts(owner)
+        refresh_login(owner)
+    }
+}
+
+@export("bs_install_tray")
+pub fn install_tray(owner: Receiver) {
+    provide { Cocoa, Desktop, Graphics, Animations, Notifications } {
+        let item = Desktop.item(Desktop.bar(Desktop.bars()), -1.0)
+        keep_object(owner.raw, c"bsStatusItem", item.raw)
+        Desktop.name(item, native_label("Bloodshot"))
+        status_button(Desktop.button(item))
+        Desktop.menu(item, Menu { raw: held_object(owner.raw, c"bsTray") })
+        install_shortcuts(owner)
+        let center = Desktop.notifications(Animations.shared(Animations.workspaces()))
+        let notification = native_label("NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification")
+        Notifications.watch(center, owner.raw, Cocoa.sel(c"motionDidChange:"), notification, 0)
+        update_shortcuts(owner)
+        refresh_motion(owner)
+    }
+}
+
+@c_fn("bs_app_launch")
+pub fn app_launch(owner: Receiver, cmd: Selector, note: u64) {
+    provide { LoginItems, Cocoa } {
+        let event = LoginItems.current(LoginItems.shared(LoginItems.events()))
+        let at_login = login_launch(event)
+        bootstrap(owner)
+        install_tray(owner)
+        if !at_login { show_editor(app_editor(owner)) }
+    }
+}
+
+@c_fn("bs_keep_running")
+pub fn keep_running(owner: Receiver, cmd: Selector, app: Receiver) -> bool { false }
+
+@c_fn("bs_window_field_editor")
+pub fn window_field_editor(owner: Receiver, cmd: Selector, window: NativeWindow, client: u64) -> Option<NativeView> {
+    provide { Cocoa } {
+        if window.raw != held_object(owner.raw, c"bsWindow") { return .None }
+        field_editor(app_editor(owner), client)
+    }
+}
+
+@c_fn("bs_window_closed")
+pub fn window_closed(owner: Receiver, cmd: Selector, note: Receiver) {
+    provide { Cocoa, Application, Documents, Workspace, Frames } {
+        let closed = Documents.sender(note)
+        let settings = closed == held_object(owner.raw, c"bsSettings")
+        let editor = closed == held_object(owner.raw, c"bsWindow")
+        if settings {
+            stop_preview(owner)
+            let flow = held_object(owner.raw, c"bsPreviewFlow")
+            if flow != 0 {
+                Workspace.remove(NativeView { raw: flow })
+                keep_object(owner.raw, c"bsPreviewFlow", 0)
+            }
+        }
+        if editor { suspend_editor(app_editor(owner)) }
+        let guide = closed == held_object(owner.raw, c"bsCaptureHelp") || !is_visible(owner, c"bsCaptureHelp")
+        if guide && (settings || !is_visible(owner, c"bsSettings")) {
+            stop_access_checks(owner)
+            if editor || !is_visible(owner, c"bsWindow") { let _ = Application.change(application(), 1) }
+        }
+    }
+}
+
+@c_fn("bs_app_terminate")
+pub fn app_terminate(owner: Receiver, cmd: Selector, app: Receiver) -> u64 {
+    provide { Cocoa } {
+        let view = app_editor(owner)
+        finish_card(view, true)
+        if confirm_discard(view, true) { 1 } else { 0 }
+    }
+}
+
+@c_fn("bs_app_reopen")
+pub fn app_reopen(owner: Receiver, cmd: Selector, app: Receiver, visible: bool) -> bool {
+    provide { Cocoa } { show_editor(app_editor(owner)) }
+    true
+}

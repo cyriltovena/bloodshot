@@ -203,3 +203,27 @@ test "the idle icon matches both ends of the shutter and tear cycle" {
         assert (std.f64.hypot(point.x - next.x, point.y - next.y) - 96.0).abs() < 0.000001
     }
 }
+
+@export("bs_icon_bitmap")
+pub fn icon_bitmap(size: i64, menu: bool) -> Option<Bitmap> {
+    provide { Graphics, Bitmaps } {
+        let .Some(rep) = bitmap(size, size) else { return .None }
+        let .Some(ctx) = Bitmaps.context(Graphics.contexts(), rep) else { return .None }
+        Graphics.save(Graphics.contexts())
+        defer Graphics.restore(Graphics.contexts())
+        Bitmaps.activate(Graphics.contexts(), ctx)
+        draw_icon(Bounds { w: size.to_f64(), h: size.to_f64() }, menu, 1.0)
+        .Some(rep)
+    }
+}
+
+@export("bs_write_icon")
+pub fn write_icon(size: i64, menu: bool, path: [u8]) -> bool {
+    provide { Jobs, Screenshot, Guide, Transfer, Graphics } {
+        let pool = Jobs.pool()
+        defer Jobs.drain(pool)
+        let .Some(png) = encode_png(icon_bitmap(size, menu)) else { return false }
+        let file = Screenshot.file(Guide.urls(), native_bytes(path))
+        Transfer.write(png, file, true)
+    }
+}

@@ -86,12 +86,34 @@ static void measureFlow(BOOL editor) {
     printf("flow %s %.4f %u %u\n", editor ? "cursor" : "waves", trail / count, liquid.bead, liquid.ripple);
 }
 
+// Both hosts use the same event sequence and counters. Only access to the
+// native controls differs on checkouts with the earlier Objective-C editor.
+#ifdef BLOOD_EDITOR
 @implementation NSView (Bench)
+- (void)disableFlow { [self configureFlow:NO]; }
+#else
+@implementation App (Bench)
+- (Editor *)newBenchmarkEditor {
+    editor = [[Editor alloc] initWithFrame:R(0, 0, 1020, 640)];
+    [self buildMenus];
+    NSCAssert(!statusItem, @"unexpected status item");
+    return editor;
+}
+@end
+@implementation Editor (Bench)
+- (void)disableFlow { flowEnabled = NO; }
+- (NSPasteboard *)bsClipboard { return clipboard; }
+- (void)setBsClipboard:(NSPasteboard *)board { clipboard = board; }
+- (NSTextView *)bsWriter { return writer; }
+- (NSArray<Mark *> *)bsMarks { return marks; }
+- (NSArray<SceneButton *> *)bsTools { return tools; }
+- (Mark *)bsPending { return pending; }
+#endif
 // Repeat the common load, pin and copy path in one running editor. Avoid
 // including the pause for deferred AppKit work in the per-image timer.
 - (void)benchmarkShots {
     self.bsClipboard = [NSPasteboard pasteboardWithUniqueName];
-    [self configureFlow:NO];
+    [self disableFlow];
     NSUndoManager *undo = self.window.undoManager;
     undo.groupsByEvent = NO;
     NSData *png = [NSData dataWithContentsOfFile:@"fixture.png"];
@@ -134,7 +156,7 @@ static void measureFlow(BOOL editor) {
 
 - (void)benchmark {
     self.bsClipboard = [NSPasteboard pasteboardWithUniqueName];
-    [self configureFlow:NO]; // Measure the editor without a live cursor or display link.
+    [self disableFlow]; // Measure the editor without a live cursor or display link.
     NSUndoManager *undo = self.window.undoManager;
     undo.groupsByEvent = NO;
     @autoreleasepool {
@@ -240,14 +262,19 @@ static void measureFlow(BOOL editor) {
 }
 @end
 
-@implementation App (Bench)
-- (void)benchmark {
-    @autoreleasepool {
-        editor = makeEditor();
-        [self buildMenus];
-    }
+static void benchmark(void) {
+#ifdef BLOOD_EDITOR
+    id<TestDelegate> owner = testApp();
+    NSView *editor = held(owner, "bsEditor");
+    NSCAssert(!held(owner, "bsStatusItem"), @"unexpected status item");
+#else
+    [NSApp finishLaunching];
+    App *owner = [App new];
+    NSApp.delegate = owner;
+    Editor *editor = [owner newBenchmarkEditor];
+#endif
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--shots"]) {
-        [self prepareEditor];
+        [owner prepareEditor];
         [editor benchmarkShots];
         return;
     }
@@ -255,31 +282,16 @@ static void measureFlow(BOOL editor) {
     printf("time menu_ready %.9f %.9f 1\n", ready.clock - launched.clock, ready.cpu - launched.cpu);
     idle("menus");
     measure("editor", 1, ^(__unused int i) {
-        [self prepareEditor];
-        [self->window.contentView layoutSubtreeIfNeeded];
+        [owner prepareEditor];
+        [editor layoutSubtreeIfNeeded];
     });
     memory("welcome");
     [editor benchmark];
     measureFlow(YES);
     measureFlow(NO);
-    NSCAssert(!statusItem && NSApp.activationPolicy == NSApplicationActivationPolicyAccessory,
+    NSCAssert(NSApp.activationPolicy == NSApplicationActivationPolicyAccessory,
               @"test leaked");
 }
-@end
-
-@interface BenchApp : App
-@end
-@implementation BenchApp
-- (void)applicationDidFinishLaunching:(NSNotification *)note {
-    @try {
-        [self benchmark];
-        exit(0);
-    } @catch (NSException *exception) {
-        fprintf(stderr, "%s\n", exception.reason.UTF8String);
-        exit(1);
-    }
-}
-@end
 
 int main(int argc, const char *argv[]) {
     launched = stamp();
@@ -288,9 +300,12 @@ int main(int argc, const char *argv[]) {
         [NSApplication sharedApplication];
         if (argc == 2 && !strcmp(argv[1], "--fixture"))
             return [fixture() writeToFile:@"fixture.png" atomically:YES] ? 0 : 1;
-        BenchApp *app = [BenchApp new];
-        NSApp.delegate = app;
-        [NSApp run];
+        @try {
+            benchmark();
+            return 0;
+        } @catch (NSException *exception) {
+            fprintf(stderr, "%s\n", exception.reason.UTF8String);
+            return 1;
+        }
     }
-    return 1;
 }

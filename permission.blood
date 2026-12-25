@@ -1,0 +1,135 @@
+namespace bloodshot
+
+extern service Permission {
+    fn preflight() -> bool = "CGPreflightScreenCaptureAccess"
+    fn request() -> bool = "CGRequestScreenCaptureAccess"
+    @objc("setTolerance:") fn tolerance(timer: Receiver, seconds: f64)
+    @objc("terminationReason") fn reason(task: Receiver) -> i64
+    @objc("terminationStatus") fn status(task: Receiver) -> i32
+    @c_symbol("bs_probe_completed") fn completed() -> std.ffi.CFn<fn(Receiver) -> ()>
+}
+
+@export("bs_stop_checks")
+pub fn stop_access_checks(owner: Receiver) {
+    provide { Cocoa, Events } {
+        let timer = held_object(owner.raw, c"bsAccessTimer")
+        if timer != 0 { Events.cancel(Receiver { raw: timer }) }
+        keep_object(owner.raw, c"bsAccessTimer", 0)
+        keep_object(owner.raw, c"bsAccessProbe", 0)
+    }
+}
+
+@export("bs_screen_status")
+pub fn screen_status(owner: Receiver, access: ScreenAccess) {
+    let info = access_info(access)
+    provide { Cocoa, std.Unsafe } {
+        if app_settings(owner) is .Some(panel) { panel_access(panel, info) }
+        if app_window(owner, c"bsCaptureHelp") is .Some(guide) { display_access(guide, info) }
+        if info.allowed { stop_access_checks(owner) }
+    }
+}
+
+@export("bs_refresh_access")
+pub fn refresh_access(owner: Receiver) {
+    provide { Cocoa, Events, Frames, Permission } {
+        if !is_visible(owner, c"bsSettings") && !is_visible(owner, c"bsCaptureHelp") { return }
+        if Permission.preflight() { screen_status(owner, .Ready); return }
+        screen_status(owner, .Waiting)
+        if held_object(owner.raw, c"bsAccessTimer") == 0 {
+            let timer = Events.timer(Events.timers(), 2.0, owner, Cocoa.sel(c"checkForGrant:"), 0, true)
+            Permission.tolerance(timer, 0.2)
+            keep_object(owner.raw, c"bsAccessTimer", timer.raw)
+        }
+    }
+}
+
+@c_fn("bs_probe_completed")
+pub fn probe_completed(task: Receiver) {
+    provide { Cocoa, Permission } {
+        defer Cocoa.release(task.raw)
+        let owner = Receiver { raw: held_object(task.raw, c"bsOwner") }
+        if owner.raw == 0 || held_object(owner.raw, c"bsAccessProbe") != task.raw { return }
+        keep_object(owner.raw, c"bsAccessProbe", 0)
+        if Permission.reason(task) == 1 && Permission.status(task) == 0 {
+            screen_status(owner, if Permission.preflight() { .Ready } else { .Restart })
+        }
+    }
+}
+
+// A grant can apply to the next launch before it applies to this process.
+// Ask this same signed executable for a fresh read-only preflight.
+@c_fn("bs_check_grant")
+pub fn check_grant(owner: Receiver, cmd: Selector, timer: u64) {
+    refresh_access(owner)
+    provide { Cocoa, Frames, Screenshot, Bundle, Workspace, Graphics, Permission, Events, Jobs, objc.BlockSys, objc.DarwinBlockRuntime } {
+        if held_object(owner.raw, c"bsAccessTimer") == 0 || !is_visible(owner, c"bsCaptureHelp") ||
+            held_object(owner.raw, c"bsAccessProbe") != 0 { return }
+        let task = Cocoa.create(Cocoa.lookup(c"NSTask"))
+        defer Cocoa.release(task.raw)
+        keep_object(task.raw, c"bsOwner", owner.raw)
+        Screenshot.executable(task, Bundle.executable(app_bundle()))
+        let flag = Receiver { raw: native_label("--check-screen-access").raw }
+        Screenshot.arguments(task, Workspace.list(Graphics.arrays(), flag))
+        let handler = Events.callback() { finished =>
+            schedule(finished.raw, Permission.completed(), true)
+        }
+        defer objc.block_release(move handler)
+        Screenshot.handler(task, handler)
+        if Screenshot.launch(task, 0) { keep_object(owner.raw, c"bsAccessProbe", task.raw) }
+    }
+}
+
+@c_fn("bs_show_access")
+pub fn show_access(owner: Receiver, cmd: Selector) {
+    provide { Cocoa, Files, Documents } {
+        let guide = match app_window(owner, c"bsCaptureHelp") {
+            .Some(panel) => panel
+            .None => {
+                let panel = new_guide()
+                Files.delegate(panel, owner)
+                keep_object(owner.raw, c"bsCaptureHelp", panel.raw)
+                panel
+            }
+        }
+        if held_object(owner.raw, c"bsStatusItem") != 0 {
+            Documents.show(guide, 0)
+            refresh_access(owner)
+        }
+    }
+}
+
+@export("bs_access_decision")
+pub fn access_decision(owner: Receiver, allowed: bool, event: AccessEvent) -> CaptureDecision {
+    provide { Cocoa, Frames, Workspace, std.Unsafe } {
+        let storage = slot<Consent>(owner.raw, c"_consent")
+        let state = storage.read()
+        let decision = authorize(mut state, allowed, event)
+        storage.write(state)
+        if decision == .Guide { show_access(owner, Cocoa.sel(c"showAccessGuide")) }
+        if decision == .Capture {
+            if app_window(owner, c"bsCaptureHelp") is .Some(guide) { Workspace.close(guide) }
+            if app_window(owner, c"bsSettings") is .Some(panel) && Frames.visible(panel) { Workspace.close(panel) }
+        }
+        decision
+    }
+}
+
+// Only a user capture may request access. Commit Asking before macOS enters
+// its nested event loop, and check the actual grant again on every attempt.
+@c_fn("bs_prepare_capture")
+pub fn prepare_capture(owner: Receiver, cmd: Selector) -> bool {
+    provide { Permission } {
+        let action = access_decision(owner, Permission.preflight(), .Check)
+        if action != .Request { return action == .Capture }
+        let allowed = Permission.request() || Permission.preflight()
+        access_decision(owner, allowed, .Response) == .Capture
+    }
+}
+
+@c_fn("bs_reveal_app")
+pub fn reveal_app(owner: Receiver, cmd: Selector) {
+    provide { Guide, Animations, Bundle, Graphics } {
+        let urls = Guide.list(Graphics.arrays(), Bundle.url(app_bundle()).raw)
+        Guide.select(Animations.shared(Animations.workspaces()), urls)
+    }
+}

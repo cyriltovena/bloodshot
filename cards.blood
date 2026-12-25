@@ -15,19 +15,6 @@ extern service Cards {
     @objc("doubleValue") fn value(field: NativeView) -> f64
 }
 
-extern service Application {
-    @objc_class("NSApplication") fn applications() -> NativeClass
-    @objc("sharedApplication") fn shared(cls: NativeClass) -> Receiver
-    @objc("currentEvent") fn event(app: Receiver) -> Option<Receiver>
-    @objc("delegate") fn delegate(app: Receiver) -> Option<Receiver>
-    @objc("modalWindow") fn modal(app: Receiver) -> Option<NativeWindow>
-    @objc("activationPolicy") fn policy(app: Receiver) -> i64
-    @objc("setActivationPolicy:") fn change(app: Receiver, policy: i64) -> bool
-    @objc("activateIgnoringOtherApps:") fn activate(app: Receiver, force: bool)
-}
-
-fn application() -> Receiver needs { Application } { Application.shared(Application.applications()) }
-
 const SHIFT_FLAG: u64 = 0x20000
 
 @export("bs_layout_card")
