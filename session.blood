@@ -8,6 +8,7 @@ pub struct Session {
     gesture: Gesture = Gesture {}
     pointer: Point = Point {}, hovering: bool = false
     tool: Tool = .Move, axis: Axis = .Auto
+    last_gap: Point = Point { x: -1.0 }
     points: bool = false, dot_pins: bool = false
     offer_login: bool = false, capturing: bool = false
     exported: bool = false, recognition: u64 = 0
@@ -62,6 +63,7 @@ pub fn load_image(mut s: Session, width: i64, height: i64) {
 pub fn restore(mut s: Session, doc: Document) {
     s.doc = doc
     s.gesture = Gesture {}
+    s.last_gap = Point { x: -1.0 }
     s.exported = false
     s.recognition = s.recognition.wrapping_add(1)
 }
@@ -99,6 +101,7 @@ pub fn route_input(mut s: Session, model: Model, peers: [Element], id: u64, key:
     match action.part {
         .SelectTool => {
             s.gesture = Gesture {}
+            s.last_gap = Point { x: -1.0 }
             s.tool = next.tool
             s.axis = next.axis
             s.dot_pins = next.dot_pins
@@ -178,6 +181,7 @@ pub fn finish_gesture(mut s: Session, mark: Shape, pending: bool) -> Commit {
 pub fn replace_pixels(mut s: Session, edit: Commit) {
     if edit.edit == .Crop {
         s.doc = Document { width: edit.area.w.to_i64(), height: edit.area.h.to_i64() }
+        s.last_gap = Point { x: -1.0 }
     } else if edit.edit != .Cover { return }
     s.exported = false
     s.recognition = s.recognition.wrapping_add(1)

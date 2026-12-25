@@ -89,24 +89,43 @@ pub fn target_pixels(value: f64, points: bool) -> f64 {
     if pixels > 0.0 && std.f64.is_finite(pixels) { pixels } else { 0.0 }
 }
 
-// Manual drags and shortcuts outside the image need no pixel buffer.
+// A straight drag has no span on the other axis. Rotate its length about
+// the start, reversing direction if the opposite side has more room.
+priv fn rotated_endpoint(start: i64, delta: i64, limit: i64) -> i64 {
+    let end = start + delta
+    if end >= 0 && end <= limit { return end }
+    if start > limit - start { std.num.max(0, start - delta.abs()) }
+    else { std.num.min(limit, start + delta.abs()) }
+}
+
 @export("bs_probe")
-pub fn probe(s: Session, p: Point, flip: bool, target: f64) -> Probe {
+pub fn probe(mut s: Session, p: Point, flip: bool, target: f64) -> Probe {
     let doc = s.doc
     let lock = s.axis
     let drag = s.gesture.kind == .Ruler
     let origin = if drag { s.gesture.start } else { p }
     let result = Probe { axis: lock, flip, reach: doc.height }
+    // Moving to the Target gap field hides the preview. S still refers to
+    // the last gap in the image, including its automatically detected axis.
+    if flip && !drag && !contains(extent(doc), origin) { origin = s.last_gap }
     if !contains(extent(doc), origin) {
         if flip { result.axis = if lock == .Horizontal { .Vertical } else { .Horizontal } }
         return result
     }
+    s.last_gap = origin
     result.mark.a = origin
     result.mark.target = target_pixels(target, s.points)
     if drag && std.f64.hypot(p.x-origin.x, p.y-origin.y) >= 3.0 {
         let end = clipped(doc, p)
         let edges: [i64; 4] = [origin.x.to_i64(), end.x.to_i64(), origin.y.to_i64(), end.y.to_i64()]
         finish_ruler(mut result, edges, doc, true)
+        if same(result.mark.a, result.mark.b) {
+            if edges[0] == edges[1] {
+                result.mark.b.x = rotated_endpoint(edges[0], edges[3] - edges[2], doc.width).to_f64()
+            } else {
+                result.mark.b.y = rotated_endpoint(edges[2], edges[1] - edges[0], doc.height).to_f64()
+            }
+        }
     } else {
         result.row = lock == .Auto || (lock == .Horizontal) != flip
         result.column = lock == .Auto || (lock == .Vertical) != flip
@@ -191,16 +210,34 @@ test "probing requests pixels only for an automatic gap and rejects truncated ro
     let p = Point { x: 10.0, y: 8.0 }
     let g = begin(d, .Spacing, p, Click {})
     let s = Session { doc: d, gesture: g }
-    let missing = probe(s, p, false, 0.0)
+    let missing = probe(mut s, p, false, 0.0)
     assert missing.row && missing.column && !missing.visible
     let short: [u8; 8] = [0; 8]
     scan_row(mut missing, d, short)
     assert !missing.visible && !missing.column
     s.points = true
     s.axis = .Vertical
-    let r = probe(s, Point { x: 74.0, y: 18.0 }, true, 22.0)
+    let r = probe(mut s, Point { x: 74.0, y: 18.0 }, true, 22.0)
     assert r.visible && !r.row && !r.column && r.mark.a.x == 10.0 && r.mark.b.x == 64.0
     assert r.mark.a.y == r.mark.b.y && r.mark.target == 44.0 && r.axis == .Horizontal
+}
+
+test "a straight manual ruler rotates without losing its length or its target" {
+    let doc = Document { width: 200, height: 100 }
+    let start = pt(120.0, 80.0)
+    let s = Session { doc, gesture: begin(doc, .Spacing, start, Click {}) }
+    let end = pt(160.0, 80.0)
+    let horizontal = probe(mut s, end, false, 44.0)
+    assert same(horizontal.mark.b, end)
+    let up = probe(mut s, end, true, 44.0)
+    assert up.axis == .Vertical && same(up.mark.a, start) && same(up.mark.b, pt(120.0, 40.0))
+    assert up.mark.target == 44.0 && release(doc, s.gesture, up.mark).edit == .Measure
+    s.axis = up.axis
+    assert same(probe(mut s, end, false, 44.0).mark.b, up.mark.b)
+    assert same(probe(mut s, end, true, 44.0).mark.b, end)
+    let left = probe(mut s, pt(120.0, 20.0), true, 0.0)
+    assert left.axis == .Horizontal && same(left.mark.b, pt(60.0, 80.0))
+    assert rotated_endpoint(3, -120, 10) == 10 && rotated_endpoint(9, 120, 10) == 0
 }
 
 test "a locked ruler needs only one scan line and flips at the pinned origin" {
@@ -209,11 +246,11 @@ test "a locked ruler needs only one scan line and flips at the pinned origin" {
     let g = begin(d, .Spacing, p, Click {})
     let line: [u8; 16] = [80; 16]
     let s = Session { doc: d, gesture: g, axis: .Vertical }
-    let r = probe(s, Point { x: 2.0, y: 2.0 }, true, 6.0)
+    let r = probe(mut s, Point { x: 2.0, y: 2.0 }, true, 6.0)
     assert r.row && !r.column
     scan_row(mut r, d, line)
     assert r.visible && r.axis == .Horizontal && r.mark.b.x == 4.0 && r.mark.b.y == 1.0
-    r = probe(s, p, false, 6.0)
+    r = probe(mut s, p, false, 6.0)
     assert !r.row && r.column
     scan_column(mut r, d, line, 4)
     assert r.visible && r.mark.b.x == 1.0 && r.mark.b.y == 3.0
@@ -232,7 +269,8 @@ test "an early exit gives the same gap as two full scans, including flips and ed
                     for i in t..b { col[i*4] = 0 }
                     let bounds: [i64; 4] = [l.to_i64(), r.to_i64(), t.to_i64(), b.to_i64()]
                     for flip in [false, true] {
-                        let result = probe(Session { doc }, p, flip, 0.0)
+                        let s = Session { doc }
+                        let result = probe(mut s, p, flip, 0.0)
                         scan_row(mut result, doc, row)
                         let full = l == 0 || r == 9 || flip
                         assert result.reach == (if full { 9 } else { (r-l).to_i64() })

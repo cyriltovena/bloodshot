@@ -1807,6 +1807,8 @@ typedef struct {
     [input doCommandBySelector:@selector(cancelOperation:)];
     NSCAssert(target.doubleValue == 44 && self.window.firstResponder == self && pending.shape.target == 44,
               @"Escape must cancel the gap edit and return focus to the ruler");
+    [self mouseMoved:[self mouseEvent:NSEventTypeMouseMoved atPixel:P(120, -40)]];
+    NSCAssert(!pending && session.axis == bloodshot_Axis_Auto, @"leaving the image must hide the live gap");
     [self.window makeFirstResponder:target];
     NSCAssert(target.currentEditor == gapEditor && gapEditor,
               @"only the target needs a ruler-aware field editor");
@@ -1823,6 +1825,8 @@ typedef struct {
     NSCAssert(self.window.firstResponder == self && pending.vertical && pending.shape.a.x == gapPoint.x &&
                   pending.shape.target == 44,
               @"S must flip the live ruler at the same pixel");
+    [self mouseMoved:[self mouseEvent:NSEventTypeMouseMoved atPixel:gapPoint]];
+    NSCAssert(pending.vertical, @"returning from Target gap must preserve the new axis");
     NSCAssert([self toolShortcut:'s'] && !pending.vertical && pending.length == 21 && pending.shape.target == 44 &&
                   !marks.count,
               @"the next S must flip back without a new mark");

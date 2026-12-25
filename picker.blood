@@ -1,7 +1,7 @@
 namespace bloodshot
 
-// The system picker sometimes consumes the button events. Use sampled
-// positions as a fallback, but never overwrite an exact mouse-up position.
+// The picker can start with the mouse already down. Keep the precise
+// release point until a new press starts another selection.
 @repr(C) @derive(Copy)
 pub struct Picker {
     down: Point = Point {}, up: Point = Point {}
@@ -13,8 +13,8 @@ pub enum PointerEvent { Down, Up, Held, Free }
 
 @export("bs_pointer")
 pub fn pointer(mut picker: Picker, event: PointerEvent, at: Point) {
-    if picker.finished { return }
     let held = event == .Down || event == .Held
+    if picker.finished && !held { return }
     if event == .Down || (held && !picker.pressed) {
         picker.down = at
         picker.started = true
@@ -120,6 +120,18 @@ test "sampled selection survives movement after release and an exact event wins"
     assert selection(picker.down, picker.up, picker.started).drag
     assert overlap(rect(-70.0, 0.0, 100.0, 50.0), rect(-800.0, 10.0, 800.0, 500.0)) == 2800.0
     assert overlap(rect(-100.0, -20.0, 50.0, 10.0), rect(0.0, 0.0, 100.0, 50.0)) == 0.0
+}
+
+test "a new selection supersedes an earlier release but cursor drift does not" {
+    let p = Picker {}
+    pointer(mut p, .Up, pt(5.0, 10.0))
+    pointer(mut p, .Down, pt(90.0, 30.0))
+    pointer(mut p, .Up, pt(150.0, 210.0))
+    pointer(mut p, .Free, pt(10.0, 20.0))
+    assert p.started && p.finished && same(p.down, pt(90.0, 30.0)) && same(p.up, pt(150.0, 210.0))
+    pointer(mut p, .Held, pt(-400.0, 70.0))
+    pointer(mut p, .Free, pt(-50.0, 30.0))
+    assert same(p.down, pt(-400.0, 70.0)) && same(p.up, pt(-50.0, 30.0))
 }
 
 test "cancel a menu capture without stealing focus or opening the editor" {

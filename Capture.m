@@ -41,7 +41,7 @@ static NSRect windowAtPoint(NSPoint p) {
     NSTimer *timer;
     bloodshot_Picker picker;
 }
-// The picker may consume mouse events. Sample the pointer only until we get a precise release.
+// Keep sampling until capture ends. The system can consume either button event.
 - (void)sample {
     BOOL held = (NSEvent.pressedMouseButtons & 1) != 0;
     bloodshot_Point point = bloodPoint(NSEvent.mouseLocation);
@@ -54,10 +54,6 @@ static NSRect windowAtPoint(NSPoint p) {
     bloodshot_Point location = bloodPoint(point);
     bs_pointer(&picker, event.type == NSEventTypeLeftMouseDown ? bloodshot_PointerEvent_Down
                                                               : bloodshot_PointerEvent_Up, &location);
-    if (picker.finished) {
-        [timer invalidate];
-        timer = nil;
-    }
 }
 - (void)start {
     [self sample];
@@ -78,7 +74,8 @@ static NSRect windowAtPoint(NSPoint p) {
         monitor = nil;
     }
     if (timer) {
-        [self sample];
+        if (!picker.finished)
+            [self sample];
         [timer invalidate];
         timer = nil;
     }
