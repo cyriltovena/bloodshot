@@ -2,7 +2,7 @@ namespace bloodshot
 
 // AppKit draws these native peers. No pointer into a Blood arena outlives the
 // call, and no image data, field contents or pasteboard data enter the scene.
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct Element {
     id: u64 = 0
     action: Action = Action {}

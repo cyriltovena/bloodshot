@@ -1,0 +1,75 @@
+namespace bloodshot
+
+// AppKit calls these methods on its own objects. Use the superclass's type
+// encoding for overrides, including BOOL and struct returns on Intel.
+extern service Cocoa {
+    fn lookup(name: std.ffi.CStr) -> NativeClass = "objc_getClass"
+    fn allocate(parent: NativeClass, name: std.ffi.CStr, extra: u64) -> NativeClass = "objc_allocateClassPair"
+    fn register(cls: NativeClass) = "objc_registerClassPair"
+    fn method(cls: NativeClass, name: Selector) -> u64 = "class_getInstanceMethod"
+    fn encoding(method: u64) -> std.ffi.CStr = "method_getTypeEncoding"
+    fn install(cls: NativeClass, name: Selector, imp: u64, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn sel(name: std.ffi.CStr) -> Selector = "sel_registerName"
+    fn add(cls: NativeClass, name: std.ffi.CStr, size: u64, align: u8, types: std.ffi.CStr) -> u8 = "class_addIvar"
+    fn instance(obj: u64) -> NativeClass = "object_getClass"
+    fn ivar(cls: NativeClass, name: std.ffi.CStr) -> u64 = "class_getInstanceVariable"
+    fn offset(ivar: u64) -> i64 = "ivar_getOffset"
+    fn associate(owner: u64, key: Selector, obj: u64, policy: u64) = "objc_setAssociatedObject"
+    fn associated(owner: u64, key: Selector) -> u64 = "objc_getAssociatedObject"
+    fn retain(obj: u64) -> u64 = "objc_retain"
+    fn release(obj: u64) = "objc_release"
+    fn autorelease(obj: u64) -> u64 = "objc_autorelease"
+    @objc("new") fn create(cls: NativeClass) -> Receiver
+    @objc("alloc") fn alloc(cls: NativeClass) -> NativeView
+    @objc("initWithFrame:") fn init(view: NativeView, move r: Bounds) -> NativeView
+}
+
+fn native_check(ok: bool) requires ok {}
+
+fn subclass(parent: std.ffi.CStr, name: std.ffi.CStr) -> NativeClass needs { Cocoa } {
+    let base = Cocoa.lookup(parent)
+    native_check(base.raw != 0)
+    let cls = Cocoa.allocate(base, name, 0)
+    native_check(cls.raw != 0)
+    cls
+}
+
+fn implement<F>(cls: NativeClass, name: std.ffi.CStr, imp: std.ffi.CFn<F>, types: std.ffi.CStr) needs { Cocoa } {
+    native_check(!imp.is_null() && Cocoa.install(cls, Cocoa.sel(name), imp.raw(), types) != 0)
+}
+
+fn override_method<F>(cls: NativeClass, name: std.ffi.CStr, imp: std.ffi.CFn<F>) needs { Cocoa } {
+    let method = Cocoa.method(cls, Cocoa.sel(name))
+    native_check(method != 0)
+    implement(cls, name, imp, Cocoa.encoding(method))
+}
+
+// Only plain, zero-initializable values belong in an ivar. Stored native
+// objects use associations so the runtime releases them with their owner.
+fn add_slot<T: std.Copy>(cls: NativeClass, key: std.ffi.CStr) needs { Cocoa } {
+    native_check(std.mem.align_of<T>() <= 8 && Cocoa.add(cls, key, std.mem.size_of<T>(), 3, c"?") != 0)
+}
+
+fn slot<T: std.Copy>(obj: u64, key: std.ffi.CStr) -> std.ffi.MutPtr<T> needs { Cocoa, std.Unsafe } {
+    native_check(obj != 0)
+    let cls = Cocoa.instance(obj)
+    let field = Cocoa.ivar(cls, key)
+    native_check(field != 0)
+    let offset = Cocoa.offset(field)
+    native_check(offset > 0)
+    std.ffi.MutPtr.from_raw<T>(obj + offset.to_u64())
+}
+
+fn keep_object(owner: u64, key: std.ffi.CStr, obj: u64) needs { Cocoa } {
+    Cocoa.associate(owner, Cocoa.sel(key), obj, 1) // OBJC_ASSOCIATION_RETAIN_NONATOMIC
+}
+
+fn held_object(owner: u64, key: std.ffi.CStr) -> u64 needs { Cocoa } {
+    Cocoa.associated(owner, Cocoa.sel(key))
+}
+
+fn new_view(name: std.ffi.CStr, frame: Bounds) -> NativeView needs { Cocoa } {
+    let v = Cocoa.init(Cocoa.alloc(Cocoa.lookup(name)), frame)
+    let _ = Cocoa.autorelease(v.raw)
+    v
+}

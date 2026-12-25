@@ -221,84 +221,18 @@ static NSString *toolLetter(NSEvent *event) {
     return event.charactersIgnoringModifiers.lowercaseString;
 }
 
-// The target accepts a distance. Only this field gives S back to the ruler.
-@interface GapFieldEditor : NSTextView
-@end
-@implementation GapFieldEditor
-- (void)keyDown:(NSEvent *)event {
-    if (!self.hasMarkedText && [toolLetter(event) isEqual:toolKey(Spacing)])
-        [self.window.contentView keyDown:event];
-    else
-        [super keyDown:event];
-}
-@end
-
-@interface SceneButton : NSButton
-@property uint64_t sceneID;
-@end
-@implementation SceneButton
-@end
-
-@interface PinNoteView : NSTextView
-@end
-@implementation PinNoteView
-- (void)drawRect:(NSRect)dirty {
-    [super drawRect:dirty];
-    if (!self.string.length)
-        bs_placeholder(self.font.pointSize);
-}
-// A freshly placed pin has keyboard focus. Keep the image copy shortcut
-// available unless the user has selected text to copy.
-- (BOOL)validateMenuItem:(NSMenuItem *)item {
-    return item.action == @selector(copy:) || [super validateMenuItem:item];
-}
-- (void)copy:(id)sender {
-    if (self.selectedRange.length)
-        [super copy:sender];
-    else
-        [self.nextResponder tryToPerform:_cmd with:sender];
-}
-@end
+typedef NSButton SceneButton;
 
 @interface Mark : NSObject <NSCopying>
 @property(nonatomic) bloodshot_Shape shape;
 @property(copy) NSString *text;
 @property NSTextAlignment alignment;
+@property(readonly) BOOL vertical;
+@property(readonly) CGFloat length;
+- (NSString *)dimension:(BOOL)points;
+- (NSRect)pinBounds:(NSRect)image scale:(CGFloat)z;
 - (NSRect)card:(NSRect)image scale:(CGFloat)z;
 - (bloodshot_Annotation)annotation;
-@end
-@implementation Mark
-- (id)copyWithZone:(NSZone *)zone {
-    Mark *mark = [Mark new];
-    mark.shape = _shape;
-    mark.text = _text;
-    mark.alignment = _alignment;
-    return mark;
-}
-- (NSRect)pinBounds:(NSRect)image scale:(CGFloat)z {
-    bloodshot_Bounds bounds = bloodRect(image);
-    return nativeRect(bs_pin(&bounds, _shape.a.x * z, _shape.a.y * z, _shape.number == 0));
-}
-- (BOOL)vertical {
-    return _shape.a.x == _shape.b.x;
-}
-- (CGFloat)length {
-    return hypot(_shape.a.x - _shape.b.x, _shape.a.y - _shape.b.y);
-}
-- (NSString *)dimension:(BOOL)points {
-    return (__bridge NSString *)bs_dimension(&_shape, points);
-}
-- (bloodshot_Card)layout:(NSRect)image scale:(CGFloat)z editing:(BOOL)editing {
-    bloodshot_Bounds bounds = bloodRect(image);
-    return bs_card(&_shape, &bounds, z, (__bridge bloodshot_NativeString *)(_text ?: @""), editing);
-}
-- (NSRect)card:(NSRect)image scale:(CGFloat)z {
-    return nativeRect([self layout:image scale:z editing:NO].bounds);
-}
-- (bloodshot_Annotation)annotation {
-    return (bloodshot_Annotation){.shape = _shape, .alignment = _alignment,
-                                  .text = (__bridge bloodshot_NativeString *)(_text ?: @"")};
-}
 @end
 
 static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
@@ -312,63 +246,7 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
 // Keep AppKit's button actions, keyboard focus and accessibility, but give
 // the symbol, name and current shortcut a common baseline across all modes.
 @interface CaptureChoice : SceneButton
-@property(nonatomic) Element style;
-@property(copy) NSString *shortcut;
-@end
-
-@implementation CaptureChoice {
-    BOOL hovered;
-}
-- (NSEdgeInsets)alignmentRectInsets {
-    return NSEdgeInsetsZero;
-}
-- (instancetype)initWithFrame:(NSRect)frame {
-    if (!(self = [super initWithFrame:frame]))
-        return nil;
-    self.bordered = NO;
-    [self addTrackingArea:[[NSTrackingArea alloc]
-                              initWithRect:NSZeroRect
-                                   options:NSTrackingActiveInKeyWindow | NSTrackingMouseEnteredAndExited |
-                                           NSTrackingInVisibleRect
-                                     owner:self
-                                  userInfo:nil]];
-    return self;
-}
-- (BOOL)isFlipped {
-    return YES;
-}
-- (void)mouseEntered:(NSEvent *)event {
-    hovered = YES;
-    self.needsDisplay = YES;
-}
-- (void)mouseExited:(NSEvent *)event {
-    hovered = NO;
-    self.needsDisplay = YES;
-}
-- (void)drawFace:(BOOL)mask {
-    bloodshot_ButtonFace face = {.bounds = bloodRect(self.bounds), .hovered = hovered,
-                                 .dimmed = self.highlighted || !self.enabled, .mask = mask};
-    bs_choice(&_style, &face, (__bridge bloodshot_Image *)self.image,
-              (__bridge bloodshot_NativeString *)self.title, (__bridge bloodshot_NativeString *)(_shortcut ?: @""));
-}
-- (void)drawFocusRingMask {
-    [self drawFace:YES];
-}
-- (void)drawRect:(NSRect)rect {
-    [self drawFace:NO];
-}
-@end
-
-@interface Controls : NSView
-@end
-@implementation Controls
-- (BOOL)isFlipped {
-    return YES;
-}
-- (NSView *)hitTest:(NSPoint)p {
-    NSView *hit = [super hitTest:p];
-    return hit == self ? nil : hit;
-}
+@property(readonly) NSString *shortcut;
 @end
 
 // A ruler reads a single row and column. Keep nearby columns together so
@@ -462,7 +340,7 @@ typedef struct {
     NSBox *card;
     NSMutableArray<Mark *> *marks;
     NSTextField *target;
-    GapFieldEditor *gapEditor;
+    NSTextView *gapEditor;
     Mark *pending;
     NSTrackingArea *tracker;
     PixelLines *pixels;
@@ -484,6 +362,12 @@ typedef struct {
 - (void)configureFlow:(BOOL)enabled;
 @end
 @implementation Editor
++ (void)initialize {
+    if (self == Editor.class) {
+        bs_register_views();
+        NSCAssert(!blood_last_trap_code(), @"Blood classes: %s", blood_last_trap_msg());
+    }
+}
 - (BOOL)isFlipped {
     return YES;
 }
@@ -505,7 +389,7 @@ typedef struct {
 }
 - (BOOL)dispatchButton:(SceneButton *)button key:(unichar)key repeated:(BOOL)repeated {
     [self updateScene];
-    bloodshot_Action action = bs_route(&session, &lastModel, elements, elementCount, button.sceneID, key, repeated);
+    bloodshot_Action action = bs_route(&session, &lastModel, elements, elementCount, bs_button_id((__bridge bloodshot_NativeView *)button), key, repeated);
     switch (action.part) {
     case bloodshot_Part_Consume:
         break;
@@ -583,11 +467,7 @@ typedef struct {
     case bloodshot_Part_Alignment: return textAlignment;
     default: break;
     }
-    SceneButton *b = e->action.part == bloodshot_Part_CaptureChoice ? [CaptureChoice new] : [SceneButton new];
-    b.target = self;
-    b.action = @selector(performControl:);
-    b.sceneID = e->id;
-    return b;
+    return (__bridge NSView *)bs_scene_button((__bridge bloodshot_Receiver *)self, e);
 }
 - (void)mountPeer:(NSView *)view element:(const Element *)e {
     peers[@(e->id)] = view;
@@ -604,7 +484,6 @@ typedef struct {
     case bloodshot_Part_CaptureChoice: {
         CaptureChoice *button = (CaptureChoice *)view;
         launchButtons[e->action.index] = button;
-        button.style = *e;
         break;
     }
     case bloodshot_Part_Capture:
@@ -646,7 +525,7 @@ typedef struct {
     marks = [NSMutableArray array];
     tools = [NSMutableArray array];
     peers = [NSMutableDictionary dictionary];
-    controls = [[Controls alloc] initWithFrame:self.bounds];
+    controls = [[NSClassFromString(@"BSControls") alloc] initWithFrame:self.bounds];
     controls.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self addSubview:controls];
     textAlignment = (__bridge NSSegmentedControl *)bs_alignment((__bridge bloodshot_Receiver *)self);
@@ -669,7 +548,7 @@ typedef struct {
 }
 - (void)setShortcutHint:(NSString *)shortcut forMode:(Shortcut)mode {
     CaptureChoice *button = launchButtons[mode];
-    button.shortcut = shortcut;
+    bs_button_hint((__bridge bloodshot_NativeView *)button, (__bridge bloodshot_NativeString *)shortcut);
     button.needsDisplay = YES;
     NSString *action = (__bridge NSString *)bs_mode_text(mode, YES);
     button.toolTip = shortcut.length ? [action stringByAppendingFormat:@"  %@", shortcut] : action;
@@ -897,7 +776,7 @@ typedef struct {
         return;
     }
     if (!pending)
-        pending = [Mark new];
+        pending = [NSClassFromString(@"BSMark") new];
     pending.shape = result.mark;
 }
 - (bloodshot_Hover)trackPointer:(NSEvent *)e {
@@ -954,7 +833,7 @@ typedef struct {
     card = [NSBox new];
     card.boxType = NSBoxCustom;
     [self addSubview:card];
-    writer = [(mark.shape.tool == Pin ? [PinNoteView alloc] : [NSTextView alloc]) initWithFrame:R(0, 0, 100, 24)];
+    writer = [(mark.shape.tool == Pin ? [NSClassFromString(@"BSPinNoteView") alloc] : [NSTextView alloc]) initWithFrame:R(0, 0, 100, 24)];
     bloodshot_Annotation item = draft.annotation;
     bloodshot_Note note = bs_open_note((__bridge bloodshot_NativeView *)card,
                                       (__bridge bloodshot_NativeView *)writer, &item);
@@ -1075,7 +954,7 @@ typedef struct {
         }
         original = marks[press.index];
     }
-    pending = original ? original.copy : [Mark new];
+    pending = original ? original.copy : [NSClassFromString(@"BSMark") new];
     pending.shape = session.gesture.initial;
     [self message:nil];
 }
@@ -1208,7 +1087,7 @@ typedef struct {
     if (!target || client != target)
         return nil;
     if (!gapEditor) {
-        gapEditor = [GapFieldEditor new];
+        gapEditor = [NSClassFromString(@"BSGapFieldEditor") new];
         gapEditor.fieldEditor = YES;
     }
     return gapEditor;

@@ -2,7 +2,7 @@ namespace bloodshot
 
 // Text storage, selection and the clipboard stay native. Shape contains only
 // the information needed to manipulate and draw an annotation.
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct Shape {
     tool: Tool = .Move
     a: Point = Point {}, b: Point = Point {}
