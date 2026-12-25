@@ -4,7 +4,7 @@ namespace bloodshot
 // the same pose as the app at rest, in the icon's 1024-unit coordinate space.
 @repr(C) @derive(Copy)
 pub struct Blade {
-    start: Point = Point {}, edge: Point = Point {}, end: Point = Point {}
+    start: Point = Point {}, edge: Point = Point {}
     first_angle: f64 = 0.0, last_angle: f64 = 0.0, light: f64 = 0.0
 }
 
@@ -51,7 +51,6 @@ pub fn eye_pose(phase: f64) -> Eye {
         let a = (i.to_f64() + 0.18) * std.f64.PI / 3.0 + 0.42 * shutter
         eye.blades[i] = Blade {
             start: polar(96.0 * eye.aperture, a), edge: polar(202.0, a - 0.625)
-            end: polar(96.0 * eye.aperture, a + std.f64.PI / 3.0)
             first_angle: (a - 0.625) * 180.0 / std.f64.PI
             last_angle: (a + 0.37) * 180.0 / std.f64.PI
             light: a * 180.0 / std.f64.PI + 90.0
@@ -83,7 +82,7 @@ test "the idle icon matches both ends of the shutter and tear cycle" {
     assert drop.opacity > 0.0 && drop.splash[0].y < drop.splash[1].y
     for i in 0..6 {
         let next = rest.blades[(i+1)%6].start
-        let end = rest.blades[i].end
-        assert (end.x - next.x).abs() < 0.000001 && (end.y - next.y).abs() < 0.000001
+        let point = rest.blades[i].start
+        assert (std.f64.hypot(point.x - next.x, point.y - next.y) - 96.0).abs() < 0.000001
     }
 }

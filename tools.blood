@@ -69,6 +69,21 @@ fn original(tool: Tool, displaced: bool) -> bool {
     }
 }
 
+@export("bs_mode_hint")
+pub fn mode_hint(tool: Tool, axis: Axis, dots: bool, mut out: [u8]) {
+    let text = if tool == .Pin {
+        if dots { "New pins use dots. Press P to number new pins." }
+        else { "New pins use numbers. Press P for dots." }
+    } else {
+        match axis {
+            .Auto => "Automatic axis · S flips the ruler"
+            .Horizontal => "Horizontal · S flips the ruler · ← returns to auto"
+            .Vertical => "Vertical · S flips the ruler · ↑ returns to auto"
+        }
+    }
+    c_text(mut out, text)
+}
+
 test "tool palette has one shortcut per tool and fits the native menu" {
     let list: Vec<ToolInfo> = []
     for i in 0..TOOLS.len() { list.push(ToolInfo { tool: .Move, key: 0 }) }

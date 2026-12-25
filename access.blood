@@ -8,9 +8,12 @@ pub enum Consent { Fresh, Asking, Answered }
 @repr(u32) @derive(Copy, Eq)
 pub enum CaptureDecision { Ignore, Request, Guide, Capture }
 
+@repr(u32) @derive(Copy, Eq)
+pub enum AccessEvent { Check, Response }
+
 @export("bs_authorize")
-pub fn authorize(mut state: Consent, allowed: bool, response: bool) -> CaptureDecision {
-    if response {
+pub fn authorize(mut state: Consent, allowed: bool, event: AccessEvent) -> CaptureDecision {
+    if event == .Response {
         if state != .Asking { return .Ignore }
         state = .Answered
     } else if state == .Asking { return .Ignore }
@@ -87,12 +90,12 @@ fn access_guide(mut v: ui.View<Action>) {
 
 test "screen access asks only once, ignores reentry and rechecks the grant" {
     let state: Consent = .Fresh
-    assert authorize(mut state, true, false) == .Capture && state == .Fresh
-    assert authorize(mut state, false, false) == .Request && state == .Asking
-    assert authorize(mut state, true, false) == .Ignore && state == .Asking
-    assert authorize(mut state, false, true) == .Guide && state == .Answered
-    assert authorize(mut state, false, false) == .Guide
-    assert authorize(mut state, true, false) == .Capture
-    assert authorize(mut state, true, true) == .Ignore
+    assert authorize(mut state, true, .Check) == .Capture && state == .Fresh
+    assert authorize(mut state, false, .Check) == .Request && state == .Asking
+    assert authorize(mut state, true, .Check) == .Ignore && state == .Asking
+    assert authorize(mut state, false, .Response) == .Guide && state == .Answered
+    assert authorize(mut state, false, .Check) == .Guide
+    assert authorize(mut state, true, .Check) == .Capture
+    assert authorize(mut state, true, .Response) == .Ignore
     assert !access_info(.Waiting).allowed && access_info(.Restart).allowed && access_info(.Ready).allowed
 }

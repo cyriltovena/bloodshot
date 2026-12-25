@@ -3,12 +3,13 @@ Package {
     toolchain: "0.0.22"
     ffi: Ffi {
         symbols: [
-            "bs_pixel", "bs_nudge", "bs_offset", "bs_begin", "bs_hit", "bs_drag", "bs_release",
-            "bs_probe", "bs_scan", "bs_lock", "bs_flow", "bs_eye",
+            "bs_pixel", "bs_arrow", "bs_offset", "bs_begin", "bs_hit", "bs_drag", "bs_release",
+            "bs_probe", "bs_scan", "bs_mode_hint", "bs_flow", "bs_eye",
             "bs_motion", "bs_login", "bs_authorize", "bs_access", "bs_selection", "bs_shot", "bs_window", "bs_guide", "bs_arrival",
             "bs_catalog", "bs_preferred", "bs_binding", "bs_shortcuts",
             "bs_tools", "bs_original", "bs_frame", "bs_route",
-            "bs_pin", "bs_label", "bs_measurement", "bs_paint", "bs_overlay"
+            "bs_pin", "bs_text_metrics", "bs_label", "bs_note", "bs_finish_note",
+            "bs_sheet", "bs_preview", "bs_measurement", "bs_paint", "bs_overlay"
         ]
     }
     deps: [

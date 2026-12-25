@@ -35,7 +35,11 @@ priv fn inside(image: Bounds, rect: Bounds) -> Bounds {
 
 // Drawing, note placement and hit testing use the same visible badge at image edges.
 @export("bs_pin")
-pub fn pin_bounds(image: Bounds, x: f64, y: f64, dot: bool) -> Bounds {
+pub fn native_pin(image: Bounds, x: f64, y: f64, dot: bool) -> Bounds {
+    pin_bounds(image, x, y, dot)
+}
+
+fn pin_bounds(image: Bounds, x: f64, y: f64, dot: bool) -> Bounds {
     let size = if dot { 12.0 } else { 30.0 }
     let side = std.num.min(size * mark_scale(image.w), std.num.min(image.w, image.h))
     inside(image, Bounds { x: image.x + x - side / 2.0, y: image.y + y - side / 2.0, w: side, h: side })
@@ -43,15 +47,13 @@ pub fn pin_bounds(image: Bounds, x: f64, y: f64, dot: bool) -> Bounds {
 
 // AppKit measures the text with the current system font. The offset is
 // relative to the visible pin so moving the pin carries its label with it.
-@repr(C)
-pub struct Label {
+struct Label {
     x: f64, y: f64, dx: f64, dy: f64
     text_w: f64, text_h: f64, size: f64, limit: f64, pin: bool
     editing: bool = false, dot: bool = false
 }
 
-@export("bs_label")
-pub fn place_label(image: Bounds, label: Label) -> Bounds {
+fn place_label(image: Bounds, label: Label) -> Bounds {
     let size = label.size
     // Keep room for the placeholder and caret as the first letters arrive.
     let min_w = size * (if !label.pin { 5.0 } else if label.editing { 7.5 } else { 2.0 })
@@ -73,6 +75,88 @@ pub fn place_label(image: Bounds, label: Label) -> Bounds {
         else { r.y = y - gap - h }
     }
     inside(image, r)
+}
+
+@repr(C) @derive(Copy)
+pub struct TextMetrics { size: f64, width: f64 }
+
+@export("bs_text_metrics")
+pub fn text_metrics(mark: Shape, image: Bounds, zoom: f64) -> TextMetrics {
+    let size = mark.text_size * zoom
+    let width = std.num.min(image.w, 23.0 * size)
+    TextMetrics { size, width: std.num.max(1.0, width - size) }
+}
+
+@repr(C)
+pub struct Card {
+    bounds: Bounds, text: Bounds
+    size: f64, fill: u32, border: f64
+}
+
+const CARD_COLOR: u32 = 0xb5082b
+
+fn card_text(card: Bounds, size: f64) -> Bounds {
+    Bounds { x: card.x + size / 2.0, y: card.y + size / 4.0, w: card.w - size, h: card.h - size / 2.0 }
+}
+
+@repr(C) @derive(Copy)
+pub struct MeasuredText { width: f64, height: f64, editing: bool, empty: bool = false }
+
+// AppKit supplies glyph extents at the requested width. The canvas, native
+// text editor and exported annotation use the same inset and font scale.
+@export("bs_label")
+pub fn card_layout(mark: Shape, image: Bounds, zoom: f64, measured: MeasuredText) -> Card {
+    let size = mark.text_size * zoom
+    let pin = mark.tool == .Pin
+    let bounds = place_label(image, Label {
+        x: mark.a.x * zoom, y: mark.a.y * zoom, dx: mark.label.x * zoom, dy: mark.label.y * zoom
+        text_w: measured.width, text_h: measured.height, size, limit: std.num.min(image.w, 23.0 * size)
+        pin, editing: measured.editing, dot: mark.number == 0
+    })
+    let placeholder = pin && measured.empty
+    let text = card_text(Bounds { w: bounds.w, h: bounds.h }, size)
+    text.w = std.num.max(1.0, text.w)
+    text.h = std.num.max(1.0, text.h)
+    Card { bounds, text, size, fill: if placeholder { 0x3e101f } else { CARD_COLOR },
+        border: if placeholder { 1.0 } else { 0.0 } }
+}
+
+@repr(C)
+pub struct Note {
+    select_all: bool
+    name: [u8; 64] = [0; 64]
+    hint: [u8; 96] = [0; 96]
+}
+
+@export("bs_note")
+pub fn note_style(mark: Shape, filled: bool) -> Note {
+    let note = Note { select_all: mark.tool == .Pin }
+    c_text(mut note.name, if mark.number > 0 { "Optional note for pin ${mark.number}" }
+        else if mark.tool == .Pin { "Optional pin note" } else { "Text" })
+    c_text(mut note.hint, if mark.tool != .Pin {
+        "Shift-Return adds a line. Return applies. Escape cancels."
+    } else if filled { "Return saves the note. Clear the text to remove the note. Escape cancels." }
+    else { "Type a note and press Return. Escape keeps just the pin." })
+    note
+}
+
+@repr(u32) @derive(Copy, Eq)
+pub enum NoteEdit { Discard, Clear, Save }
+
+@repr(C) @derive(Copy)
+pub struct NoteChange { apply: bool, blank: bool, had_note: bool, changed: bool }
+
+// The text view owns Unicode input and compares the strings. A blank pin
+// loses only its note and offset. A cancelled edit keeps the original.
+@export("bs_finish_note")
+pub fn finish_note(mut mark: Shape, edit: NoteChange) -> NoteEdit {
+    if !edit.apply { return .Discard }
+    if edit.blank {
+        if mark.tool != .Pin || !edit.had_note { return .Discard }
+        mark.label = Point {}
+        return .Clear
+    }
+    if edit.changed { .Save } else { .Discard }
 }
 
 fn mark_scale(width: f64) -> f64 { std.num.clamp(width / 1100.0, 1.0, 2.5) }
@@ -141,4 +225,37 @@ test "ruler badges flip at the edges and fit narrow images" {
     assert left.x + left.w < mark.x
     let below = measurement(image, mark, 500.0, false)
     assert below.x == 0.0 && below.w == image.w && below.y > mark.y + mark.h
+}
+
+test "clearing a pin note resets its offset and keeps its anchor and number" {
+    let mark = Shape { tool: .Pin, a: Point { x: 12.0, y: 17.0 }, number: 9, label: Point { x: 60.0 } }
+    assert note_style(mark, true).select_all
+    let edit = NoteChange { apply: false, blank: true, had_note: true, changed: true }
+    assert finish_note(mut mark, edit) == .Discard && mark.label.x == 60.0
+    edit.apply = true
+    edit.blank = false
+    edit.changed = false
+    assert finish_note(mut mark, edit) == .Discard
+    edit.changed = true
+    assert finish_note(mut mark, edit) == .Save && mark.number == 9
+    edit.blank = true
+    assert finish_note(mut mark, edit) == .Clear
+    assert mark.label.x == 0.0 && mark.a.x == 12.0 && mark.a.y == 17.0 && mark.number == 9
+    mark.tool = .Text
+    assert finish_note(mut mark, edit) == .Discard
+    mark.tool = .Pin
+    edit.had_note = false
+    assert finish_note(mut mark, edit) == .Discard
+}
+
+test "the live note and export use the same text origin at fractional zoom" {
+    let image = Bounds { x: 12.0, y: 45.0, w: 850.0, h: 400.0 }
+    let mark = Shape { tool: .Pin, a: Point { x: 250.0, y: 200.0 }, number: 1, text_size: 28.0 }
+    let metrics = text_metrics(mark, image, 0.5)
+    assert metrics.size == 14.0 && metrics.width == 308.0
+    let card = card_layout(mark, image, 0.5, MeasuredText { width: 120.0, height: 17.0, editing: true })
+    let text = card_text(card.bounds, card.size)
+    assert card.bounds.x + card.text.x == text.x && card.bounds.y + card.text.y == text.y
+    assert card.text.w == text.w && card.text.h == text.h && card.border == 0.0
+    assert card_layout(mark, image, 0.5, MeasuredText { width: 60.0, height: 17.0, editing: true, empty: true }).border == 1.0
 }

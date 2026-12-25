@@ -7,11 +7,10 @@ pub enum Ink { Line, Fill, Frame, Highlight, Number, Note, Measure }
 
 @repr(C) @derive(Copy)
 pub struct Primitive {
-    kind: Ink = .Line
+    kind: Ink = .Line, color: u32 = 0
     bounds: Bounds = Bounds {}
     to: Point = Point {}
     size: f64 = 0.0
-    color: u32 = 0
 }
 
 @repr(C)
@@ -91,8 +90,8 @@ pub fn paint(mark: Shape, image: Bounds, zoom: f64, card: Bounds, editing: bool)
                 pin_ink(mut drawing, pin, card, mark.number, size)
             }
             if !editing && card.w > 0.0 && card.h > 0.0 {
-                append_ink(mut drawing, Primitive { kind: .Fill, bounds: card, size: size * 0.36, color: 0xb5082b })
-                append_ink(mut drawing, Primitive { kind: .Note, bounds: inset(card, size / 2.0, size / 4.0), size })
+                append_ink(mut drawing, Primitive { kind: .Fill, bounds: card, size: size * 0.36, color: CARD_COLOR })
+                append_ink(mut drawing, Primitive { kind: .Note, bounds: card_text(card, size), size })
             }
         }
         .Highlight => append_ink(mut drawing, Primitive { kind: .Highlight, bounds: between(a, b), size: 0.43, color: 0xffcf18 })
@@ -115,20 +114,23 @@ pub struct MoveOverlay {
     corners: [Bounds; 4] = [Bounds {}; 4]
 }
 
+@repr(C) @derive(Copy)
+pub struct Canvas { proposal: bool = true, interactive: bool = false, tool: Tool = .Move }
+
 // Source and proposal share the same selection. Only the proposal can
 // include the hatched origin and the translated image, never the handles
 // in an exported frame.
 @export("bs_overlay")
-pub fn overlay(doc: Document, image: Bounds, proposal: bool, interactive: bool, tool: Tool) -> MoveOverlay {
+pub fn overlay(doc: Document, image: Bounds, canvas: Canvas) -> MoveOverlay {
     let displaced = doc.offset.x != 0.0 || doc.offset.y != 0.0
-    let handles = interactive && tool == .Move
+    let handles = canvas.interactive && canvas.tool == .Move
     if doc.source.w <= 0.0 || doc.source.h <= 0.0 || doc.width <= 0 || (!displaced && !handles) {
         return MoveOverlay {}
     }
     let zoom = image.w / doc.width.to_f64()
     let r = doc.source
     let src = Bounds { x: image.x + r.x * zoom, y: image.y + r.y * zoom, w: r.w * zoom, h: r.h * zoom }
-    let plan = MoveOverlay { visible: true, translated: proposal && displaced, handles, hint: handles && !displaced,
+    let plan = MoveOverlay { visible: true, translated: canvas.proposal && displaced, handles, hint: handles && !displaced,
         source: src, target: src, photo: image, scale: mark_scale(image.w) }
     if plan.translated {
         let shift = project(Bounds {}, doc.offset, zoom)
@@ -175,13 +177,13 @@ test "ruler ticks and arrowheads use canvas coordinates" {
 test "move overlay never includes editor handles in an export" {
     let image = Bounds { x: 30.0, y: 10.0, w: 100.0, h: 80.0 }
     let doc = Document { width: 200, height: 160, source: Bounds { x: 20.0, y: 8.0, w: 20.0, h: 20.0 } }
-    assert !overlay(doc, image, true, false, .Move).visible
-    assert overlay(doc, image, true, true, .Move).hint
+    assert !overlay(doc, image, Canvas {}).visible
+    assert overlay(doc, image, Canvas { interactive: true }).hint
     doc.offset = Point { x: 20.0, y: -4.0 }
-    let proposal = overlay(doc, image, true, false, .Move)
+    let proposal = overlay(doc, image, Canvas {})
     assert proposal.translated && !proposal.handles && !proposal.hint
     assert proposal.photo.y == 8.0 && proposal.source.x == 40.0 && proposal.target.x == 50.0
-    assert !overlay(doc, image, false, false, .Move).translated
-    let canvas = overlay(doc, image, true, true, .Move)
+    assert !overlay(doc, image, Canvas { proposal: false }).translated
+    let canvas = overlay(doc, image, Canvas { interactive: true })
     assert canvas.handles && canvas.corners[3].x == 57.0 && canvas.corners[3].y == 19.0
 }

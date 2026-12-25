@@ -438,34 +438,23 @@ static NSString *const pinPlaceholder = @"Add a note…";
         measure = [measure stringByAppendingFormat:@" → %g", _shape.target / units];
     return [measure stringByAppendingString:units == 1 ? @" px" : @" pt"];
 }
-- (NSRect)card:(NSRect)image scale:(CGFloat)z {
-    return [self card:image scale:z editing:NO];
-}
-- (NSRect)card:(NSRect)image scale:(CGFloat)z editing:(BOOL)editing {
-    CGFloat size = _shape.text_size * z;
-    CGFloat inset = size / 2;
-    CGFloat width = MIN(NSWidth(image), 23 * size);
+- (bloodshot_Card)layout:(NSRect)image scale:(CGFloat)z editing:(BOOL)editing {
+    bloodshot_Bounds bounds = bloodRect(image);
+    bloodshot_TextMetrics type = bs_text_metrics(&_shape, &bounds, z);
     NSString *content = _text.length ? _text : (_shape.tool == Pin ? pinPlaceholder : @"Type here");
     if ([content hasSuffix:@"\n"])
         content = [content stringByAppendingString:@" "];
     NSSize text =
-        [content boundingRectWithSize:NSMakeSize(MAX(1, width - 2 * inset), CGFLOAT_MAX)
+        [content boundingRectWithSize:NSMakeSize(type.width, CGFLOAT_MAX)
                               options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-                           attributes:@{NSFontAttributeName : font(size)}]
+                           attributes:@{NSFontAttributeName : font(type.size)}]
             .size;
-    bloodshot_Bounds bounds = bloodRect(image);
-    bloodshot_Label label = {.x = _shape.a.x * z,
-                             .y = _shape.a.y * z,
-                             .dx = _shape.label.x * z,
-                             .dy = _shape.label.y * z,
-                             .text_w = text.width,
-                             .text_h = text.height,
-                             .size = size,
-                             .limit = width,
-                             .pin = _shape.tool == Pin,
-                             .editing = editing,
-                             .dot = _shape.number == 0};
-    return nativeRect(bs_label(&bounds, &label));
+    bloodshot_MeasuredText measured = {.width = text.width, .height = text.height,
+                                      .editing = editing, .empty = !_text.length};
+    return bs_label(&_shape, &bounds, z, &measured);
+}
+- (NSRect)card:(NSRect)image scale:(CGFloat)z {
+    return nativeRect([self layout:image scale:z editing:NO].bounds);
 }
 - (void)draw:(NSRect)image scale:(CGFloat)z units:(int)units {
     NSRect note = _text.length ? [self card:image scale:z] : NSZeroRect;
@@ -614,12 +603,17 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 @end
 
-// A ruler needs at most one row and one column. Reuse the contexts and
-// their last samples until the source image changes or the editor closes.
+// A ruler reads a single row and column. Keep nearby columns together so
+// a slow horizontal sweep can reuse the same Quartz draw.
+typedef struct {
+    const uint8_t *bytes;
+    size_t length, stride;
+} PixelColumn;
+
 @interface PixelLines : NSObject
 - (instancetype)initWithPhoto:(NSImage *)photo;
 - (NSBitmapImageRep *)rowAt:(NSInteger)y;
-- (NSBitmapImageRep *)columnAt:(NSInteger)x;
+- (PixelColumn)columnAt:(NSInteger)x;
 @end
 
 @implementation PixelLines {
@@ -635,7 +629,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     if (!image)
         return nil;
     row = newBitmap((int)CGImageGetWidth(image), 1);
-    column = newBitmap(1, (int)CGImageGetHeight(image));
+    column = newBitmap((int)MIN(16, CGImageGetWidth(image)), (int)CGImageGetHeight(image));
     if (!row || !column)
         return nil;
     horizontal = [NSGraphicsContext graphicsContextWithBitmapImageRep:row];
@@ -653,17 +647,24 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 - (NSBitmapImageRep *)rowAt:(NSInteger)y {
     if (y != rowIndex) {
         // Quartz uses a bottom-left origin. Row zero is the top of the capture.
-        CGContextDrawImage(horizontal.CGContext, R(0, y + 1 - column.pixelsHigh, row.pixelsWide, column.pixelsHigh), image);
+        CGContextDrawImage(horizontal.CGContext,
+                           R(0, y + 1 - column.pixelsHigh, row.pixelsWide, column.pixelsHigh), image);
         rowIndex = y;
     }
     return row;
 }
-- (NSBitmapImageRep *)columnAt:(NSInteger)x {
-    if (x != columnIndex) {
-        CGContextDrawImage(vertical.CGContext, R(-x, 0, row.pixelsWide, column.pixelsHigh), image);
-        columnIndex = x;
+- (PixelColumn)columnAt:(NSInteger)x {
+    if (x < 0 || x >= row.pixelsWide)
+        return (PixelColumn){0};
+    NSInteger width = column.pixelsWide;
+    NSInteger first = MIN(x / width * width, row.pixelsWide - width);
+    if (first != columnIndex) {
+        CGContextDrawImage(vertical.CGContext, R(-first, 0, row.pixelsWide, column.pixelsHigh), image);
+        columnIndex = first;
     }
-    return column;
+    size_t offset = (x - first) * 4;
+    return (PixelColumn){column.bitmapData + offset, column.bytesPerRow * column.pixelsHigh - offset,
+                         column.bytesPerRow};
 }
 @end
 
@@ -757,16 +758,18 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                              .can_undo = self.window.undoManager.canUndo};
 }
 - (void)performControl:(SceneButton *)button {
-    [self dispatchButton:button key:0];
+    [self dispatchButton:button key:0 repeated:NO];
 }
 - (BOOL)toolShortcut:(unichar)key {
-    return [self dispatchButton:nil key:key];
+    return [self dispatchButton:nil key:key repeated:NO];
 }
-- (BOOL)dispatchButton:(SceneButton *)button key:(unichar)key {
+- (BOOL)dispatchButton:(SceneButton *)button key:(unichar)key repeated:(BOOL)repeated {
     [self updateScene];
     bloodshot_Model state = lastModel;
-    bloodshot_Action action = bs_route(&state, elements, elementCount, button.sceneID, key);
+    bloodshot_Action action = bs_route(&state, elements, elementCount, button.sceneID, key, repeated);
     switch (action.part) {
+    case bloodshot_Part_Consume:
+        break;
     case bloodshot_Part_CaptureChoice:
         [self captureMode:action.index];
         break;
@@ -802,7 +805,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         if (target.currentEditor)
             [self.window makeFirstResponder:self];
         [self probe:self.rulerPixel flip:YES];
-        [self showRulerAxis];
+        [self showModeHint];
         break;
     case bloodshot_Part_Units:
         [self changeUnits:state.points ? 2 : 1];
@@ -1227,7 +1230,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                  hints:nil];
 
     bloodshot_Bounds image = bloodRect(r);
-    bloodshot_MoveOverlay overlay = bs_overlay(&doc, &image, moved, handles, tool);
+    bloodshot_Canvas mode = {.proposal = moved, .interactive = handles, .tool = tool};
+    bloodshot_MoveOverlay overlay = bs_overlay(&doc, &image, &mode);
     if (!overlay.visible) {
         [self drawMarks:r interactive:handles];
         return;
@@ -1348,8 +1352,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 - (void)useDotPins:(BOOL)dots {
     dotPins = dots;
-    [self message:dots ? @"New pins use dots. Press P to number new pins."
-                       : @"New pins use numbers. Press P for dots."];
+    [self showModeHint];
 }
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
@@ -1428,9 +1431,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     if (result.row || result.column) {
         PixelLines *lines = self.pixelData;
         NSBitmapImageRep *row = result.row ? [lines rowAt:result.mark.a.y] : nil;
-        NSBitmapImageRep *column = result.column ? [lines columnAt:result.mark.a.x] : nil;
-        bs_scan(&result, &doc, row.bitmapData, row.bytesPerRow, column.bitmapData,
-                column.bytesPerRow * column.pixelsHigh, column.bytesPerRow);
+        PixelColumn column = result.column && lines ? [lines columnAt:result.mark.a.x] : (PixelColumn){0};
+        bs_scan(&result, &doc, row.bitmapData, row.bytesPerRow, column.bytes, column.length, column.stride);
     }
     axis = result.axis;
     if (!result.visible) {
@@ -1464,15 +1466,13 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSRect image = self.imageRect;
     CGFloat z = NSWidth(image) / doc.width;
     draft.text = writer.string;
-    CGFloat size = draft.shape.text_size * z;
-    BOOL emptyPin = draft.shape.tool == Pin && !draft.text.length;
-    card.fillColor = rgb(emptyPin ? 0x3e101f : 0xb5082b);
-    card.borderWidth = emptyPin ? 1 : 0;
-    card.frame = [draft card:image scale:z editing:YES];
-    if (writer.font.pointSize != size)
-        writer.font = font(size);
-    NSRect inner = NSInsetRect(card.contentView.bounds, size / 2, size / 4);
-    writer.frame = R(inner.origin.x, inner.origin.y, MAX(1, NSWidth(inner)), MAX(1, NSHeight(inner)));
+    bloodshot_Card layout = [draft layout:image scale:z editing:YES];
+    card.fillColor = rgb(layout.fill);
+    card.borderWidth = layout.border;
+    card.frame = nativeRect(layout.bounds);
+    if (writer.font.pointSize != layout.size)
+        writer.font = font(layout.size);
+    writer.frame = nativeRect(layout.text);
     writer.textContainer.containerSize = writer.bounds.size;
     [self setNeedsDisplay:YES];
 }
@@ -1493,7 +1493,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 - (void)editCard:(Mark *)mark {
     original = [marks containsObject:mark] ? mark : nil;
     draft = mark.copy;
-    BOOL pin = mark.shape.tool == Pin;
+    bloodshot_Shape shape = mark.shape;
+    bloodshot_Note note = bs_note(&shape, mark.text.length > 0);
     if (original)
         [textAlignment selectSegmentWithTag:original.alignment];
     draft.alignment = [textAlignment tagForSegment:textAlignment.selectedSegment];
@@ -1504,10 +1505,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     card.cornerRadius = 6;
     card.borderColor = rgb(0xff7185);
     [self addSubview:card];
-    writer = [(pin ? [PinNoteView alloc] : [NSTextView alloc]) initWithFrame:R(0, 0, 100, 24)];
-    writer.accessibilityLabel = pin ? @"Optional pin note" : @"Text";
-    if (mark.shape.number)
-        writer.accessibilityLabel = [NSString stringWithFormat:@"Optional note for pin %ld", (long)mark.shape.number];
+    writer = [(shape.tool == Pin ? [PinNoteView alloc] : [NSTextView alloc]) initWithFrame:R(0, 0, 100, 24)];
+    writer.accessibilityLabel = uiText(note.name);
     writer.richText = NO;
     writer.drawsBackground = NO;
     writer.textContainer.lineFragmentPadding = 0;
@@ -1519,14 +1518,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [card.contentView addSubview:writer];
     [self layoutCard];
     [self.window makeFirstResponder:writer];
-    [writer
-        setSelectedRange:pin ? NSMakeRange(0, writer.string.length) : NSMakeRange(writer.string.length, 0)];
-    if (pin)
-        [self message:mark.text.length
-                          ? @"Return saves the note. Clear the text to remove the note. Escape cancels."
-                          : @"Type a note and press Return. Escape keeps just the pin."];
-    else
-        [self message:@"Shift-Return adds a line. Return applies. Escape cancels."];
+    writer.selectedRange = note.select_all ? NSMakeRange(0, writer.string.length) : NSMakeRange(writer.string.length, 0);
+    [self message:uiText(note.hint)];
 }
 - (void)textDidChange:(NSNotification *)n {
     [self layoutCard];
@@ -1555,18 +1548,19 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [card removeFromSuperview];
     card = nil;
     writer = nil;
-    BOOL pin = draft.shape.tool == Pin;
     NSString *trimmed =
         [draft.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (pin && !trimmed.length) {
-        draft.text = nil;
-        bloodshot_Shape cleared = draft.shape;
-        cleared.label = (bloodshot_Point){0};
-        draft.shape = cleared;
-    }
     BOOL changed = ![(draft.text ?: @"") isEqual:(original.text ?: @"")] ||
                    (draft.text.length && draft.alignment != original.alignment);
-    if (apply && changed && (pin || trimmed.length)) {
+    bloodshot_Shape shape = draft.shape;
+    bloodshot_NoteChange change = {.apply = apply, .blank = !trimmed.length,
+                                    .had_note = original.text.length > 0, .changed = changed};
+    bloodshot_NoteEdit edit = bs_finish_note(&shape, &change);
+    if (edit != bloodshot_NoteEdit_Discard) {
+        if (edit == bloodshot_NoteEdit_Clear) {
+            draft.text = nil;
+            draft.shape = shape;
+        }
         [self checkpoint];
         if (original)
             marks[[marks indexOfObjectIdenticalTo:original]] = draft;
@@ -1592,7 +1586,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSRect image = self.imageRect;
     CGFloat zoom = NSWidth(image) / doc.width;
     BOOL editGap = e.clickCount == 2 && marks.count && marks.lastObject.shape.tool == Spacing;
-    gesture = bs_begin(&doc, tool, &p, dotPins, editGap, zoom);
+    bloodshot_Click click = {.zoom = zoom, .dots = dotPins, .edit_gap = editGap};
+    gesture = bs_begin(&doc, tool, &p, &click);
     switch (gesture.kind) {
     case bloodshot_Drag_Idle:
         return;
@@ -1818,21 +1813,18 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         [target abortEditing];
     [self.window makeFirstResponder:self];
     [self probe:self.rulerPixel flip:NO];
-    [self showRulerAxis];
+    [self showModeHint];
     return YES;
 }
-- (void)showRulerAxis {
-    [self message:@[
-        @"Automatic axis · S flips the ruler", @"Horizontal · S flips the ruler · ← returns to auto",
-        @"Vertical · S flips the ruler · ↑ returns to auto"
-    ][axis]];
+- (void)showModeHint {
+    uint8_t text[96] = {0};
+    bs_mode_hint(tool, axis, dotPins, text, sizeof text);
+    [self message:uiText(text)];
 }
 - (void)keyDown:(NSEvent *)e {
     if (photo) {
         NSString *key = toolLetter(e);
-        if (e.isARepeat && (tool == Spacing || tool == Pin) && [key isEqual:toolKey(tool)])
-            return;
-        if (key.length == 1 && [self toolShortcut:[key characterAtIndex:0]])
+        if (key.length == 1 && [self dispatchButton:nil key:[key characterAtIndex:0] repeated:e.isARepeat])
             return;
     }
     if (!photo || !e.charactersIgnoringModifiers.length)
@@ -1845,20 +1837,25 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     if (k >= NSUpArrowFunctionKey && k <= NSRightArrowFunctionKey) {
         const bloodshot_Direction arrows[] = {bloodshot_Direction_Up, bloodshot_Direction_Down,
                                                bloodshot_Direction_Left, bloodshot_Direction_Right};
-        bloodshot_Direction direction = arrows[k - NSUpArrowFunctionKey];
-        if (tool == Spacing) {
-            if (!e.isARepeat) {
-                axis = bs_lock(axis, direction);
-                [self probe:self.rulerPixel flip:NO];
-                [self showRulerAxis];
-            }
+        bloodshot_ArrowKey key = {.direction = arrows[k - NSUpArrowFunctionKey],
+                                  .shift = (e.modifierFlags & NSEventModifierFlagShift) != 0,
+                                  .repeated = e.isARepeat};
+        bloodshot_ArrowEdit edit = bs_arrow(&doc, tool, axis, &key);
+        switch (edit.command) {
+        case bloodshot_Navigation_SetAxis:
+            axis = edit.axis;
+            [self probe:self.rulerPixel flip:NO];
+            [self showModeHint];
             return;
-        }
-        if (tool == Move && !NSIsEmptyRect(self.source)) {
+        case bloodshot_Navigation_Nudge:
             [self checkpoint];
-            bs_nudge(&doc, direction, e.modifierFlags & NSEventModifierFlagShift);
+            doc.offset = edit.offset;
             [self message:nil];
             return;
+        case bloodshot_Navigation_Consume:
+            return;
+        case bloodshot_Navigation_Pass:
+            break;
         }
     }
     [super keyDown:e];
@@ -1988,28 +1985,28 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         [self message:@"Could not start the macOS screenshot tool."];
     }
 }
-- (NSBitmapImageRep *)sheet {
+- (NSBitmapImageRep *)renderSheet:(BOOL)comparison {
     if (!photo)
         return nil;
-    int w = doc.width, h = doc.height;
-    if (!doc.offset.x && !doc.offset.y)
-        return [self annotated];
-    // Keep both panels at source resolution so ruler values remain valid.
-    return bitmap(w, 2 * h + 76, ^{
-        fill(R(0, 0, w, 2 * h + 76), 0, 0x202024);
-        for (int i = 0; i < 2; i++) {
-            int y = i * (h + 38);
-            label(i ? @"Proposed" : @"Original", 12, y + 9, font(15), 0xffffff);
-            [self drawCapture:R(0, y + 38, w, h) moved:i == 1 handles:NO];
+    bloodshot_Sheet plan = bs_sheet(&doc, comparison);
+    if (!plan.count)
+        return nil;
+    return bitmap((int)plan.width, (int)plan.height, ^{
+        if (plan.count > 1)
+            fill(R(0, 0, plan.width, plan.height), 0, 0x202024);
+        for (size_t i = 0; i < plan.count; ++i) {
+            const bloodshot_Panel *panel = &plan.panels[i];
+            if (panel->title[0])
+                label(uiText(panel->title), panel->label.x, panel->label.y, font(15), 0xffffff);
+            [self drawCapture:nativeRect(panel->image) moved:panel->proposal handles:NO];
         }
     });
 }
+- (NSBitmapImageRep *)sheet {
+    return [self renderSheet:YES];
+}
 - (NSBitmapImageRep *)annotated {
-    if (!photo)
-        return nil;
-    return bitmap(doc.width, doc.height, ^{
-        [self drawCapture:R(0, 0, self->doc.width, self->doc.height) moved:YES handles:NO];
-    });
+    return [self renderSheet:NO];
 }
 - (NSData *)png {
     return [self.annotated representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
@@ -2054,18 +2051,15 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [previewPanel makeKeyAndOrderFront:nil];
 }
 - (NSPanel *)previewForImage:(NSBitmapImageRep *)rep {
-    CGFloat zoom = MIN(1, 830. / rep.pixelsWide);
-    CGFloat topInset = 36, bottomInset = 10;
-    CGFloat height = MAX(240, MIN(700, ceil(zoom * rep.pixelsHigh) + topInset + bottomInset));
-    NSPanel *p = [[NSPanel alloc] initWithContentRect:R(0, 0, 850, height)
+    bloodshot_Preview layout = bs_preview(rep.pixelsWide, rep.pixelsHigh);
+    NSPanel *p = [[NSPanel alloc] initWithContentRect:nativeRect(layout.window)
                                             styleMask:baseWindowStyle | NSWindowStyleMaskResizable
                                               backing:NSBackingStoreBuffered
                                                 defer:NO];
     styleWindow(p, @"Preview");
     p.releasedWhenClosed = NO;
     p.contentMinSize = NSMakeSize(400, 240);
-    NSScrollView *scroll =
-        [[NSScrollView alloc] initWithFrame:R(10, bottomInset, 830, height - topInset - bottomInset)];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:nativeRect(layout.viewport)];
     scroll.drawsBackground = NO;
     scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     scroll.autohidesScrollers = YES;
@@ -2076,13 +2070,13 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     scroll.documentView = image;
     [p.contentView addSubview:scroll];
     scroll.allowsMagnification = YES;
-    scroll.minMagnification = MIN(.1, zoom * .9);
+    scroll.minMagnification = layout.minimum;
     scroll.maxMagnification = 3;
     // Fit before measuring the space taken by a non-overlay vertical scroller.
-    scroll.magnification = zoom;
+    scroll.magnification = layout.zoom;
     [scroll tile];
-    if (zoom * rep.pixelsHigh > NSHeight(scroll.frame))
-        scroll.magnification = MIN(zoom, scroll.contentSize.width / rep.pixelsWide);
+    if (layout.zoom * rep.pixelsHigh > NSHeight(scroll.frame))
+        scroll.magnification = MIN(layout.zoom, scroll.contentSize.width / rep.pixelsWide);
     [image scrollPoint:P(0, rep.pixelsHigh)];
     return p;
 }
@@ -2151,9 +2145,9 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                       @"row %d differs in %@", y, space);
         }
         for (int x = 0; x < 73; ++x) {
-            NSBitmapImageRep *column = [lines columnAt:x];
+            PixelColumn column = [lines columnAt:x];
             for (int y = 0; y < 41; ++y)
-                NSCAssert(!memcmp(column.bitmapData + y * column.bytesPerRow,
+                NSCAssert(!memcmp(column.bytes + y * column.stride,
                                   reference.bitmapData + y * reference.bytesPerRow + x * 4, 4),
                           @"column %d row %d differs in %@", x, y, space);
         }
@@ -2711,8 +2705,9 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
 - (void)displayLoginStatus:(SMAppServiceStatus)status {
     BOOL approval = status == SMAppServiceStatusRequiresApproval;
     BOOL enabled = status == SMAppServiceStatusEnabled;
-    bloodshot_LoginView view =
-        bs_login(enabled, approval, [NSUserDefaults.standardUserDefaults boolForKey:dismissedLoginKey]);
+    bloodshot_Login state = approval ? bloodshot_Login_Review
+                                     : enabled ? bloodshot_Login_Enabled : bloodshot_Login_Off;
+    bloodshot_LoginView view = bs_login(state, [NSUserDefaults.standardUserDefaults boolForKey:dismissedLoginKey]);
     trayLogin.state = loginSwitch.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
     trayLogin.title = uiText(view.title);
     loginSwitch.hidden = approval;
@@ -2781,9 +2776,9 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     }
 }
 - (BOOL)prepareCaptureWithAccess:(BOOL)allowed request:(BOOL (^)(void))request {
-    bloodshot_CaptureDecision decision = bs_authorize(&consent, allowed, false);
+    bloodshot_CaptureDecision decision = bs_authorize(&consent, allowed, bloodshot_AccessEvent_Check);
     if (decision == bloodshot_CaptureDecision_Request)
-        decision = bs_authorize(&consent, request(), true);
+        decision = bs_authorize(&consent, request(), bloodshot_AccessEvent_Response);
     if (decision == bloodshot_CaptureDecision_Guide)
         [self showAccessGuide];
     if (decision != bloodshot_CaptureDecision_Capture)

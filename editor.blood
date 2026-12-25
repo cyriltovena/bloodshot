@@ -41,17 +41,39 @@ fn translate(mut doc: Document, dx: f64, dy: f64, lock: bool) {
 @repr(u32) @derive(Copy, Eq)
 pub enum Direction { Up, Down, Left, Right }
 
-@export("bs_nudge")
-pub fn nudge(mut doc: Document, direction: Direction, shift: bool) {
-    let step = if shift { 10.0 } else { 1.0 }
-    let delta = match direction {
+@repr(u32) @derive(Copy, Eq)
+pub enum Navigation { Pass, Consume, SetAxis, Nudge }
+
+@repr(C) @derive(Copy)
+pub struct ArrowEdit {
+    command: Navigation = .Pass
+    axis: Axis = .Auto
+    offset: Point = Point {}
+}
+
+@repr(C) @derive(Copy)
+pub struct ArrowKey { direction: Direction, shift: bool = false, repeated: bool = false }
+
+// Return the proposed offset so AppKit can checkpoint the original document
+// before applying it. Held arrow keys repeat nudges but never toggle a lock.
+@export("bs_arrow")
+pub fn arrow(doc: Document, tool: Tool, axis: Axis, key: ArrowKey) -> ArrowEdit {
+    if tool == .Spacing {
+        if key.repeated { return ArrowEdit { command: .Consume } }
+        return ArrowEdit { command: .SetAxis, axis: axis_key(axis, key.direction) }
+    }
+    if tool != .Move || doc.source.w <= 0.0 || doc.source.h <= 0.0 { return ArrowEdit {} }
+    let next = doc
+    let step = if key.shift { 10.0 } else { 1.0 }
+    let delta = match key.direction {
         .Up => Point { y: -step }
         .Down => Point { y: step }
         .Left => Point { x: -step }
         .Right => Point { x: step }
     }
     let prev = doc.offset
-    translate(mut doc, prev.x + delta.x, prev.y + delta.y, false)
+    translate(mut next, prev.x + delta.x, prev.y + delta.y, false)
+    ArrowEdit { command: .Nudge, offset: next.offset }
 }
 
 @export("bs_offset")
@@ -83,4 +105,15 @@ test "translate stays inside capture, lock follows dominant direction" {
     assert doc.source.x == 5.0 && doc.source.y == 10.0 && doc.source.w == 70.0 && doc.source.h == 50.0
     translate(mut doc, 0.0, 0.0, false)
     assert doc.offset.x == 0.0 && doc.offset.y == 0.0
+}
+
+test "held arrow keys repeat nudges but never alternate a ruler lock" {
+    let doc = Document { width: 200, height: 100, source: Bounds { x: 10.0, y: 7.0, w: 60.0, h: 40.0 } }
+    let r = arrow(doc, .Move, .Auto, ArrowKey { direction: .Right, shift: true, repeated: true })
+    assert r.command == .Nudge && r.offset.x == 10.0 && doc.offset.x == 0.0
+    assert arrow(doc, .Move, .Auto, ArrowKey { direction: .Up, shift: true }).offset.y == -7.0
+    assert arrow(doc, .Pin, .Auto, ArrowKey { direction: .Right }).command == .Pass
+    assert arrow(doc, .Spacing, .Horizontal, ArrowKey { direction: .Left, repeated: true }).command == .Consume
+    assert arrow(doc, .Spacing, .Horizontal, ArrowKey { direction: .Left }).axis == .Auto
+    assert arrow(doc, .Spacing, .Horizontal, ArrowKey { direction: .Down }).axis == .Vertical
 }

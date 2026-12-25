@@ -128,7 +128,8 @@ static void eye(BOOL small, CGFloat phase) {
                                           radius:202
                                       startAngle:part->first_angle
                                         endAngle:part->last_angle];
-        [blade lineToPoint:nativePoint(part->end)];
+        // Each blade ends at the next blade's starting point.
+        [blade lineToPoint:nativePoint(pose.blades[(i + 1) % 6].start)];
         [blade closePath];
         [[[NSGradient alloc] initWithStartingColor:color(0xff7960)
                                        endingColor:color(0xc40028)] drawInBezierPath:blade

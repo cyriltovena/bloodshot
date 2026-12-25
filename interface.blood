@@ -19,7 +19,7 @@ pub struct Model {
 
 @repr(u32) @derive(Copy, Eq)
 pub enum Part {
-    None, Caption, Rule
+    None, Consume, Caption, Rule
     WelcomeTitle, CaptureChoice, Open, Paste, Settings, LoginOffer, LoginIcon, EnableLogin, Dismiss
     SidebarTitle, SelectTool, FlipRuler, Capture, CaptureMenu, OpenIcon, PasteIcon, Undo, Preview, Save
     Target, Units, ResetMove, Alignment, TogglePinStyle, Backdrop, Canvas, Hint, Copy

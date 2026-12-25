@@ -8,7 +8,7 @@ pub struct Pair { x: f32 = 0.0, y: f32 = 0.0 }
 @repr(C) @derive(Copy)
 pub struct Quad { x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0, w: f32 = 0.0 }
 
-@repr(C) @derive(Copy)
+@repr(C)
 pub struct FlowScene {
     size: Pair = Pair {}, pixel: Pair = Pair {}
     viewport: Quad = Quad {}, image: Quad = Quad {}

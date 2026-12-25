@@ -116,7 +116,7 @@ priv fn same_view(a: Element, b: Element) -> bool {
 
 // Both masks refer to the caller's 64-slot frame buffers. A control that
 // moved in the list can keep its native view and first responder by id.
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct Changes { count: u64, update: u64 = 0, hide: u64 = 0 }
 
 priv fn changes(before: [Element], after: [Element]) -> Changes {
@@ -146,12 +146,15 @@ pub fn render(model: Model, previous: [Element], mut out: [Element]) -> Changes 
 
 // Use only actions from the displayed scene. AppKit updates the frame before
 // dispatch, so a hidden control cannot fire after a layout change.
-fn dispatch(mut model: Model, peers: [Element], id: u64, key: u32) -> Action {
+fn dispatch(mut model: Model, peers: [Element], id: u64, key: u32, repeated: bool) -> Action {
     for peer in peers {
         if !peer.clickable || peer.disabled { continue }
         let action = if key != 0 && key == peer.key { peer.shortcut }
             else if key == 0 && id == peer.id { peer.action }
             else { continue }
+        if repeated && (action.part == .FlipRuler || action.part == .TogglePinStyle) {
+            return Action { part: .Consume }
+        }
         apply(mut model, action)
         return action
     }
@@ -159,8 +162,8 @@ fn dispatch(mut model: Model, peers: [Element], id: u64, key: u32) -> Action {
 }
 
 @export("bs_route")
-pub fn activate(mut model: Model, peers: [Element], id: u64, key: u32) -> Action {
-    dispatch(mut model, peers, id, key)
+pub fn activate(mut model: Model, peers: [Element], id: u64, key: u32, repeated: bool) -> Action {
+    dispatch(mut model, peers, id, key, repeated)
 }
 
 priv fn elements() -> Vec<Element> {
@@ -172,7 +175,7 @@ priv fn elements() -> Vec<Element> {
 priv fn route(mut model: Model, id: u64, key: u32) -> Action {
     let peers = elements()
     let n = frame(model, mut peers)
-    dispatch(mut model, peers[0..n], id, key)
+    dispatch(mut model, peers[0..n], id, key, false)
 }
 
 test "native peers get their editor messages and geometry from the scene" {
@@ -319,8 +322,9 @@ test "scene changes preserve the focused peer and hide only departed controls" {
     for i in 0..count {
         if current[i].action.part == .Alignment { assert (delta.update & (1u64 << i)) != 0 }
     }
-    assert dispatch(mut m, current[0..count], 0, 'p').part == .None
-    assert dispatch(mut m, old[0..n], 0, 'p').part == .TogglePinStyle
+    assert dispatch(mut m, current[0..count], 0, 'p', false).part == .None
+    assert dispatch(mut m, old[0..n], 0, 'p', true).part == .Consume && !m.dot_pins
+    assert dispatch(mut m, old[0..n], 0, 'p', false).part == .TogglePinStyle
 }
 
 test "access guide keeps the draggable app card clear of its actions" {

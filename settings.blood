@@ -90,10 +90,14 @@ pub struct LoginView {
     hint: [u8; 80] = [0; 80]
 }
 
+@repr(u32) @derive(Copy, Eq)
+pub enum Login { Off, Enabled, Review }
+
 @export("bs_login")
-pub fn login_view(enabled: bool, review: bool, dismissed: bool) -> LoginView {
+pub fn login_view(state: Login, dismissed: bool) -> LoginView {
+    let review = state == .Review
     // macOS may report NotFound until it creates a login item record.
-    let view = LoginView { offer: !enabled && !review && !dismissed }
+    let view = LoginView { offer: state == .Off && !dismissed }
     c_text(mut view.title, if review { "Review Login Items…" } else { "Open at Login" })
     c_text(mut view.hint, if review {
         "Allow Bloodshot in System Settings → Login Items."
@@ -136,9 +140,9 @@ pub fn motion(options: MotionOptions) -> Motion {
 }
 
 test "login approval and dismissal suppress the login offer" {
-    assert login_view(false, false, false).offer
-    assert !login_view(true, false, false).offer && !login_view(false, true, false).offer
-    assert !login_view(false, false, true).offer
+    assert login_view(.Off, false).offer
+    assert !login_view(.Enabled, false).offer && !login_view(.Review, false).offer
+    assert !login_view(.Off, true).offer
 }
 
 test "Reduce Motion stops every effect and preserves speed and selection" {

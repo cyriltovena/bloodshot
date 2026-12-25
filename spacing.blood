@@ -12,14 +12,16 @@ priv fn similar(data: [u8], a: i64, b: i64) -> bool {
 
 // A row and a column have the same search algorithm. AppKit can pad each
 // row of a one-pixel-wide column, so the step comes from its bitmap.
-priv fn span(data: [u8], step: i64, size: i64, index: i64, mut edges: [i64]) -> bool {
+priv fn span(data: [u8], step: i64, size: i64, index: i64, limit: i64, mut edges: [i64]) -> bool {
     if index < 0 || index >= size || size > 100000 || step < 4 || step > 1000000 { return false }
     if (size - 1) * step + 4 > data.len().to_i64() || edges.len() < 2 { return false }
     let base = index * step
     let l = index
     let r = index + 1
-    while l > 0 && similar(data, base, (l-1)*step) { l -= 1 }
-    while r < size && similar(data, base, r*step) { r += 1 }
+    let first = std.num.max(0, r - limit)
+    while l > first && similar(data, base, (l-1)*step) { l -= 1 }
+    let last = std.num.min(size, l + limit)
+    while r < last && similar(data, base, r*step) { r += 1 }
     edges[0] = l
     edges[1] = r
     true
@@ -55,7 +57,7 @@ fn axis(bounds: [i64], ruler: Ruler) -> Axis {
     if vertical != ruler.flip { .Vertical } else { .Horizontal }
 }
 
-@repr(C) @derive(Copy)
+@repr(C)
 pub struct Probe {
     axis: Axis
     row: bool = false, column: bool = false
@@ -106,13 +108,18 @@ pub fn probe(doc: Document, gesture: Gesture, p: Point, lock: Axis, flip: bool, 
 pub fn scan(mut result: Probe, doc: Document, row: [u8], column: [u8], stride: i64) {
     let edges: [i64; 4] = [0; 4]
     let p = result.mark.a
-    if result.row && !span(row, 4, doc.width, p.x.to_i64(), mut edges[0..2]) { return }
-    if result.column && !span(column, stride, doc.height, p.y.to_i64(), mut edges[2..4]) { return }
+    if result.row && !span(row, 4, doc.width, p.x.to_i64(), doc.width, mut edges[0..2]) { return }
+    if result.column {
+        // A bounded horizontal gap wins ties. Once the vertical span reaches
+        // that length it cannot win. A flip still needs the entire other span.
+        let bounded = edges[0] > 0 && edges[1] < doc.width
+        let limit = if result.axis == .Auto && bounded && !result.flip { edges[1] - edges[0] } else { doc.height }
+        if !span(column, stride, doc.height, p.y.to_i64(), limit, mut edges[2..4]) { return }
+    }
     finish_ruler(mut result, edges, doc, false)
 }
 
-@export("bs_lock")
-pub fn axis_key(current: Axis, key: Direction) -> Axis {
+fn axis_key(current: Axis, key: Direction) -> Axis {
     let choice: Axis = match key { .Up | .Down => .Vertical, .Left | .Right => .Horizontal }
     if current == choice { .Auto } else { choice }
 }
@@ -126,15 +133,15 @@ test "gap counts the background only, tolerates noise and respects row stride" {
         }
     }
     let edges: Vec<i64> = [0,0,0,0]
-    assert span(bytes[56..84], 4, 6, 3, mut edges[0..2])
-    assert span(bytes[12..140], 28, 5, 2, mut edges[2..4])
+    assert span(bytes[56..84], 4, 6, 3, 6, mut edges[0..2])
+    assert span(bytes[12..140], 28, 5, 2, 5, mut edges[2..4])
     assert edges[0] == 2 && edges[1] == 4 && edges[2] == 1 && edges[3] == 4
     let ruler = Ruler { width: 6, height: 5 }
     assert axis(edges, ruler) == .Horizontal
     ruler.flip = true
     assert axis(edges, ruler) == .Vertical
-    assert span(bytes[84..112], 4, 6, 0, mut edges[0..2])
-    assert span(bytes, 28, 5, 3, mut edges[2..4])
+    assert span(bytes[84..112], 4, 6, 0, 6, mut edges[0..2])
+    assert span(bytes, 28, 5, 3, 5, mut edges[2..4])
     ruler.flip = false
     assert axis(edges, ruler) == .Vertical
     assert edges[0] == 0 && edges[1] == 1
@@ -164,7 +171,7 @@ test "S reverses the live axis and holds it across clicks and drags" {
 test "probing requests pixels only for an automatic gap and rejects truncated rows" {
     let d = Document { width: 64, height: 36 }
     let p = Point { x: 10.0, y: 8.0 }
-    let g = begin(d, .Spacing, p, false, false, 1.0)
+    let g = begin(d, .Spacing, p, Click {})
     let empty: Vec<u8> = []
     let missing = probe(d, g, p, .Auto, false, 0.0)
     assert missing.row && missing.column && !missing.visible
@@ -179,7 +186,7 @@ test "probing requests pixels only for an automatic gap and rejects truncated ro
 test "a locked ruler needs only one scan line and flips at the pinned origin" {
     let d = Document { width: 4, height: 3 }
     let p = Point { x: 1.0, y: 1.0 }
-    let g = begin(d, .Spacing, p, false, false, 1.0)
+    let g = begin(d, .Spacing, p, Click {})
     let line: [u8; 16] = [80; 16]
     let empty: Vec<u8> = []
     let r = probe(d, g, Point { x: 2.0, y: 2.0 }, .Vertical, true, 6.0)
@@ -190,4 +197,32 @@ test "a locked ruler needs only one scan line and flips at the pinned origin" {
     assert !r.row && r.column
     scan(mut r, d, empty, line, 4)
     assert r.visible && r.mark.b.x == 1.0 && r.mark.b.y == 3.0
+}
+
+test "an early exit gives the same gap as two full scans, including flips and edge ties" {
+    let doc = Document { width: 9, height: 9 }
+    let p = Point { x: 4.0, y: 4.0 }
+    for l in 0..5 {
+        for r in 5..10 {
+            let row: [u8; 36] = [255; 36]
+            for i in l..r { row[i*4] = 0 }
+            for t in 0..5 {
+                for b in 5..10 {
+                    let col: [u8; 36] = [255; 36]
+                    for i in t..b { col[i*4] = 0 }
+                    let bounds: [i64; 4] = [l.to_i64(), r.to_i64(), t.to_i64(), b.to_i64()]
+                    for flip in [false, true] {
+                        let result = probe(doc, Gesture {}, p, .Auto, flip, 0.0)
+                        scan(mut result, doc, row, col, 4)
+                        assert result.visible
+                        if vertical_gap(bounds, 9, 9) != flip {
+                            assert result.mark.a.y == t.to_f64() && result.mark.b.y == b.to_f64()
+                        } else {
+                            assert result.mark.a.x == l.to_f64() && result.mark.b.x == r.to_f64()
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
