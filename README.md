@@ -183,15 +183,15 @@ The README shows the native editor and an exported image from the synthetic [Lee
 
 `make release` tests the app on the build Mac. It checks both architectures, deployment targets, signatures and the extracted bundle. It writes the archive and SHA-256 checksum to `dist/`. To test the extracted app on either architecture, run `Bloodshot.app/Contents/MacOS/Bloodshot --smoke` from its parent directory.
 
-Keep the Homebrew tarball free of Sparkle and the Transfusion plug-in. For direct updates, follow [Transfusion’s packaging guide](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.6#release-automation-for-direct-apps) on a separate copy. Sign the nested components and app, notarize the app, then create the signed ZIP and appcast. Keep the private key outside the repository.
+Keep the Homebrew tarball free of Sparkle and the Transfusion plug-in. For direct updates, follow [Transfusion’s packaging guide](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.8#release-automation-for-direct-apps) on a separate copy. Sign the nested components and app, notarize the app, then create the signed ZIP and appcast. Keep the private key outside the repository.
 
 </details>
 
 ## Update or uninstall
 
-**In the next version.** Choose **Check for Updates…** from the Bloodshot menu or the menu bar. [Transfusion](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.6) checks GitHub for the latest stable release. The window shows the notes as plain text. Close the window to cancel a check. No screenshots, annotations or clipboard data leave your Mac during the check.
+Choose **Check for Updates…** from the Bloodshot menu or the menu bar. [Transfusion](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.8) checks GitHub for the latest stable release. The window shows the notes as plain text. Close the window to cancel a check. No screenshots, annotations or clipboard data leave your Mac during the check.
 
-**Install Update** uses Homebrew for a verified cask or formula with a matching update. Direct updates require a separate build with Sparkle. If the install is pinned, unverified or unsupported, **View Release** opens the release on GitHub.
+**Install Update** uses Homebrew for a verified cask or formula with a matching update. Direct updates require a separate build with Sparkle. If the install is pinned, unverified or unsupported, **View Release** opens the release on GitHub. Bloodshot never changes your Homebrew trust settings.
 
 **Install Updates Automatically** is off by default. Turn it on in Settings or the update window for checks at launch and daily while Bloodshot runs. Eligible installs wait until Bloodshot is idle. Turn it off to stop future automatic updates. An install already in progress will finish.
 

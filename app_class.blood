@@ -4,6 +4,7 @@ extern service AppMethods {
     @c_symbol("bs_app_launch") fn app_launch() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
     @c_symbol("bs_keep_running") fn keep_running() -> std.ffi.CFn<fn(Receiver, Selector, Receiver) -> bool>
     @c_symbol("bs_app_terminate") fn app_terminate() -> std.ffi.CFn<fn(Receiver, Selector, Receiver) -> u64>
+    @c_symbol("bs_app_will_terminate") fn app_will_terminate() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
     @c_symbol("bs_app_reopen") fn app_reopen() -> std.ffi.CFn<fn(Receiver, Selector, Receiver, bool) -> bool>
     @c_symbol("bs_app_active") fn app_active() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
     @c_symbol("bs_window_field_editor") fn window_field_editor() -> std.ffi.CFn<fn(Receiver, Selector, NativeWindow, u64) -> Option<NativeView>>
@@ -49,6 +50,7 @@ pub fn register_app() {
         implement(cls, c"applicationDidFinishLaunching:", AppMethods.app_launch(), c"v@:@")
         implement(cls, c"applicationShouldTerminateAfterLastWindowClosed:", AppMethods.keep_running(), if intel { c"c@:@" } else { c"B@:@" })
         implement(cls, c"applicationShouldTerminate:", AppMethods.app_terminate(), c"Q@:@")
+        implement(cls, c"applicationWillTerminate:", AppMethods.app_will_terminate(), c"v@:@")
         implement(cls, c"applicationShouldHandleReopen:hasVisibleWindows:", AppMethods.app_reopen(), if intel { c"c@:@c" } else { c"B@:@B" })
         implement(cls, c"applicationDidBecomeActive:", AppMethods.app_active(), c"v@:@")
         implement(cls, c"windowWillReturnFieldEditor:toObject:", AppMethods.window_field_editor(), c"@@:@@")

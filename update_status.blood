@@ -13,10 +13,19 @@ struct UpdateText {
     checking: bool = false
 }
 
-fn update_failure(error: transfusion.Error, http: u64) -> str {
+fn update_failure(error: transfusion.Error, snapshot: transfusion.Snapshot) -> str {
+    let http = snapshot.http_status
     match error {
         .Network => "Check your internet connection and try again."
-        .RateLimit => "GitHub reached its request limit. Try again later."
+        .RateLimit => {
+            let .Some(seconds) = snapshot.retry_after_seconds else {
+                return "GitHub reached its request limit. Try again later."
+            }
+            let delay = if seconds < 60 { "$seconds s" }
+                else if seconds % 3600 == 0 { "${seconds / 3600} h" }
+                else { "${(seconds + 59) / 60} min" }
+            "GitHub reached its request limit. Try again in $delay."
+        }
         .Http => "GitHub returned HTTP $http. Try again later."
         .Response => "GitHub returned invalid release data."
         .Configuration => "The app cannot read its update configuration."
@@ -58,7 +67,8 @@ fn update_text(snapshot: transfusion.Snapshot, busy: bool) -> UpdateText {
                 .ShowRelease => {
                     v.detail = match snapshot.installation {
                         .Homebrew(.Pinned) => "Homebrew has pinned this version."
-                        .Homebrew(_) => "Homebrew does not offer this version yet."
+                        .Homebrew(.InspectionFailed) => "Homebrew could not verify this installation."
+                        .Homebrew(.Unavailable) => "Homebrew does not offer this version yet."
                         _ => "View the release to update this copy manually."
                     }
                 }
@@ -92,7 +102,7 @@ fn update_text(snapshot: transfusion.Snapshot, busy: bool) -> UpdateText {
         }
         .Failed(error) => {
             v.title = if v.url.is_some() { "Could not finish the update" } else { "Could not check for updates" }
-            let message = update_failure(error, snapshot.http_status)
+            let message = update_failure(error, snapshot)
             if v.notes.is_empty() { v.notes = message.clone() } else { v.detail = message.clone() }
         }
     }

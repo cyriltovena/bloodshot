@@ -21,7 +21,7 @@ struct UpdateState {
     updater: Option<transfusion.Updater> = .None
     status: transfusion.Status = .Idle
     showing: bool = false
-    background: bool = false
+    pending_quit: Option<transfusion.QuitRequest> = .None
 }
 
 // A manual check may show the changelog with an unsaved shot, but must
@@ -79,9 +79,21 @@ priv fn show_update_result(owner: Receiver, snapshot: transfusion.Snapshot, poli
     set_update_timer(owner, next_update_poll(snapshot, policy, state.showing))
 }
 
-// Only an explicit Restart button can authorize a handoff. The return value
-// belongs to Transfusion. True asks AppKit to quit for the Homebrew helper.
-// A direct install requests its own quit and can still be vetoed by the app.
+// Consume the request once. A later, unrelated Quit must never relaunch the app.
+fn take_update_quit(owner: Receiver) -> Option<transfusion.QuitRequest> needs { Cocoa, std.Unsafe } {
+    let field = slot<UpdateState>(owner.raw, c"_updateState")
+    let state = field.read()
+    let .Some(request) = state.pending_quit else { return .None }
+    state.pending_quit = .None
+    field.write(state)
+    .Some(request)
+}
+
+fn cancel_update_quit(owner: Receiver) needs { Cocoa, std.Unsafe, transfusion.Native } {
+    if take_update_quit(owner) is .Some(request) { let _ = request.finish(false) }
+}
+
+// Only Homebrew asks the host to initiate a normal, cancellable quit.
 fn advance_update(owner: Receiver, event: UpdateEvent, policy: transfusion.Policy) -> bool
     needs { Cocoa, Controls, Graphics, Guide, TextKit, ReleaseNotes, Responders, Menus,
             Events, Permission, transfusion.Native, std.Unsafe } {
@@ -110,29 +122,29 @@ fn advance_update(owner: Receiver, event: UpdateEvent, policy: transfusion.Polic
                 display_update(owner, UpdateText { title: "Could not start the check", notes: "Try again later." })
                 return false
             }
-            state.background = false
         }
     }
-    if event == .Close { state.showing = false }
-    if state.status is .Checking && (event == .Close ||
-        (event == .Preference && !policy.automatic && state.background)) {
-        let _ = updater.cancel()
+    if event == .Close {
+        state.showing = false
+        if state.status is .Checking { let _ = updater.cancel() }
     }
     field.write(state)
     let snapshot = updater.poll(policy)
-    if snapshot.status is .Checking && !(state.status is .Checking) && event != .Open {
-        state.background = true
-        field.write(state)
-    }
     let quit = false
     if event == .Install && state.status is .Available && install_ready(snapshot) && !busy {
         let _ = updater.install(busy)
         snapshot = updater.poll(policy)
     }
-    if event == .Restart && state.status is .RestartRequired && snapshot.status is .RestartRequired && !busy {
-        state.status = .Restarting
-        field.write(state)
-        quit = updater.restart(busy)
+    if event == .Restart && state.status is .RestartRequired && snapshot.status is .RestartRequired {
+        match updater.restart(busy) {
+            .Homebrew(request) => {
+                state.pending_quit = .Some(request)
+                field.write(state)
+                quit = true
+            }
+            // Sparkle sends its own quit. The next snapshot describes any failure.
+            .Sparkle | .Vetoed | .NotReady | .Failed(_) => ()
+        }
         snapshot = updater.poll(policy)
     }
     show_update_result(owner, snapshot, policy)
@@ -144,8 +156,11 @@ pub fn update_event(owner: Receiver, event: UpdateEvent) {
     provide { Cocoa, Preferences, Controls, Graphics, Guide, TextKit, ReleaseNotes, Responders, Menus,
               Events, Permission, Application, transfusion.Native, std.Unsafe } {
         let policy = transfusion.Policy { automatic: automatic_updates(), busy: update_busy(owner) }
-        if advance_update(owner, event, policy) && !update_busy(owner) {
-            Application.quit(application(), 0)
+        if advance_update(owner, event, policy) {
+            if !update_busy(owner) { Application.quit(application(), 0) }
+            // This delegate never defers termination. A return without the
+            // final notification means that AppKit or the host vetoed it.
+            cancel_update_quit(owner)
         }
     }
 }
