@@ -1,10 +1,21 @@
 namespace bloodshot
 
+const UPDATE_HINT: str = "Daily checks. You choose when to restart."
+
+fn update_switch(owner: Receiver, label: NativeString) -> NativeView needs { Controls, Menus, Graphics, Preferences } {
+    let control = Controls.temporary(Controls.create(Controls.switches()))
+    Controls.name(control, label)
+    Controls.target(control, owner)
+    Controls.action(control, Menus.selector(c"toggleAutomaticUpdates:"))
+    Controls.state(control, if automatic_updates() { 1 } else { 0 })
+    control
+}
+
 // AppKit owns the controls for the lifetime of the panel.
 @derive(Copy)
 struct UpdateControls {
-    title: NativeView, notes: NativeView
-    release: NativeView, retry: NativeView, close: NativeView
+    title: NativeView, notes: NativeView, detail: NativeView
+    release: NativeView, action: NativeView, close: NativeView, automatic: NativeView
 }
 
 extern service ReleaseNotes {
@@ -20,9 +31,9 @@ extern service ReleaseNotes {
 @export("bs_updates_window")
 pub fn updates_window(owner: Receiver, version: NativeString) -> NativeWindow {
     provide { Cocoa, Panels, Windows, Files, Responders, Frames, Controls, Graphics, Layers,
-              ReleaseNotes, TextKit, Menus, std.Unsafe } {
+              ReleaseNotes, TextKit, Menus, Preferences, std.Unsafe } {
         if app_window(owner, c"bsUpdates") is .Some(panel) { return panel }
-        let h = 378.0
+        let h = 458.0
         let panel = new_window(c"NSPanel", Bounds { w: 448.0, h }, PANEL_STYLE)
         window_style(panel, .Updates)
         Files.delegate(panel, owner)
@@ -51,40 +62,70 @@ pub fn updates_window(owner: Receiver, version: NativeString) -> NativeWindow {
         Controls.background(scroll, false)
         Controls.background(notes, false)
 
+        let detail = field(native_label(""), 12.0, false)
+        Controls.ink(detail, rgb(0xffadb6))
+        panel_place(parent, detail, rect(20.0, 320.0, 408.0, 19.0), h)
+        let label = native_label("Install updates automatically")
+        let preference = field(label, 13.0, false)
+        Controls.font(preference, Controls.bold(Controls.fonts(), 13.0))
+        panel_place(parent, preference, rect(20.0, 351.0, 350.0, 19.0), h)
+        let hint = field(native_label(UPDATE_HINT), 12.0, false)
+        Controls.ink(hint, Graphics.secondary(Graphics.colors()))
+        panel_place(parent, hint, rect(20.0, 373.0, 408.0, 19.0), h)
+        let automatic = update_switch(owner, label)
+        panel_place(parent, automatic, rect(383.0, 345.0, 46.0, 26.0), h)
+
         let release = panel_button(native_label("View Release"), owner, c"viewRelease:")
-        let retry = panel_button(native_label("Check Again"), owner, c"checkForUpdates:")
+        let action = panel_button(native_label("Check Again"), owner, c"checkForUpdates:")
         let close = panel_button(native_label("Close"), owner, c"closeUpdates:")
-        Controls.bezel(release, rgb(0xd81735))
         Controls.key(close, native_label("\u{1b}"))
-        panel_place(parent, release, rect(14.0, 326.0, 122.0, 34.0), h)
-        panel_place(parent, retry, rect(209.0, 326.0, 118.0, 34.0), h)
-        panel_place(parent, close, rect(336.0, 326.0, 98.0, 34.0), h)
-        slot<UpdateControls>(owner.raw, c"_updates").write(UpdateControls { title, notes, release, retry, close })
+        panel_place(parent, release, rect(14.0, 404.0, 122.0, 34.0), h)
+        panel_place(parent, action, rect(183.0, 404.0, 147.0, 34.0), h)
+        panel_place(parent, close, rect(335.0, 404.0, 99.0, 34.0), h)
+        slot<UpdateControls>(owner.raw, c"_updates").write(UpdateControls { title, notes, detail, release, action, close, automatic })
         keep_object(owner.raw, c"bsUpdates", panel.raw)
         Frames.center(panel)
         panel
     }
 }
 
-fn display_update(owner: Receiver, text: UpdateText, pending: bool)
-    needs { Cocoa, Controls, Graphics, Guide, TextKit, ReleaseNotes, std.Unsafe } {
+fn display_update(owner: Receiver, text: UpdateText)
+    needs { Cocoa, Controls, Graphics, Guide, TextKit, ReleaseNotes, Responders, Menus, std.Unsafe } {
     let v = slot<UpdateControls>(owner.raw, c"_updates").read()
     Controls.value(v.title, native_label(text.title))
-    TextKit.text(v.notes, native_label(text.notes))
-    ReleaseNotes.reveal(v.notes, CharacterRange { location: 0, length: 0 })
+    Controls.value(v.detail, native_label(text.detail))
+    // Keep the user's selection and scroll position across progress reports.
+    let notes = native_label(text.notes)
+    if !TextKit.equal(Responders.text(v.notes), notes) {
+        TextKit.text(v.notes, notes)
+        ReleaseNotes.reveal(v.notes, CharacterRange { location: 0, length: 0 })
+    }
     let link = match text.url {
         .Some(url) => Guide.url(Guide.urls(), native_label(url)).raw
         .None => 0
     }
     keep_object(owner.raw, c"bsReleaseURL", link)
     Controls.hide(v.release, link == 0)
-    Controls.hide(v.retry, pending)
-    Controls.title(v.close, native_label(if pending { "Cancel" } else { "Close" }))
-}
-
-fn defer_updates(owner: Receiver) needs { Cocoa, Controls, Graphics, Guide, TextKit, ReleaseNotes, std.Unsafe } {
-    display_update(owner, UpdateText {
-        title: "Finish your shot first"
-        notes: "Complete the capture, then copy or save your edits. Choose Check Again when you are ready."
-    }, false)
+    Controls.hide(v.action, text.button == .None)
+    Controls.enable(v.action, text.enabled && text.button != .None)
+    let offer = text.button == .Install || text.button == .Restart
+    let accent = rgb(0xd81735)
+    let neutral = rgb(0x513039)
+    Controls.bezel(v.action, if offer || link == 0 { accent } else { neutral })
+    Controls.bezel(v.release, if offer { neutral } else { accent })
+    match text.button {
+        .Install => {
+            Controls.title(v.action, native_label("Install Update"))
+            Controls.action(v.action, Menus.selector(c"installUpdate:"))
+        }
+        .Restart => {
+            Controls.title(v.action, native_label("Restart Bloodshot"))
+            Controls.action(v.action, Menus.selector(c"restartForUpdate:"))
+        }
+        .Retry | .None => {
+            Controls.title(v.action, native_label("Check Again"))
+            Controls.action(v.action, Menus.selector(c"checkForUpdates:"))
+        }
+    }
+    Controls.title(v.close, native_label(if text.checking { "Cancel" } else { "Close" }))
 }

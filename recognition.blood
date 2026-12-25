@@ -17,7 +17,6 @@ extern service Vision {
     @objc("string") fn text(candidate: Receiver) -> NativeString
     @objc("addObject:") fn add(lines: Receiver, text: NativeString)
     @objc("componentsJoinedByString:") fn join(lines: Receiver, separator: NativeString) -> NativeString
-    @objc("changeCount") fn change(board: Pasteboard) -> i64
     fn retain(image: Raster) -> Raster = "CGImageRetain"
     fn release(image: Raster) = "CGImageRelease"
     @c_symbol("bs_recognition_work") fn work() -> std.ffi.CFn<fn(Receiver) -> ()>
@@ -46,7 +45,7 @@ pub fn recognized_text(raster: Raster) -> Option<NativeString> {
 
 @export("bs_recognize")
 pub fn recognize(view: NativeView, image: Image) {
-    provide { Cocoa, Jobs, Vision, Samples, Graphics, std.Unsafe } {
+    provide { Cocoa, Jobs, Vision, Transfer, Samples, Graphics, std.Unsafe } {
         let .Some(board) = clipboard(view) else { return }
         let .Some(source) = Samples.image(image, 0, 0, 0) else { return }
         let s = session(view).read()
@@ -54,8 +53,9 @@ pub fn recognize(view: NativeView, image: Image) {
         session(view).write(s)
         let job = Cocoa.create(Cocoa.lookup(c"BSRecognitionTask"))
         defer Cocoa.release(job.raw)
+        keep_object(view.raw, c"bsRecognition", job.raw)
         keep_object(job.raw, c"bsEditor", view.raw)
-        let task = RecognitionTask { raster: Vision.retain(source), token: s.recognition, change: Vision.change(board) }
+        let task = RecognitionTask { raster: Vision.retain(source), token: s.recognition, change: Transfer.change(board) }
         slot<RecognitionTask>(job.raw, c"_task").write(task)
         editor_message(view, .Some(native_label("Reading text locally…")))
         schedule(job.raw, Vision.work(), false)
@@ -78,15 +78,16 @@ pub fn recognition_work(job: Receiver) {
 
 @c_fn("bs_recognition_done")
 pub fn recognition_done(job: Receiver) {
-    provide { Cocoa, Vision, Graphics, std.Unsafe } {
+    provide { Cocoa, Transfer, Graphics, std.Unsafe } {
         defer Cocoa.release(job.raw)
         let task = slot<RecognitionTask>(job.raw, c"_task").read()
         let view = NativeView { raw: held_object(job.raw, c"bsEditor") }
+        if held_object(view.raw, c"bsRecognition") == job.raw { keep_object(view.raw, c"bsRecognition", 0) }
         let .Some(board) = clipboard(view) else { return }
         let raw = held_object(job.raw, c"bsText")
         let text = if raw == 0 { native_label("") } else { NativeString { raw } }
         let result = Readback {
-            token: task.token, clipboard_changed: task.change != Vision.change(board), found: Graphics.length(text) > 0
+            token: task.token, clipboard_changed: task.change != Transfer.change(board), found: Graphics.length(text) > 0
         }
         let s = session(view).read()
         if !can_export(s) { return }

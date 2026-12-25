@@ -1,0 +1,160 @@
+namespace bloodshot
+
+priv const NEW_RELEASE: str = r#"{"tag_name":"v2.0.0","draft":false,"prerelease":false,"body":"<b>notes</b>","html_url":"file:///tmp/other"}"#
+
+test "update notes stay plain and only the validated GitHub tag supplies the link" {
+    provide { transfusion.Native } {
+        let config = update_config("2.0.0")
+        assert config.formula == "cyriltovena/tap/bloodshot" && config.bundle_id == "dev.cyriltovena.bloodshot"
+        assert config.probe_formula && !config.install_ui
+        let u = transfusion.Updater.fixture(config, transfusion.Fixture { body: NEW_RELEASE })
+        assert u.check()
+        let current = update_text(u.poll(transfusion.Policy {}), false)
+        assert current.title == "Bloodshot is up to date" && current.notes == "<b>notes</b>"
+        assert current.url is .Some(url) && url == "https://github.com/cyriltovena/bloodshot/releases/tag/v2.0.0"
+        let bad = transfusion.Updater.fixture(config, transfusion.Fixture { body: "{" })
+        assert bad.check()
+        let invalid = update_text(bad.poll(transfusion.Policy {}), false)
+        assert invalid.notes.contains("invalid") && invalid.url.is_none()
+        let limited = transfusion.Updater.fixture(config, transfusion.Fixture { body: "", http_status: 429 })
+        assert limited.check()
+        let retry = update_text(limited.poll(transfusion.Policy {}), false)
+        assert retry.notes.contains("limit") && retry.url.is_none() && retry.button == .Retry
+    }
+}
+
+test "unknown, pinned and unavailable installations only offer the release" {
+    provide { transfusion.Native } {
+        for source in [transfusion.Installation.Unknown, .Homebrew(.Pinned), .Homebrew(.Unavailable)] {
+            let u = transfusion.Updater.fixture(update_config("1.0.0"),
+                transfusion.Fixture { body: NEW_RELEASE, installation: source })
+            let idle = transfusion.Policy { automatic: true, busy: false }
+            assert u.poll(idle).status is .Checking
+            let snapshot = u.poll(idle)
+            let panel = update_text(snapshot, false)
+            assert snapshot.status is .Available && !install_ready(snapshot)
+            assert panel.url.is_some() && panel.button == .Retry && !panel.detail.is_empty()
+            assert !u.install(false) && !u.restart(false)
+        }
+    }
+}
+
+test "failed updates preserve release notes and allow a fresh check" {
+    provide { transfusion.Native } {
+        for outcome in [transfusion.Outcome.InstallFailure, .SignatureFailure, .RestartFailure] {
+            let u = transfusion.Updater.fixture(update_config("1.0.0"),
+                transfusion.Fixture { body: NEW_RELEASE, installation: .Direct, outcome })
+            let idle = transfusion.Policy { busy: false }
+            assert u.check() && install_ready(u.poll(idle)) && u.install(false)
+            let progress = update_text(u.poll(idle), false)
+            assert progress.detail.contains("50%") && progress.button == .None
+            let end = u.poll(idle)
+            if outcome is .RestartFailure {
+                assert end.status is .RestartRequired && !u.restart(false)
+                end = u.poll(idle)
+            }
+            assert end.status is .Failed(_)
+            let error = update_text(end, false)
+            assert error.button == .Retry && error.notes == "<b>notes</b>" && error.url.is_some()
+            if outcome is .SignatureFailure { assert error.detail.contains("signature") }
+            if outcome is .RestartFailure { assert error.detail.contains("restart") }
+            assert u.check() && u.cancel() && u.poll(idle).status is .Cancelled
+        }
+    }
+}
+
+test "AppKit callbacks share one updater and a safe restart always needs a fresh decision" {
+    provide { Cocoa, Application, Workspace, Jobs, Preferences, Buttons, Controls, Graphics, Guide, TextKit,
+              ReleaseNotes, Responders, Menus, Events, Permission, transfusion.Native, std.Unsafe } {
+        let pool = Jobs.pool()
+        defer Jobs.drain(pool)
+        let app = application()
+        register_views()
+        register_app()
+        let owner = Cocoa.create(Cocoa.lookup(c"BSApp"))
+        defer Cocoa.release(owner.raw)
+        bootstrap(owner)
+        let view = app_editor(owner)
+        let state = slot<UpdateState>(owner.raw, c"_updateState")
+        let config = update_config("1.0.0")
+        let manual = transfusion.Policy { busy: false }
+        let busy = transfusion.Policy {}
+        let auto = transfusion.Policy { automatic: true, busy: false }
+        let waiting = transfusion.Policy { automatic: true }
+        let seed = transfusion.Fixture { body: NEW_RELEASE, installation: .Homebrew(.Ready) }
+        let u = transfusion.Updater.fixture(config, seed)
+        state.write(UpdateState { updater: .Some(u) })
+        assert !advance_update(owner, .Poll, manual)
+        assert state.read().status is .Idle && held_object(owner.raw, c"bsUpdateTimer") == 0
+        for key in [c"bsWriter", c"bsQueuedCapture"] {
+            keep_object(view.raw, key, native_label("active").raw)
+            assert update_busy(owner)
+            check_updates(owner, Cocoa.sel(c"checkForUpdates:"), 0)
+            assert state.read().status is .Idle && held_object(owner.raw, c"bsUpdates") == 0
+            keep_object(view.raw, key, 0)
+        }
+        assert !update_busy(owner)
+        assert !advance_update(owner, .Preference, auto)
+        assert state.read().status is .Checking && held_object(owner.raw, c"bsUpdates") == 0
+        let prior = Cocoa.retain(held_object(owner.raw, c"bsUpdateTimer"))
+        defer Cocoa.release(prior)
+        assert !advance_update(owner, .Preference, manual)
+        assert state.read().status is .Cancelled && held_object(owner.raw, c"bsUpdateTimer") == 0
+        let panel = updates_window(owner, native_label("1.0.0"))
+        let controls = slot<UpdateControls>(owner.raw, c"_updates").read()
+        let selector = Cocoa.sel(c"applicationShouldTerminate:")
+        assert !advance_update(owner, .Open, manual)
+        let timer = held_object(owner.raw, c"bsUpdateTimer")
+        assert timer != 0 && timer != prior
+        poll_updates(owner, Cocoa.sel(c"pollUpdates:"), prior)
+        assert held_object(owner.raw, c"bsUpdateTimer") == timer
+        assert TextKit.equal(Responders.text(controls.notes), native_label("<b>notes</b>"))
+        assert TextKit.equal(Buttons.title(controls.action), native_label("Install Update"))
+        assert held_object(owner.raw, c"bsReleaseURL") != 0
+        assert !advance_update(owner, .Install, busy)
+        assert state.read().status is .Available && !Buttons.enabled(controls.action)
+        assert !advance_update(owner, .Close, manual) && !advance_update(owner, .Install, manual)
+        assert state.read().status is .Available && held_object(owner.raw, c"bsUpdateTimer") == 0
+
+        // Cancel consent while a provider offer is deferred. Going idle must not install it.
+        let deferred = transfusion.Updater.fixture(config, seed)
+        state.write(UpdateState { updater: .Some(deferred) })
+        assert !advance_update(owner, .Preference, waiting) && !advance_update(owner, .Poll, waiting)
+        assert state.read().status is .Available
+        assert !advance_update(owner, .Preference, busy) && !advance_update(owner, .Poll, manual)
+        assert state.read().status is .Available && held_object(owner.raw, c"bsUpdateTimer") == 0
+
+        for source in [transfusion.Installation.Homebrew(.Ready), .Direct] {
+            let next = transfusion.Updater.fixture(config, transfusion.Fixture { body: NEW_RELEASE, installation: source })
+            state.write(UpdateState { updater: .Some(next) })
+            if source is .Direct {
+                assert !advance_update(owner, .Poll, waiting) && !advance_update(owner, .Poll, waiting)
+                assert state.read().status is .Available
+                assert !advance_update(owner, .Poll, auto)
+            } else {
+                assert !advance_update(owner, .Open, manual) && !advance_update(owner, .Install, manual)
+            }
+            assert state.read().status is .Installing
+            assert app_terminate(owner, selector, app) == 0
+            assert !advance_update(owner, .Close, manual)
+            assert !advance_update(owner, .Poll, manual)
+            assert state.read().status is .RestartRequired
+            assert !advance_update(owner, .Restart, manual) && state.read().status is .RestartRequired
+            assert !advance_update(owner, .Open, busy)
+            assert TextKit.equal(Buttons.title(controls.action), native_label("Restart Bloodshot"))
+            assert !Buttons.enabled(controls.action)
+            assert !advance_update(owner, .Restart, busy) && state.read().status is .RestartRequired
+            // Inspect the provider's return value. Never call terminate: in a fixture.
+            let quit = advance_update(owner, .Restart, manual)
+            assert quit == (source is .Homebrew(.Ready)) && state.read().status is .Restarting
+            assert !advance_update(owner, .Restart, manual)
+            assert !advance_update(owner, .Close, manual) && held_object(owner.raw, c"bsUpdateTimer") == 0
+            set_capturing(view, true)
+            assert app_terminate(owner, selector, app) == 0
+            set_capturing(view, false)
+            assert app_terminate(owner, selector, app) == 1
+            assert held_object(owner.raw, c"bsUpdateTimer") == 0
+        }
+        Workspace.close(panel)
+    }
+}

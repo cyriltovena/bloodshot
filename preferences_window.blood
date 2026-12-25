@@ -103,7 +103,7 @@ pub fn toggle_close(owner: Receiver, cmd: Selector, sender: NativeView) {
 pub fn build_settings(owner: Receiver) -> NativeWindow {
     provide { Cocoa, Panels, Windows, Files, Responders, Frames, Layers, std.Unsafe } {
         if app_window(owner, c"bsSettings") is .Some(panel) { return panel }
-        let model = Model { width: 460.0, height: 637.0, screen: .Settings }
+        let model = settings_model()
         let size = Bounds { w: model.width.to_f64(), h: model.height.to_f64() }
         let panel = new_window(c"NSPanel", size, PANEL_STYLE)
         window_style(panel, .Settings)

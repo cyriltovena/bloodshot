@@ -26,7 +26,15 @@
 
 ## Install
 
-The universal app runs on Intel and Apple silicon Macs with macOS 15 or later.
+The universal app runs on Intel and Apple silicon Macs with macOS 15 or later. Choose one installation method.
+
+**Applications folder.** Install the Homebrew cask, then open Bloodshot from Applications.
+
+```sh
+brew install --cask cyriltovena/tap/cyriltovena-bloodshot
+```
+
+**Terminal.** Install the Homebrew formula and use its launcher.
 
 ```sh
 brew install cyriltovena/tap/bloodshot
@@ -63,7 +71,7 @@ Move the complete `Bloodshot.app` from the extracted folder to **Applications**.
 
 An old entry can remain enabled after an update or a switch between installations. If capture still fails, remove the old Bloodshot entry and add the current app. Bloodshot never resets permissions. See [Apple’s screen access guide](https://support.apple.com/guide/mac-help/control-access-screen-system-audio-recording-mchld6aa7d23/mac).
 
-To locate the Homebrew app in Finder, run this command.
+For the cask, look in **Applications**. To locate the formula’s app in Finder, run this command.
 
 ```sh
 open -R "$(brew --prefix cyriltovena/tap/bloodshot)/libexec/Bloodshot.app"
@@ -169,21 +177,33 @@ For later updates, quit Bloodshot and run `make install`. The Makefile reuses th
 
 See the [local benchmark guide](bench/README.md) to compare CPU time, memory, GPU time and app size across builds.
 
-Tests use synthetic images, simulated permission responses and a private clipboard. They do not capture your screen, register global shortcuts, change login items or send anything to a chat. To also test a live GitHub check, cancellation and retry, run `build/test/Bloodshot.app/Contents/MacOS/Bloodshot --live-updates` after `make test`. This optional test never installs an update.
+Tests use synthetic images, simulated permission responses and a private clipboard. They do not capture your screen, register global shortcuts, change login items or send anything to a chat. [Offline update tests](updates_tests.blood) simulate providers, progress, failures, cancellation and restart decisions. To also test a live GitHub check, cancellation and retry, run `build/test/Bloodshot.app/Contents/MacOS/Bloodshot --live-updates` after `make test`. This optional test never installs an update.
 
 The README shows the native editor and an exported image from the synthetic [Leech](https://github.com/cyriltovena/leech) example. To refresh them, inspect `build/editor.png` and `build/move.png` before you copy them to `docs/`.
 
 `make release` tests the app on the build Mac. It checks both architectures, deployment targets, signatures and the extracted bundle. It writes the archive and SHA-256 checksum to `dist/`. To test the extracted app on either architecture, run `Bloodshot.app/Contents/MacOS/Bloodshot --smoke` from its parent directory.
 
+Keep the Homebrew tarball free of Sparkle and the Transfusion plug-in. For direct updates, follow [Transfusion’s packaging guide](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.6#release-automation-for-direct-apps) on a separate copy. Sign the nested components and app, notarize the app, then create the signed ZIP and appcast. Keep the private key outside the repository.
+
 </details>
 
 ## Update or uninstall
 
-**Check for updates.** Choose **Check for Updates…** from the Bloodshot menu or the menu bar. This is the only action that asks GitHub for the latest stable release. It sends no screenshots, annotations or clipboard data. Bloodshot uses [Transfusion](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.3) to check the release and shows the notes as plain text. **View Release** opens the release on GitHub. There are no automatic checks, installs or restarts.
+**In the next version.** Choose **Check for Updates…** from the Bloodshot menu or the menu bar. [Transfusion](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.6) checks GitHub for the latest stable release. The window shows the notes as plain text. Close the window to cancel a check. No screenshots, annotations or clipboard data leave your Mac during the check.
 
-**Update.** Quit Bloodshot. Run `brew update` and then `brew upgrade cyriltovena/tap/bloodshot`. For a manual update, replace the app at its current location.
+**Install Update** uses Homebrew for a verified cask or formula with a matching update. Direct updates require a separate build with Sparkle. If the install is pinned, unverified or unsupported, **View Release** opens the release on GitHub.
 
-**Uninstall.** Turn off **Open at Login**, save your work and quit. Run `brew uninstall cyriltovena/tap/bloodshot` or move a manual installation to the Trash. You can also remove its Screen Recording entry in System Settings.
+**Install Updates Automatically** is off by default. Turn it on in Settings or the update window for checks at launch and daily while Bloodshot runs. Eligible installs wait until Bloodshot is idle. Turn it off to stop future automatic updates. An install already in progress will finish.
+
+Choose **Restart Bloodshot** when you are ready. Finish active captures and edits first. Copy or save your shot. If another app replaced your only clipboard copy, copy or save the shot again.
+
+**Update manually.** Save your work and quit Bloodshot. Run `brew update`, then use the command for your installation.
+
+- Cask — `brew upgrade --cask cyriltovena/tap/cyriltovena-bloodshot`
+- Formula — `brew upgrade cyriltovena/tap/bloodshot`
+- Manual download — replace the app at its current location.
+
+**Uninstall.** Turn off **Open at Login**, save your work and quit. Run `brew uninstall --cask cyriltovena/tap/cyriltovena-bloodshot` for the cask or `brew uninstall cyriltovena/tap/bloodshot` for the formula. Move a manual installation to the Trash. You can also remove its Screen Recording entry in System Settings.
 
 ## License
 

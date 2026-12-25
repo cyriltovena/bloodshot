@@ -28,6 +28,7 @@ for arch in arm64 x86_64; do
     fi
 done
 test ! -d "$app/Contents/Frameworks"
+test ! -d "$app/Contents/PlugIns"
 test -z "$(find "$app" -type l -print -quit)"
 test -f "$app/Contents/Resources/Licenses/Transfusion/LICENSE"
 test "$("$exe" --version)" = "Bloodshot $version"

@@ -552,6 +552,8 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
               @"capture recovery");
     [self smokePixelLines];
     [self loadImage:sample()];
+    bloodshot_Receiver *delegate = (__bridge bloodshot_Receiver *)NSApp.delegate;
+    NSCAssert(!self.hasUnsavedChanges && bs_update_busy(delegate), @"protect the first shot, even without edits");
     smokeArrival(self.window, [self.bsPhoto CGImageForProposedRect:NULL context:nil hints:nil]);
     CALayer *border = [CALayer layer];
     bloodshot_Bounds borderFrame = bloodRect(self.imageRect);
@@ -725,6 +727,16 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     NSCAssert((*editorSession(self)).axis == bloodshot_Axis_Auto && !self.bsPending && ![self.bsDimensions.stringValue containsString:@"↕"],
               @"the Spacing button must restore auto detection");
     NSCAssert([self writeImage] && !self.hasUnsavedChanges, @"copy must acknowledge the measured gaps");
+    NSCAssert(editorSession(self)->copied_at == pb.changeCount && !bs_update_busy(delegate),
+              @"copied PNG must survive a restart");
+    [pb clearContents];
+    [pb setString:@"Other app" forType:NSPasteboardTypeString];
+    NSInteger replaced = pb.changeCount;
+    NSCAssert(bs_update_busy(delegate) && pb.changeCount == replaced &&
+                  [[pb stringForType:NSPasteboardTypeString] isEqual:@"Other app"],
+              @"a later copy must protect the screenshot without restoring the previous clipboard");
+    NSCAssert([self writeImage] && !bs_update_busy(delegate),
+              @"an explicit new copy must permit a restart again");
     [self.bsUnits performClick:nil];
     NSCAssert(self.hasUnsavedChanges && [[self.bsMarks.lastObject dimension:(*editorSession(self)).points] isEqual:@"25 pt"],
               @"switching units changes the exported gap labels");
@@ -758,7 +770,10 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     NSCAssert(!bs_save_image(&testSave, (__bridge bloodshot_Encoded *)image, NULL) && !testSave.exported,
               @"a cancelled save must keep the document dirty");
     NSCAssert(bs_save_image(&testSave, (__bridge bloodshot_Encoded *)image, (__bridge bloodshot_Destination *)file) &&
-                  testSave.exported && [[NSData dataWithContentsOfURL:file] isEqual:image], @"spacing write failed");
+                  testSave.exported && !testSave.copied_at && [[NSData dataWithContentsOfURL:file] isEqual:image],
+              @"a file export must not depend on clipboard ownership");
+    NSCAssert(bs_copy_image(&testSave, (__bridge bloodshot_Pasteboard *)pb, (__bridge bloodshot_Encoded *)image) &&
+                  !testSave.copied_at, @"copy must preserve the previous save of the same image");
     NSCAssert(self.hasUnsavedChanges && [self writeImage] && !self.hasUnsavedChanges,
               @"copy did not acknowledge edits");
     bloodshot_Session noGap = (*editorSession(self));
@@ -935,14 +950,15 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     // change-count check. The test only ever writes its private board.
     for (NSNumber *changed in @[@NO, @YES]) {
         bs_recognize(peer(self), (__bridge bloodshot_Image *)crop);
-        NSCAssert([self.bsHint.stringValue hasPrefix:@"Reading"], @"OCR did not start");
+        NSCAssert([self.bsHint.stringValue hasPrefix:@"Reading"] && held(self, "bsRecognition") &&
+                      bs_update_busy(delegate), @"let pending OCR finish before restart");
         if (changed.boolValue) {
             [pb clearContents];
             [pb setString:@"Later copy" forType:NSPasteboardTypeString];
         }
         waitUntil(^BOOL{ return ![self.bsHint.stringValue hasPrefix:@"Reading"]; });
         NSString *expected = changed.boolValue ? @"Later copy" : recognized;
-        NSCAssert([[pb stringForType:NSPasteboardTypeString] isEqual:expected],
+        NSCAssert(!held(self, "bsRecognition") && [[pb stringForType:NSPasteboardTypeString] isEqual:expected],
                   @"unexpected OCR pasteboard write: %@", self.bsHint.stringValue);
     }
 
@@ -1037,10 +1053,12 @@ static void smokeUpdates(id<TestDelegate> owner, BOOL live) {
     [NSApp sendAction:other.action to:owner from:other];
     NSTimer *retry = held(owner, "bsUpdateTimer");
     NSCAssert(retry.valid && retry != first, @"could not retry");
+    [NSApp sendAction:NSSelectorFromString(@"pollUpdates:") to:owner from:first];
+    NSCAssert(retry == held(owner, "bsUpdateTimer"), @"a late timer must not poll the new request");
     [NSApp sendAction:other.action to:owner from:other];
     NSCAssert(retry == held(owner, "bsUpdateTimer"), @"duplicate check");
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:35];
-    while (retry.valid && deadline.timeIntervalSinceNow > 0)
+    while (held(owner, "bsUpdateTimer") && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
     NSURL *url = held(owner, "bsReleaseURL");
     saveSnapshot(panel, @"build/release-notes.png");
@@ -1147,6 +1165,9 @@ static void smokeMenus(id<TestDelegate> owner) {
     NSSwitch *loginSwitch = panelControl(&preferences, bloodshot_Part_Login, 0);
     NSSwitch *closeOnCopySwitch = panelControl(&preferences, bloodshot_Part_CloseOnCopy, 0);
     NSButton *reviewLogin = panelControl(&preferences, bloodshot_Part_LoginItems, 0);
+    NSSwitch *automatic = panelControl(&preferences, bloodshot_Part_AutomaticUpdates, 0);
+    NSCAssert(automatic.target == owner && automatic.action == NSSelectorFromString(@"toggleAutomaticUpdates:") &&
+                  automatic.state == NSControlStateValueOff, @"automatic updates must require opt-in");
     NSButton *reviewScreen = panelControl(&preferences, bloodshot_Part_Access, 0);
     NSButton *revealApp = panelControl(&preferences, bloodshot_Part_Reveal, 0);
     NSTextField *screenHint = panelControl(&preferences, bloodshot_Part_ScreenHint, 0);

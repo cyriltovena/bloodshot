@@ -3,6 +3,7 @@ namespace bloodshot
 // These are the keys used by existing installations. Register defaults in
 // memory only. Persistent writes happen in response to a setting change.
 const CLOSE_KEY: str = "CloseEditorAfterCopy"
+const AUTO_UPDATE_KEY: str = "AutomaticallyInstallUpdates"
 const LOGIN_KEY: str = "DismissedLoginOffer"
 const MOTION_KEY: str = "AnimationsEnabled"
 const SPEED_KEY: str = "AnimationSpeed"
@@ -85,6 +86,7 @@ pub fn change_setting(part: Part, index: u64, value: i64) {
         match part {
             .Dismiss => Preferences.write_flag(d, true, native_label(LOGIN_KEY))
             .CloseOnCopy => Preferences.write_flag(d, value == 1, native_label(CLOSE_KEY))
+            .AutomaticUpdates => Preferences.write_flag(d, value == 1, native_label(AUTO_UPDATE_KEY))
             .Animations => Preferences.write_flag(d, value == 1, native_label(MOTION_KEY))
             .Speed if value >= 0 && value <= 2 => Preferences.write_integer(d, value, native_label(SPEED_KEY))
             .Effect => {
