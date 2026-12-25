@@ -189,17 +189,30 @@ pub fn window_closed(owner: Receiver, cmd: Selector, note: Receiver) {
 
 @c_fn("bs_app_terminate")
 pub fn app_terminate(owner: Receiver, cmd: Selector, app: Receiver) -> u64 {
-    provide { Cocoa, std.Unsafe } {
+    provide { Cocoa, std.Unsafe, transfusion.Native } {
         let status = slot<UpdateState>(owner.raw, c"_updateState").read().status
         // A provider can request termination after a user starts another shot.
         // In that case do not finish a draft or ask the user to discard it.
         if status is .Installing { return 0 }
-        if (status is .Restarting || status is .RestartRequired) && update_busy(owner) { return 0 }
+        if (status is .Restarting || status is .RestartRequired) && update_busy(owner) {
+            cancel_update_quit(owner)
+            return 0
+        }
         let view = app_editor(owner)
         finish_card(view, true)
         if !confirm_discard(view, true) { return 0 }
         update_event(owner, .Quit)
         1
+    }
+}
+
+@c_fn("bs_app_will_terminate")
+pub fn app_will_terminate(owner: Receiver, cmd: Selector, note: u64) {
+    provide { Cocoa, std.Unsafe, transfusion.Native, std.sys.Host } {
+        // AppKit no longer permits cancellation at this point.
+        if take_update_quit(owner) is .Some(request) && !request.finish(true) {
+            std.sys.Stdio.eprintln("Bloodshot could not restart. Reopen the app manually.")
+        }
     }
 }
 

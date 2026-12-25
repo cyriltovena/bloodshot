@@ -5,7 +5,8 @@ Package {
         symbols: [
             // Entry points and native callbacks
             "bs_access", "bs_access_decision", "bs_align_text", "bs_alignment", "bs_app_active",
-            "bs_app_launch", "bs_app_reopen", "bs_app_terminate", "bs_arrival", "bs_arrive", "bs_arrow",
+            "bs_app_launch", "bs_app_reopen", "bs_app_terminate", "bs_app_will_terminate",
+            "bs_arrival", "bs_arrive", "bs_arrow",
             "bs_authorize", "bs_backdrop", "bs_binding", "bs_bitmap", "bs_bootstrap", "bs_build_controls",
             "bs_build_menus", "bs_build_settings", "bs_button_hint", "bs_button_id", "bs_can_capture",
             "bs_can_export", "bs_canvas", "bs_capture", "bs_capture_action", "bs_capture_arguments",
@@ -278,7 +279,7 @@ Package {
             name: "transfusion"
             source: .Git {
                 url: "https://github.com/cyriltovena/transfusion.git"
-                tag: "v0.1.0-alpha.6"
+                tag: "v0.1.0-alpha.7"
             }
             allow_ffi: true
         }

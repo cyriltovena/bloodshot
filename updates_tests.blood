@@ -23,9 +23,23 @@ test "update notes stay plain and only the validated GitHub tag supplies the lin
     }
 }
 
-test "unknown, pinned and unavailable installations only offer the release" {
+test "a GitHub rate limit shows the server delay without scheduling a retry" {
     provide { transfusion.Native } {
-        for source in [transfusion.Installation.Unknown, .Homebrew(.Pinned), .Homebrew(.Unavailable)] {
+        let u = transfusion.Updater.fixture(update_config("1.0.0"),
+            transfusion.Fixture { body: "", http_status: 429, retry_after_seconds: 300 })
+        let manual = transfusion.Policy { busy: false }
+        assert u.check()
+        let result = u.poll(manual)
+        let panel = update_text(result, false)
+        assert panel.notes.contains("5 min") && panel.button == .Retry && panel.url.is_none()
+        assert next_update_poll(result, manual, true) == 0.0
+    }
+}
+
+test "a failed Homebrew inspection stays manual and differs from an unavailable update" {
+    provide { transfusion.Native } {
+        for source in [transfusion.Installation.Unknown, .Homebrew(.Pinned), .Homebrew(.Unavailable),
+                       .Homebrew(.InspectionFailed)] {
             let u = transfusion.Updater.fixture(update_config("1.0.0"),
                 transfusion.Fixture { body: NEW_RELEASE, installation: source })
             let idle = transfusion.Policy { automatic: true, busy: false }
@@ -34,7 +48,9 @@ test "unknown, pinned and unavailable installations only offer the release" {
             let panel = update_text(snapshot, false)
             assert snapshot.status is .Available && !install_ready(snapshot)
             assert panel.url.is_some() && panel.button == .Retry && !panel.detail.is_empty()
-            assert !u.install(false) && !u.restart(false)
+            if source is .Homebrew(.InspectionFailed) { assert panel.detail.contains("could not verify") }
+            if source is .Homebrew(.Unavailable) { assert panel.detail.contains("does not offer") }
+            assert !u.install(false) && u.restart(false) is .NotReady
         }
     }
 }
@@ -50,7 +66,7 @@ test "failed updates preserve release notes and allow a fresh check" {
             assert progress.detail.contains("50%") && progress.button == .None
             let end = u.poll(idle)
             if outcome is .RestartFailure {
-                assert end.status is .RestartRequired && !u.restart(false)
+                assert end.status is .RestartRequired && u.restart(false) is .Failed(.Relaunch)
                 end = u.poll(idle)
             }
             assert end.status is .Failed(_)
@@ -116,7 +132,11 @@ test "AppKit callbacks share one updater and a safe restart always needs a fresh
         assert !advance_update(owner, .Close, manual) && !advance_update(owner, .Install, manual)
         assert state.read().status is .Available && held_object(owner.raw, c"bsUpdateTimer") == 0
 
-        // Cancel consent while a provider offer is deferred. Going idle must not install it.
+        // Opt-out must preserve manual checks and prevent a deferred auto-install.
+        let requested = transfusion.Updater.fixture(config, seed)
+        state.write(UpdateState { updater: .Some(requested), status: .Checking })
+        assert requested.check() && !advance_update(owner, .Preference, manual)
+        assert state.read().status is .Available
         let deferred = transfusion.Updater.fixture(config, seed)
         state.write(UpdateState { updater: .Some(deferred) })
         assert !advance_update(owner, .Preference, waiting) && !advance_update(owner, .Poll, waiting)
@@ -144,15 +164,30 @@ test "AppKit callbacks share one updater and a safe restart always needs a fresh
             assert TextKit.equal(Buttons.title(controls.action), native_label("Restart Bloodshot"))
             assert !Buttons.enabled(controls.action)
             assert !advance_update(owner, .Restart, busy) && state.read().status is .RestartRequired
-            // Inspect the provider's return value. Never call terminate: in a fixture.
+            // Simulate AppKit's callbacks without asking the process to quit.
             let quit = advance_update(owner, .Restart, manual)
-            assert quit == (source is .Homebrew(.Ready)) && state.read().status is .Restarting
+            assert quit == (source is .Homebrew(.Ready))
             assert !advance_update(owner, .Restart, manual)
-            assert !advance_update(owner, .Close, manual) && held_object(owner.raw, c"bsUpdateTimer") == 0
+            let pending = state.read().pending_quit
             set_capturing(view, true)
             assert app_terminate(owner, selector, app) == 0
+            assert state.read().pending_quit.is_none()
             set_capturing(view, false)
-            assert app_terminate(owner, selector, app) == 1
+            assert !advance_update(owner, .Poll, manual)
+            let final = Cocoa.sel(c"applicationWillTerminate:")
+            if source is .Homebrew(.Ready) {
+                let .Some(stale) = pending else { assert false; return }
+                assert state.read().status is .RestartRequired && Buttons.enabled(controls.action)
+                assert advance_update(owner, .Restart, manual) && !stale.finish(true)
+                assert app_terminate(owner, selector, app) == 1
+                assert next.poll(manual).status is .RestartRequired
+                app_will_terminate(owner, final, 0)
+                assert state.read().pending_quit.is_none() && next.poll(manual).status is .Restarting
+            } else {
+                assert pending.is_none() && state.read().status is .Restarting
+                assert app_terminate(owner, selector, app) == 1
+            }
+            app_will_terminate(owner, final, 0)
             assert held_object(owner.raw, c"bsUpdateTimer") == 0
         }
         Workspace.close(panel)
