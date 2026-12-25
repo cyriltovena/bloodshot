@@ -26,20 +26,22 @@
 
 ## Install
 
-The universal app runs on Intel and Apple silicon Macs with macOS 15 or later. Choose one installation method.
+The universal app runs on Intel and Apple silicon Macs with macOS 15 or later.
 
-**Applications folder.** Install the Homebrew cask, then open Bloodshot from Applications.
-
-```sh
-brew install --cask cyriltovena/tap/cyriltovena-bloodshot
-```
-
-**Terminal.** Install the Homebrew formula and use its launcher.
+**Homebrew (recommended).** If you have the cask, save your work, quit Bloodshot and run `brew uninstall --cask cyriltovena/tap/cyriltovena-bloodshot` first. Move any manual copy out of Applications.
 
 ```sh
-brew install cyriltovena/tap/bloodshot
-bloodshot
+brew install cyriltovena/tap/bloodshot && bloodshot --link-app
 ```
+
+Open Bloodshot from your Applications folder, Raycast or Spotlight. You can also run `bloodshot`. The formula keeps one app in Homebrew. The link in `~/Applications` follows upgrades and never replaces an existing app. If you already use the formula, upgrade it and run `bloodshot --link-app` once.
+
+<details>
+<summary><strong>Alternative: install the app only</strong></summary>
+
+Use `brew install --cask cyriltovena/tap/cyriltovena-bloodshot` for a copy in `/Applications` without the terminal command. Choose just one method.
+
+</details>
 
 Look for the eye in the menu bar. Press <kbd>⇧⌘2</kbd> and drag to capture an area. On first capture, follow the **Screen Recording** guide. You can also drop an image into the editor without screen access.
 
@@ -49,11 +51,11 @@ Look for the eye in the menu bar. Press <kbd>⇧⌘2</kbd> and drag to capture a
 <details>
 <summary><strong>Install without Homebrew</strong></summary>
 
-Download the [Mac archive](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.5/bloodshot-0.1.5-macos-universal.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.5/bloodshot-0.1.5-macos-universal.tar.gz.sha256). Open Terminal in the download folder.
+Download the [Mac archive](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.6/bloodshot-0.1.6-macos-universal.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.6/bloodshot-0.1.6-macos-universal.tar.gz.sha256). Open Terminal in the download folder.
 
 ```sh
-shasum -a 256 -c bloodshot-0.1.5-macos-universal.tar.gz.sha256 &&
-  tar -xzf bloodshot-0.1.5-macos-universal.tar.gz
+shasum -a 256 -c bloodshot-0.1.6-macos-universal.tar.gz.sha256 &&
+  tar -xzf bloodshot-0.1.6-macos-universal.tar.gz
 ```
 
 Move the complete `Bloodshot.app` from the extracted folder to **Applications**. Open it there.
@@ -71,7 +73,7 @@ Move the complete `Bloodshot.app` from the extracted folder to **Applications**.
 
 An old entry can remain enabled after an update or a switch between installations. If capture still fails, remove the old Bloodshot entry and add the current app. Bloodshot never resets permissions. See [Apple’s screen access guide](https://support.apple.com/guide/mac-help/control-access-screen-system-audio-recording-mchld6aa7d23/mac).
 
-For the cask, look in **Applications**. To locate the formula’s app in Finder, run this command.
+To locate the original formula app in Finder, run this command. For a cask, look in **Applications**.
 
 ```sh
 open -R "$(brew --prefix cyriltovena/tap/bloodshot)/libexec/Bloodshot.app"
@@ -199,11 +201,17 @@ Choose **Restart Bloodshot** when you are ready. Finish active captures and edit
 
 **Update manually.** Save your work and quit Bloodshot. Run `brew update`, then use the command for your installation.
 
-- Cask — `brew upgrade --cask cyriltovena/tap/cyriltovena-bloodshot`
 - Formula — `brew upgrade cyriltovena/tap/bloodshot`
+- Cask — `brew upgrade --cask cyriltovena/tap/cyriltovena-bloodshot`
 - Manual download — replace the app at its current location.
 
-**Uninstall.** Turn off **Open at Login**, save your work and quit. Run `brew uninstall --cask cyriltovena/tap/cyriltovena-bloodshot` for the cask or `brew uninstall cyriltovena/tap/bloodshot` for the formula. Move a manual installation to the Trash. You can also remove its Screen Recording entry in System Settings.
+**Uninstall.** Turn off **Open at Login**, save your work and quit. Remove the formula link before the formula itself.
+
+```sh
+bloodshot --unlink-app && brew uninstall cyriltovena/tap/bloodshot
+```
+
+For the cask, use `brew uninstall --cask cyriltovena/tap/cyriltovena-bloodshot`. Move a manual installation to the Trash. You can also remove its Screen Recording entry in System Settings.
 
 ## License
 

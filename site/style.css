@@ -209,6 +209,8 @@ kbd { font: 500 16px/1 ui-monospace, Menlo, monospace; display: inline-grid; pla
 .command { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 12px 10px 20px; background: var(--panel); border: 1px solid #433a40; border-radius: 12px }
 .command::before { content: "$"; color: var(--red); font: 500 15px var(--mono) }
 code { font: 500 15px/1.6 var(--mono); overflow-wrap: anywhere }
+.command code { text-wrap: balance }
+.command code span { display: block; color: #ffabb7 }
 .command button { flex-shrink: 0; margin-left: auto; width: 42px; height: 42px; border-radius: 8px; color: #e1dade }
 [data-copy].done svg { color: #87e4c0 }
 .install p { font-size: 15px; margin-top: 14px; max-width: 510px }
@@ -384,7 +386,7 @@ footer span a { color: #ff7488; text-decoration: underline; text-underline-offse
   .stage { background-size: 210% 100%, 100% 100%, 100% 100% }
   #flip kbd { display: none }
   .command { gap: 0; padding-left: 10px }
-  .command code { font-size: clamp(11px, 3.13vw, 14px) }
+  .command code { font-size: clamp(11px, 3.62vw - 2.2px, 14px) }
   .command button { width: 34px }
   .install p { font-size: 14px }
   footer .wrap { font-size: 13px; column-gap: 16px }
