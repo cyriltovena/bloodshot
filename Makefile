@@ -14,10 +14,14 @@ NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md thi
 .PHONY: all test run install release
 all: $(BIN)
 build/$(LIB): $(wildcard *.blood) Cocoa.m package.lock Info.plist Makefile
-	mkdir -p build
+	mkdir -p build/arm64 build/x86_64
 	"$(BLOOD)" pkg fetch --frozen
 	BLOOD_CPU=generic MACOSX_DEPLOYMENT_TARGET=$(MIN_MACOS) "$(BLOOD)" build bloodshot \
-		--release --emit cdylib --emit-header build/bs.h -o $@
+		--release --target macos-arm64 --emit cdylib --emit-header build/bs.h -o build/arm64/$(LIB)
+	BLOOD_CPU=generic MACOSX_DEPLOYMENT_TARGET=$(MIN_MACOS) "$(BLOOD)" build bloodshot \
+		--release --target macos-x64 --lto full --emit cdylib --emit-header build/x86_64/bs.h -o build/x86_64/$(LIB)
+	cmp build/bs.h build/x86_64/bs.h
+	lipo -create build/arm64/$(LIB) build/x86_64/$(LIB) -output $@
 build/Bloodshot.icns: Icon.h IconTool.m Bridge.h build/$(LIB) Makefile
 	mkdir -p build/Bloodshot.iconset
 	xcrun clang -Wall -Wextra -fobjc-arc -Ibuild IconTool.m build/$(LIB) \
@@ -32,7 +36,7 @@ $(BIN): Mac.m Bridge.h Access.m Access.h Icon.h Capture.m Capture.h Flow.m Flow.
 	cp -X LICENSE $(APP)/Resources/Licenses/
 	cp -X $(NOTICES) $(APP)/Resources/Licenses/Blood/
 	cp -X Info.plist $(APP)/
-	xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -mmacosx-version-min=$(MIN_MACOS) \
+	xcrun clang -Wall -Wextra -O2 -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=$(MIN_MACOS) \
 		-Ibuild Mac.m Access.m Capture.m Flow.m build/$(LIB) -Wl,-rpath,@executable_path/../Frameworks -Wl,-dead_strip -Wl,-x \
 		-framework AppKit -framework QuartzCore -framework Metal -framework MetalKit -framework Vision \
 		-framework Carbon -framework UniformTypeIdentifiers -framework ServiceManagement -o $@

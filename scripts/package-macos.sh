@@ -8,7 +8,7 @@ umask 022
 version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 minimum=$(plutil -extract LSMinimumSystemVersion raw Info.plist)
 printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
-name="bloodshot-$version-macos-arm64"
+name="bloodshot-$version-macos-universal"
 mkdir -p dist
 stage=$(mktemp -d 'dist/.bloodshot.XXXXXXXX')
 trap 'rm -rf "$stage"' EXIT
@@ -20,13 +20,17 @@ make -B BUNDLE="$app" SIGN_IDENTITY=- test
 cp -X LICENSE "$stage/$name/"
 plutil -lint "$app/Contents/Info.plist"
 for binary in "$exe" "$lib"; do
-    test "$(lipo -archs "$binary")" = arm64
-    test "$(xcrun vtool -show-build "$binary" | awk '/minos/ {print $2}')" = "$minimum"
-    codesign -dv "$binary" 2>&1 | grep -q '^Signature=adhoc$'
+    for arch in arm64 x86_64; do
+        lipo "$binary" -verify_arch "$arch"
+        test "$(xcrun vtool -arch "$arch" -show-build "$binary" | awk '/minos/ {print $2}')" = "$minimum"
+        codesign -dv --arch "$arch" "$binary" 2>&1 | grep -q '^Signature=adhoc$'
+    done
 done
-otool -L "$exe" | grep -Fq '@rpath/libBloodshot.dylib'
+for arch in arm64 x86_64; do
+    otool -arch "$arch" -L "$exe" | grep -Fq '@rpath/libBloodshot.dylib'
+done
 test "$("$exe" --version)" = "Bloodshot $version"
-codesign --verify --deep --strict "$app"
+codesign --verify --all-architectures --deep --strict "$app"
 
 # Keep local account names, Finder metadata and build times out of the archive.
 epoch=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}
@@ -41,7 +45,7 @@ gzip -n -9 "$stage/$name.tar"
     shasum -a 256 -c "$name.tar.gz.sha256"
     mkdir verify
     tar -xf "$name.tar.gz" -C verify
-    codesign --verify --deep --strict "verify/$name/Bloodshot.app"
+    codesign --verify --all-architectures --deep --strict "verify/$name/Bloodshot.app"
     diff -qr "$name" "verify/$name"
 )
 mv "$stage/$name.tar.gz" "$stage/$name.tar.gz.sha256" dist/
