@@ -1,0 +1,204 @@
+namespace bloodshot
+
+// AppKit needs concrete NSButton subclasses for event tracking. The scene
+// owns their appearance and accessibility, including which controls refresh.
+@repr(transparent) @derive(Copy) struct Images { priv raw: u64 }
+
+const IMAGE_ONLY: u64 = 1
+const PUSH: u64 = 1
+const ACCESSORY_BAR: u64 = 13
+const SWITCH: u64 = 3
+const SMALL: u64 = 1
+const TAIL: u64 = 4
+const ROUNDED_FIELD: u64 = 1
+
+extern service EditorViews {
+    fn glyph(image: Image) -> Image = "BSToolSymbol"
+    fn size(size: f64, semibold: bool) -> SymbolConfig = "BSSymbolSize"
+    @objc("configurationByApplyingConfiguration:") fn apply(base: SymbolConfig, ink: SymbolConfig) -> SymbolConfig
+    @objc("setSymbolConfiguration:") fn configure(v: NativeView, c: SymbolConfig)
+    @objc("setImageHugsTitle:") fn hug(v: NativeView, value: bool)
+    @objc("setBordered:") fn bordered(v: NativeView, value: bool)
+    @objc("setShowsBorderOnlyWhileMouseInside:") fn hover(v: NativeView, value: bool)
+    @objc("setBezelStyle:") fn bezel(v: NativeView, style: u64)
+    @objc("setButtonType:") fn kind(v: NativeView, style: u64)
+    @objc("setControlSize:") fn small(v: NativeView, size: u64)
+    @objc("setAccessibilitySelected:") fn selected(v: NativeView, selected: bool)
+
+    @objc("arrayWithObjects:count:") fn images(cls: NativeClass, @ptr items: [Image], count: u64) -> Images
+    @objc("segmentedControlWithImages:trackingMode:target:action:")
+    fn segmented(cls: NativeClass, icons: Images, tracking: i64, target: Receiver, action: Selector) -> NativeView
+    @objc("setSelectedSegment:") fn select(v: NativeView, index: i64)
+    @objc("setTag:forSegment:") fn tag(v: NativeView, tag: i64, index: i64)
+    @objc("setToolTip:forSegment:") fn hint(v: NativeView, text: NativeString, index: i64)
+
+    @objc_class("NSImageView") fn icons() -> NativeClass
+    @objc("imageViewWithImage:") fn icon(cls: NativeClass, image: Image) -> NativeView
+    @objc("setLineBreakMode:") fn truncate(v: NativeView, mode: u64)
+    @objc("textFieldWithString:") fn input(cls: NativeClass, text: NativeString) -> NativeView
+    @objc("setPlaceholderString:") fn placeholder(v: NativeView, label: NativeString)
+    @objc("setDelegate:") fn delegate(v: NativeView, target: Receiver)
+}
+
+fn symbol(name: str, hint: str) -> Image needs { Graphics } {
+    Graphics.symbol(Graphics.images(), native_label(name), native_label(hint))
+}
+
+@export("bs_alignment")
+pub fn alignment(owner: Receiver) -> NativeView {
+    provide { Controls, Menus, Graphics, EditorViews } {
+        let names = ["Align Left", "Center", "Align Right"]
+        let icons = [symbol("text.alignleft", names[0]), symbol("text.aligncenter", names[1]), symbol("text.alignright", names[2])]
+        let images = EditorViews.images(Graphics.arrays(), icons, icons.len())
+        let view = EditorViews.segmented(Controls.segments(), images, 0, owner, Menus.selector(c"alignText:"))
+        Controls.skip_focus(view, true)
+        EditorViews.select(view, 0)
+        Controls.segment_color(view, rgb(0xd81735))
+        for i in 0..names.len() {
+            // Left, center, right have the same indices as NSTextAlignment.
+            EditorViews.tag(view, i.to_i64(), i.to_i64())
+            EditorViews.hint(view, native_label(names[i]), i.to_i64())
+        }
+        view
+    }
+}
+
+@export("bs_login_offer")
+pub fn login_offer(v: NativeView) {
+    provide { Layers, Graphics } {
+        let l = panel_layer(v, Graphics.alpha(rgb(0x250711), 0.85), 16.0)
+        Layers.width(l, 1.0)
+        Layers.border(l, Layers.color(Graphics.alpha(Graphics.white(Graphics.colors()), 0.12)))
+    }
+}
+
+@export("bs_field")
+pub fn editor_field(owner: Receiver, e: Element, welcome: bool) -> NativeView {
+    provide { Controls, Graphics, EditorViews } {
+        match e.action.part {
+            .LoginIcon => {
+                let image = Graphics.symbol(Graphics.images(), element_text(e.text), native_label("Menu Bar"))
+                let v = EditorViews.icon(EditorViews.icons(), image)
+                Controls.tint(v, rgb(e.ink))
+                v
+            }
+            .Target => {
+                let v = EditorViews.input(Controls.fields(), native_label(""))
+                EditorViews.bezel(v, ROUNDED_FIELD)
+                EditorViews.placeholder(v, native_label("Target gap"))
+                EditorViews.delegate(v, owner)
+                v
+            }
+            _ => {
+                assert e.action.part == .Caption || e.action.part == .Hint
+                let v = field(element_text(e.text), if e.size == 0.0 { 12.0 } else { e.size.to_f64() }, false)
+                Controls.ink(v, rgb(if e.ink == 0 { 0xe4c3c6 } else { e.ink }))
+                EditorViews.truncate(v, TAIL)
+                if welcome { Controls.align(v, 1) }
+                v
+            }
+        }
+    }
+}
+
+priv fn icon_button(v: NativeView, e: Element, image: Image, help: NativeString) needs { Controls, Graphics, EditorViews } {
+    Controls.title(v, native_label(""))
+    Controls.position(v, IMAGE_ONLY)
+    Controls.name(v, help)
+    let capture = e.action.part == .Capture
+    EditorViews.bezel(v, if capture { PUSH } else { ACCESSORY_BAR })
+    EditorViews.hover(v, !capture)
+    if capture {
+        Controls.bezel(v, rgb(e.background))
+        let white = Graphics.stops(Graphics.arrays(), [Graphics.white(Graphics.colors())], 1)
+        Controls.image(v, Controls.configure(image, Controls.palette(Controls.configurations(), white)))
+    } else { Controls.image(v, image) }
+    match e.action.part {
+        .Settings => Controls.name(v, native_label("Settings"))
+        .Dismiss => {
+            EditorViews.bordered(v, false)
+            EditorViews.small(v, SMALL)
+            Controls.name(v, native_label("Dismiss Login Suggestion"))
+        }
+        _ => {
+            Controls.tint(v, rgb(e.ink))
+            if e.action.part == .CaptureMenu { EditorViews.configure(v, EditorViews.size(10.0, true)) }
+        }
+    }
+}
+
+@export("bs_button")
+pub fn editor_button(v: NativeView, e: Element) {
+    provide { Controls, Graphics, EditorViews, Layers } {
+        let title = element_text(e.text)
+        let help = element_text(e.help)
+        Controls.title(v, title)
+        if e.help[0] != 0 { Controls.tooltip(v, help) }
+        match e.action.part {
+            .CaptureChoice => {
+                let mode = MODES[e.action.index.to_u64()]
+                Controls.tag(v, e.action.index.to_i64())
+                Controls.name(v, native_label(mode.title))
+                let white = Graphics.stops(Graphics.arrays(), [Graphics.white(Graphics.colors())], 1)
+                let ink = Controls.palette(Controls.configurations(), white)
+                let style = EditorViews.apply(EditorViews.size(22.0, false), ink)
+                Controls.image(v, Controls.configure(symbol(mode.icon, mode.title), style))
+            }
+            .Open | .Paste => {
+                let open = e.action.part == .Open
+                Controls.image(v, if open { symbol("folder", "Open Image (⌘O)") } else { symbol("doc.on.clipboard", "Paste Image (⌘V)") })
+                Controls.position(v, IMAGE_LEADING)
+            }
+            .SelectTool => {
+                EditorViews.bordered(v, false)
+                Controls.align(v, 0)
+                for i in 0..TOOLS.len() {
+                    let t = TOOLS[i]
+                    if t.tool == e.action.tool {
+                        Controls.tag(v, i.to_i64())
+                        Controls.image(v, EditorViews.glyph(symbol(t.icon, t.name)))
+                        Controls.position(v, IMAGE_LEADING)
+                        let key = std.text.from_utf8_lossy([std.text.ascii_upper(t.key)])
+                        Controls.tooltip(v, native_label("${t.hint}  ($key)"))
+                        break
+                    }
+                }
+            }
+            .Copy => {
+                EditorViews.bordered(v, false)
+                let _ = panel_layer(v, rgb(e.background), e.radius.to_f64())
+                Controls.tint(v, rgb(e.ink))
+                Controls.font(v, Controls.semibold(e.size.to_f64()))
+                Controls.image(v, symbol("doc.on.doc", "Copy"))
+                Controls.position(v, IMAGE_LEADING)
+                EditorViews.hug(v, true)
+                Controls.name(v, native_label("Copy"))
+            }
+            .TogglePinStyle => {
+                EditorViews.kind(v, SWITCH)
+                Controls.skip_focus(v, true)
+            }
+            .EnableLogin | .Units | .ResetMove => {}
+            _ => icon_button(v, e, Graphics.symbol(Graphics.images(), title, help), help)
+        }
+    }
+}
+
+@export("bs_refresh")
+pub fn refresh(v: NativeView, e: Element) {
+    provide { Controls, Graphics, EditorViews } {
+        if e.clickable { Controls.enable(v, !e.disabled) }
+        match e.action.part {
+            .SelectTool => {
+                Controls.tint(v, rgb(e.ink))
+                let size = e.size.to_f64()
+                Controls.font(v, if e.selected { Controls.medium(size) } else { Controls.regular(Controls.fonts(), size) })
+                EditorViews.selected(v, e.selected)
+            }
+            .Units => Controls.title(v, element_text(e.text))
+            .TogglePinStyle => Controls.state(v, if e.selected { 1 } else { 0 })
+            .Caption => Controls.value(v, element_text(e.text))
+            _ => {}
+        }
+    }
+}

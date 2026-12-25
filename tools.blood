@@ -35,8 +35,6 @@ const TOOLS: [ToolSpec; 11] = [
 pub struct ToolInfo {
     tool: Tool
     key: u8
-    name: [u8; 16] = [0; 16]
-    icon: [u8; 48] = [0; 48]
     hint: [u8; 160] = [0; 160]
 }
 
@@ -51,8 +49,6 @@ pub fn tool_info(mut tools: [ToolInfo]) -> u64 {
     for i in 0..std.num.min(tools.len(), TOOLS.len()) {
         let t = TOOLS[i]
         tools[i] = ToolInfo { tool: t.tool, key: t.key }
-        c_text(mut tools[i].name, t.name)
-        c_text(mut tools[i].icon, t.icon)
         c_text(mut tools[i].hint, t.hint)
     }
     TOOLS.len()

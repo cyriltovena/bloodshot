@@ -95,40 +95,6 @@ static NSRect windowAtPoint(NSPoint p) {
 }
 @end
 
-// The curves hang from the top of the display. Keep the middle of the shot clear.
-static CAShapeLayer *drips(CGFloat width) {
-    NSBezierPath *path = [NSBezierPath bezierPath];
-    NSBezierPath *highlights = [NSBezierPath bezierPath];
-    [path moveToPoint:NSZeroPoint];
-    const CGFloat beads[][3] = {{.022, 7, 44}, {.052, 10, 84}, {.081, 4, 28},  {.145, 6, 49},
-                                {.82, 5, 32},  {.891, 6, 38},  {.926, 10, 73}, {.969, 7, 52}};
-    for (NSUInteger i = 0; i < sizeof beads / sizeof beads[0]; i++) {
-        CGFloat x = width * beads[i][0], r = beads[i][1], y = -beads[i][2];
-        [path lineToPoint:NSMakePoint(x - 2 * r, 0)];
-        [path curveToPoint:NSMakePoint(x - r, y + r)
-             controlPoint1:NSMakePoint(x + r, -5)
-             controlPoint2:NSMakePoint(x - r, y + 3 * r)];
-        [path curveToPoint:NSMakePoint(x + r, y + r)
-             controlPoint1:NSMakePoint(x - r, y - .34 * r)
-             controlPoint2:NSMakePoint(x + r, y - .34 * r)];
-        [path curveToPoint:NSMakePoint(x + 2 * r, 0)
-             controlPoint1:NSMakePoint(x + r, y + 3 * r)
-             controlPoint2:NSMakePoint(x - r, -5)];
-        [highlights appendBezierPathWithOvalInRect:NSMakeRect(x - .72 * r, y + .69 * r, .29 * r, .65 * r)];
-    }
-    [path lineToPoint:NSMakePoint(width, 0)];
-    [path closePath];
-    CAShapeLayer *edge = [CAShapeLayer layer];
-    edge.path = path.CGPath;
-    edge.fillColor = [NSColor colorWithSRGBRed:.83 green:.012 blue:.11 alpha:.98].CGColor;
-    edge.strokeColor = [NSColor colorWithSRGBRed:1 green:.23 blue:.33 alpha:.92].CGColor;
-    CAShapeLayer *gloss = [CAShapeLayer layer];
-    gloss.path = highlights.CGPath;
-    gloss.fillColor = [NSColor colorWithSRGBRed:1 green:.74 blue:.69 alpha:.94].CGColor;
-    [edge addSublayer:gloss];
-    return edge;
-}
-
 @implementation ShotArrival {
     __weak NSWindow *editor;
     NSPanel *overlay;
@@ -170,29 +136,20 @@ static CAShapeLayer *drips(CGFloat width) {
         NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
     overlay.contentView.wantsLayer = YES;
     CALayer *root = overlay.contentView.layer;
-    NSColor *blood = [NSColor colorWithSRGBRed:1 green:.025 blue:.16 alpha:1];
     if (effects.screen) {
         wash = [CAGradientLayer layer];
         wash.frame = root.bounds;
         wash.type = kCAGradientLayerRadial;
-        wash.startPoint = CGPointMake(.5, .5);
-        wash.endPoint = CGPointMake(1.13, 1.13);
-        wash.colors = @[
-            (id)[blood colorWithAlphaComponent:0].CGColor, (id)[blood colorWithAlphaComponent:.12].CGColor,
-            (id)[blood colorWithAlphaComponent:.75].CGColor
-        ];
-        wash.locations = @[ @0, @.58, @1 ];
-        edge = drips(NSWidth(root.bounds));
+        edge = [CAShapeLayer layer];
+        bs_wash((__bridge bloodshot_Layer *)wash, (__bridge bloodshot_Layer *)edge);
+        NSCAssert(!blood_last_trap_code(), @"Blood display effect: %s", blood_last_trap_msg());
         [root addSublayer:wash];
         [root addSublayer:edge];
     }
     if (effects.flight) {
         tile = [CALayer layer];
         tile.contents = (__bridge id)image;
-        tile.borderColor = blood.CGColor;
-        tile.shadowColor = blood.CGColor;
-        tile.shadowOffset = CGSizeZero;
-        tile.shadowRadius = 18;
+        bs_tile((__bridge bloodshot_Layer *)tile);
         [root insertSublayer:tile atIndex:effects.screen ? 1 : 0];
     }
     return self;
@@ -207,16 +164,10 @@ static CAShapeLayer *drips(CGFloat width) {
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    bloodshot_Arrival frame = bs_arrival(&from, &to, phase);
-    wash.opacity = frame.beat;
-    edge.position = CGPointMake(0, NSHeight(wash.bounds) + frame.edge_offset);
-    edge.opacity = frame.edge_opacity;
-    tile.frame = nativeRect(frame.tile);
-    tile.borderWidth = 3 * frame.beat;
-    tile.shadowOpacity = frame.beat;
-    tile.opacity = frame.tile_opacity;
-    editor.alphaValue = frame.editor_opacity;
+    editor.alphaValue = bs_transition((__bridge bloodshot_Layer *)wash, (__bridge bloodshot_Layer *)edge,
+                                      (__bridge bloodshot_Layer *)tile, &from, &to, phase);
     [CATransaction commit];
+    NSCAssert(!blood_last_trap_code(), @"Blood transition: %s", blood_last_trap_msg());
 }
 - (void)present {
     self.currentProgress = 0;
@@ -287,6 +238,13 @@ static CAShapeLayer *drips(CGFloat width) {
         NSCAssert(NSEqualRects(run->overlay.frame, screen.frame) && run->overlay.ignoresMouseEvents &&
                       window.alphaValue > 0 && window.alphaValue < 1,
                   @"display transition");
+        CAShapeLayer *rim = (CAShapeLayer *)run->edge;
+        CAShapeLayer *gloss = (CAShapeLayer *)rim.sublayers.firstObject;
+        NSCAssert(run->wash.colors.count == 3 && run->wash.locations.count == 3 &&
+                      rim.path && gloss.path && rim.position.y == NSHeight(screen.frame) &&
+                      CGRectGetWidth(CGPathGetBoundingBox(rim.path)) == NSWidth(screen.frame) &&
+                      run->tile.borderWidth > 0 && run->tile.shadowRadius == 18,
+                  @"missing edge, gradient, or tile");
         [run cancel];
         NSCAssert(!run->overlay && !run->tile.contents && window.alphaValue == 1, @"interrupted transition");
         for (int i = 0; i < 3; i++) {

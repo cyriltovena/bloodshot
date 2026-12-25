@@ -1,0 +1,163 @@
+namespace bloodshot
+
+// AppKit retains each backing layer. Core Animation retains the colors it uses.
+@repr(transparent) @derive(Copy) pub struct Layer { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct ColorRef { priv raw: u64 }
+
+@repr(transparent) @derive(Copy) struct PathRef { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct ColorStops { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Animation { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Keyframes { priv raw: u64 }
+
+extern service Layers {
+    @objc("setFrame:") fn frame(layer: Layer, move r: Bounds)
+    @objc("bounds") fn bounds(layer: Layer) -> Bounds
+    @objc("setPosition:") fn position(layer: Layer, move p: Point)
+    @objc("setOpacity:") fn opacity(layer: Layer, value: f32)
+    @objc("setShadowColor:") fn shadow(layer: Layer, color: ColorRef)
+    @objc("setShadowRadius:") fn blur(layer: Layer, radius: f64)
+    @objc("setShadowOffset:") fn offset(layer: Layer, move p: Point)
+    @objc("setShadowOpacity:") fn strength(layer: Layer, value: f32)
+    @objc_class("CAShapeLayer") fn shapes() -> NativeClass
+    @objc("layer") fn shape(cls: NativeClass) -> Layer
+    @objc("addSublayer:") fn append(layer: Layer, child: Layer)
+    @objc("appendBezierPathWithOvalInRect:") fn oval(path: Path, move r: Bounds)
+    @objc("CGPath") fn path(path: Path) -> PathRef
+    @objc("setPath:") fn outline(layer: Layer, path: PathRef)
+    @objc("setFillColor:") fn fill(layer: Layer, color: ColorRef)
+    @objc("setStrokeColor:") fn stroke(layer: Layer, color: ColorRef)
+    @objc("arrayWithObjects:count:") fn colors(cls: NativeClass, @ptr items: [ColorRef], count: u64) -> ColorStops
+    @objc("setColors:") fn stops(layer: Layer, colors: ColorStops)
+    @objc("setLocations:") fn locations(layer: Layer, points: Keyframes)
+    @objc("setStartPoint:") fn start(layer: Layer, move p: Point)
+    @objc("setEndPoint:") fn end(layer: Layer, move p: Point)
+    @objc_class("CAKeyframeAnimation") fn animations() -> NativeClass
+    @objc("animationWithKeyPath:") fn animate(cls: NativeClass, prop: NativeString) -> Animation
+    @objc("numberWithDouble:") fn number(cls: NativeClass, value: f64) -> Number
+    @objc("arrayWithObjects:count:") fn frames(cls: NativeClass, @ptr values: [Number], count: u64) -> Keyframes
+    @objc("setDuration:") fn duration(animation: Animation, seconds: f64)
+    @objc("setValues:") fn values(animation: Animation, values: Keyframes)
+    @objc("setKeyTimes:") fn times(animation: Animation, times: Keyframes)
+    @objc("addAnimation:forKey:") fn play(layer: Layer, animation: Animation, key: NativeString)
+    @objc("setWantsLayer:") fn backing(view: NativeView, enabled: bool)
+    @objc("layer") fn root(view: NativeView) -> Layer
+    @objc("CGColor") fn color(c: Color) -> ColorRef
+    @objc("setBackgroundColor:") fn background(layer: Layer, color: ColorRef)
+    @objc("setBorderColor:") fn border(layer: Layer, color: ColorRef)
+    @objc("setBorderWidth:") fn width(layer: Layer, width: f64)
+    @objc("setCornerRadius:") fn radius(layer: Layer, radius: f64)
+}
+
+fn panel_layer(v: NativeView, color: Color, radius: f64) -> Layer needs { Layers } {
+    Layers.backing(v, true)
+    let layer = Layers.root(v)
+    Layers.radius(layer, radius)
+    Layers.background(layer, Layers.color(color))
+    layer
+}
+
+priv fn frames(values: [f64]) -> Keyframes needs { Layers, Graphics, Preferences } {
+    let numbers: Vec<Number> = []
+    for value in values { numbers.push(Layers.number(Preferences.numbers(), value)) }
+    Layers.frames(Graphics.arrays(), numbers, numbers.len())
+}
+
+priv fn glow(layer: Layer, color: ColorRef, blur: f64) needs { Layers } {
+    Layers.border(layer, color)
+    Layers.shadow(layer, color)
+    Layers.offset(layer, Point {})
+    Layers.blur(layer, blur)
+}
+
+@export("bs_pulse")
+pub fn pulse(layer: Layer, area: Bounds, scale: f64) {
+    provide { Layers, Graphics, Preferences } {
+        glow(layer, Layers.color(rgb(0xff2542)), 8.0)
+        Layers.width(layer, 2.0)
+        Layers.radius(layer, 5.0)
+        Layers.strength(layer, 0.85)
+        Layers.opacity(layer, 0.0)
+        Layers.frame(layer, inset(area, -4.0, -4.0))
+        let beat = Layers.animate(Layers.animations(), native_label("opacity"))
+        Layers.values(beat, frames([0.0, 1.0, 0.24, 0.65, 0.0]))
+        Layers.times(beat, frames([0.0, 0.13, 0.38, 0.5, 1.0]))
+        Layers.duration(beat, 0.65 * scale)
+        Layers.play(layer, beat, native_label("capture"))
+    }
+}
+
+// The curves hang from the top of the display. Keep the middle of the shot clear.
+priv fn drips(edge: Layer, width: f64) needs { Graphics, Layers } {
+    let path = Graphics.path(Graphics.paths())
+    let highlights = Graphics.path(Graphics.paths())
+    Graphics.start(path, Point {})
+    let beads: [[f64; 3]; 8] = [
+        [0.022, 7.0, 44.0], [0.052, 10.0, 84.0], [0.081, 4.0, 28.0], [0.145, 6.0, 49.0]
+        [0.82, 5.0, 32.0], [0.891, 6.0, 38.0], [0.926, 10.0, 73.0], [0.969, 7.0, 52.0]
+    ]
+    for bead in beads {
+        let x = width * bead[0]
+        let r = bead[1]
+        let y = -bead[2]
+        Graphics.line(path, pt(x - 2.0 * r, 0.0))
+        Graphics.curve(path, pt(x-r, y+r), pt(x+r, -5.0), pt(x-r, y + 3.0*r))
+        Graphics.curve(path, pt(x+r, y+r), pt(x-r, y - 0.34*r), pt(x+r, y - 0.34*r))
+        Graphics.curve(path, pt(x + 2.0*r, 0.0), pt(x+r, y + 3.0*r), pt(x-r, -5.0))
+        Layers.oval(highlights, rect(x - 0.72*r, y + 0.69*r, 0.29*r, 0.65*r))
+    }
+    Graphics.line(path, pt(width, 0.0))
+    Graphics.close(path)
+    let colors = Graphics.colors()
+    Layers.outline(edge, Layers.path(path))
+    Layers.fill(edge, Layers.color(Graphics.srgb(colors, 0.83, 0.012, 0.11, 0.98)))
+    Layers.stroke(edge, Layers.color(Graphics.srgb(colors, 1.0, 0.23, 0.33, 0.92)))
+    let gloss = Layers.shape(Layers.shapes())
+    Layers.outline(gloss, Layers.path(highlights))
+    Layers.fill(gloss, Layers.color(Graphics.srgb(colors, 1.0, 0.74, 0.69, 0.94)))
+    Layers.append(edge, gloss)
+}
+
+priv fn blood_color() -> Color needs { Graphics } {
+    Graphics.srgb(Graphics.colors(), 1.0, 0.025, 0.16, 1.0)
+}
+
+@export("bs_wash")
+pub fn wash(wash: Layer, edge: Layer) {
+    provide { Graphics, Layers, Preferences } {
+        Layers.start(wash, pt(0.5, 0.5))
+        Layers.end(wash, pt(1.13, 1.13))
+        let color = blood_color()
+        let stops = [
+            Layers.color(Graphics.alpha(color, 0.0)), Layers.color(Graphics.alpha(color, 0.12))
+            Layers.color(Graphics.alpha(color, 0.75))
+        ]
+        Layers.stops(wash, Layers.colors(Graphics.arrays(), stops, stops.len()))
+        Layers.locations(wash, frames([0.0, 0.58, 1.0]))
+        drips(edge, Layers.bounds(wash).w)
+    }
+}
+
+@export("bs_tile")
+pub fn tile(layer: Layer) {
+    provide { Graphics, Layers } { glow(layer, Layers.color(blood_color()), 18.0) }
+}
+
+// Each effect can be disabled. Never query geometry from an absent layer.
+@export("bs_transition")
+pub fn transition(wash: Option<Layer>, edge: Option<Layer>, tile: Option<Layer>, source: Bounds, target: Bounds, phase: f64) -> f64 {
+    provide { Layers } {
+        let frame = arrival(source, target, phase)
+        if wash is .Some(w) && edge is .Some(e) {
+            Layers.opacity(w, frame.beat.to_f32())
+            Layers.position(e, pt(0.0, Layers.bounds(w).h + frame.edge_offset))
+            Layers.opacity(e, frame.edge_opacity.to_f32())
+        }
+        if tile is .Some(t) {
+            Layers.frame(t, frame.tile)
+            Layers.width(t, 3.0 * frame.beat)
+            Layers.strength(t, frame.beat.to_f32())
+            Layers.opacity(t, frame.tile_opacity.to_f32())
+        }
+        frame.editor_opacity
+    }
+}

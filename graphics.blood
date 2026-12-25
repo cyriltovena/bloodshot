@@ -35,6 +35,7 @@ extern service Graphics {
     fn image(photo: Image, move r: Bounds, move src: Bounds, op: u64, alpha: f64, flipped: bool, hints: u64)
     @objc_class("NSImage") fn images() -> NativeClass
     @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(cls: NativeClass, name: NativeString, description: NativeString) -> Image
+    @objc("drawInRect:") fn draw_image(photo: Image, move r: Bounds)
     @objc("size") fn image_size(photo: Image) -> Point
 
     fn string(text: [u8]) -> NativeString = "BSString"
@@ -43,6 +44,7 @@ extern service Graphics {
     @objc("sizeWithAttributes:") fn size(text: NativeString, attrs: Attributes) -> Point
     @objc("drawAtPoint:withAttributes:") fn label(text: NativeString, move p: Point, attrs: Attributes)
     @objc("drawWithRect:options:attributes:") fn note(text: NativeString, move r: Bounds, flags: i64, attrs: Attributes)
+    fn regular(size: f64, ink: Color) -> Attributes = "BSRegular"
     fn mono(size: f64, ink: Color) -> Attributes = "BSMono"
     fn medium(size: f64, ink: Color) -> Attributes = "BSMedium"
     fn semibold(size: f64, ink: Color) -> Attributes = "BSSemibold"
@@ -76,6 +78,9 @@ extern service Graphics {
 
     @objc_class("NSColor") fn colors() -> NativeClass
     @objc("colorWithSRGBRed:green:blue:alpha:") fn srgb(cls: NativeClass, r: f64, g: f64, b: f64, a: f64) -> Color
+    @objc("labelColor") fn text_color(cls: NativeClass) -> Color
+    @objc("secondaryLabelColor") fn secondary(cls: NativeClass) -> Color
+    @objc("systemGreenColor") fn green(cls: NativeClass) -> Color
     @objc("whiteColor") fn white(cls: NativeClass) -> Color
     @objc("blackColor") fn black(cls: NativeClass) -> Color
     @objc("colorWithAlphaComponent:") fn alpha(c: Color, a: f64) -> Color

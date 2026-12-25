@@ -1,0 +1,231 @@
+namespace bloodshot
+
+// These are borrowed AppKit peers. Factory methods return autoreleased
+// controls. The native content view retains them for the life of the panel.
+@repr(transparent) @derive(Copy) pub struct NativeView { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Font { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct SymbolConfig { priv raw: u64 }
+
+@repr(transparent) @derive(Copy) struct Titles { priv raw: u64 }
+
+const IMAGE_LEADING: u64 = 7
+
+extern service Controls {
+    fn toggle() -> NativeView = "BSSwitch"
+    fn divider() -> NativeView = "BSSeparator"
+    fn popup() -> NativeView = "BSPopup"
+    fn heading(view: NativeView) = "BSHeading"
+    @objc("checkboxWithTitle:target:action:") fn checkbox(cls: NativeClass, text: NativeString, target: Receiver, action: Selector) -> NativeView
+    @objc("setEnabled:") fn enable(view: NativeView, enabled: bool)
+    @objc("setStringValue:") fn value(view: NativeView, text: NativeString)
+    @objc("setTitle:") fn title(view: NativeView, text: NativeString)
+    @objc("setRefusesFirstResponder:") fn skip_focus(view: NativeView, skip: bool)
+    @objc("setContentTintColor:") fn tint(view: NativeView, color: Color)
+    @objc("setTarget:") fn target(view: NativeView, receiver: Receiver)
+    @objc("setAction:") fn action(view: NativeView, selector: Selector)
+    @objc("setState:") fn state(view: NativeView, value: i64)
+    @objc("setTag:") fn tag(view: NativeView, tag: i64)
+    @objc("setToolTip:") fn tooltip(view: NativeView, label: NativeString)
+    @objc("setAccessibilityLabel:") fn name(view: NativeView, label: NativeString)
+    @objc("setImage:") fn image(view: NativeView, image: Image)
+    @objc("setImagePosition:") fn position(view: NativeView, position: u64)
+    @objc("addItemWithTitle:") fn choice(view: NativeView, text: NativeString)
+    @objc_class("NSSegmentedControl") fn segments() -> NativeClass
+    @objc("arrayWithObjects:count:") fn labels(cls: NativeClass, @ptr items: [NativeString], count: u64) -> Titles
+    @objc("segmentedControlWithLabels:trackingMode:target:action:")
+    fn segmented(cls: NativeClass, labels: Titles, tracking: i64, target: Receiver, action: Selector) -> NativeView
+    @objc("setSelectedSegmentBezelColor:") fn segment_color(view: NativeView, color: Color)
+
+    @objc_class("NSTextField") fn fields() -> NativeClass
+    @objc("labelWithString:") fn label(cls: NativeClass, text: NativeString) -> NativeView
+    @objc("wrappingLabelWithString:") fn wrap(cls: NativeClass, text: NativeString) -> NativeView
+    @objc("setFont:") fn font(view: NativeView, font: Font)
+    @objc("setTextColor:") fn ink(view: NativeView, color: Color)
+    @objc("setAlignment:") fn align(view: NativeView, alignment: i64)
+    @objc_class("NSFont") fn fonts() -> NativeClass
+    @objc("systemFontOfSize:") fn regular(cls: NativeClass, size: f64) -> Font
+    @objc("boldSystemFontOfSize:") fn bold(cls: NativeClass, size: f64) -> Font
+    fn medium(size: f64) -> Font = "BSMediumFont"
+    fn semibold(size: f64) -> Font = "BSSemiboldFont"
+
+    @objc_class("NSButton") fn buttons() -> NativeClass
+    @objc("buttonWithTitle:target:action:") fn button(cls: NativeClass, text: NativeString, target: Receiver, action: Selector) -> NativeView
+    @objc("setBezelColor:") fn bezel(view: NativeView, color: Color)
+    @objc("setKeyEquivalent:") fn key(view: NativeView, label: NativeString)
+    @objc("setFrame:") fn place(view: NativeView, move r: Bounds)
+    @objc("addSubview:") fn add(view: NativeView, child: NativeView)
+    @objc_class("NSImageSymbolConfiguration") fn configurations() -> NativeClass
+    @objc("configurationWithPaletteColors:") fn palette(cls: NativeClass, colors: Colors) -> SymbolConfig
+    @objc("imageWithSymbolConfiguration:") fn configure(image: Image, config: SymbolConfig) -> Image
+}
+
+fn tinted_symbol(name: str, label: str, color: Color) -> Image needs { Graphics, Controls } {
+    let image = Graphics.symbol(Graphics.images(), native_label(name), native_label(label))
+    let colors = Graphics.stops(Graphics.arrays(), [color], 1)
+    Controls.configure(image, Controls.palette(Controls.configurations(), colors))
+}
+
+fn panel_button(title: NativeString, target: Receiver, action: std.ffi.CStr) -> NativeView needs { Controls, Menus } {
+    Controls.button(Controls.buttons(), title, target, Menus.selector(action))
+}
+
+fn panel_place(parent: NativeView, view: NativeView, r: Bounds, height: f64) needs { Controls } {
+    // A standard NSPanel content view has its origin in the lower left.
+    Controls.place(view, rect(r.x, height - (r.y + r.h), r.w, r.h))
+    Controls.add(parent, view)
+}
+
+fn field(text: NativeString, size: f64, wrap: bool) -> NativeView needs { Controls } {
+    let label = if wrap { Controls.wrap(Controls.fields(), text) } else { Controls.label(Controls.fields(), text) }
+    Controls.font(label, Controls.regular(Controls.fonts(), size))
+    label
+}
+
+@export("bs_guide_view")
+pub fn guide_view(owner: Receiver, parent: NativeView, card: NativeView, e: Element, height: f64) -> NativeView {
+    provide { Controls, Menus, Graphics } {
+        let title = element_text(e.text)
+        let view = match e.action.part {
+            .Caption => {
+                let v = Controls.wrap(Controls.fields(), title)
+                Controls.font(v, Controls.bold(Controls.fonts(), e.size.to_f64()))
+                v
+            }
+            .GuideStatus => {
+                let v = Controls.wrap(Controls.fields(), title)
+                Controls.align(v, 2) // NSTextAlignmentRight
+                Controls.font(v, Controls.semibold(12.0))
+                v
+            }
+            .GuideIntro => field(title, 13.0, true)
+            .GuideCard => card
+            .GuideDetail | .GuideChecked => {
+                let v = field(title, if e.action.part == .GuideDetail { 12.0 } else { 11.0 }, true)
+                Controls.ink(v, Graphics.secondary(Graphics.colors()))
+                v
+            }
+            .Reveal => panel_button(title, owner, c"reveal")
+            .Access => {
+                let v = panel_button(title, owner, c"openPrivacySettings")
+                Controls.bezel(v, Graphics.srgb(Graphics.colors(), 0.85, 0.09, 0.21, 1.0))
+                Controls.key(v, native_label("\r"))
+                v
+            }
+            _ => { assert false; card }
+        }
+        panel_place(parent, view, e.bounds, height)
+        view
+    }
+}
+
+fn element_text(buf: [u8]) -> NativeString needs { Graphics } {
+    let end = 0u64
+    while end < buf.len() && buf[end] != 0 { end += 1 }
+    Graphics.string(buf[0..end])
+}
+
+@export("bs_guide_card")
+pub fn guide_card(bounds: Bounds, ready: bool, icon: Image, name: NativeString) {
+    provide { Graphics, Controls } {
+        let palette = Graphics.colors()
+        let ink = if ready { Graphics.green(palette) } else { Graphics.srgb(palette, 1.0, 0.22, 0.32, 1.0) }
+        let path = rounded(inset(bounds, 1.0, 1.0), 14.0)
+        fill(path, Graphics.alpha(ink, 0.09))
+        stroke(path, 1.0, Graphics.alpha(ink, 0.45))
+        Graphics.draw_image(icon, rect(10.0, 10.0, 56.0, 56.0))
+        Graphics.label(name, pt(74.0, 39.0), Graphics.semibold(15.0, Graphics.text_color(palette)))
+        let hint = if ready { "Screen access granted" } else { "Drag to System Settings" }
+        Graphics.label(native_label(hint), pt(74.0, 20.0), Graphics.regular(12.0, Graphics.secondary(palette)))
+        let mark = tinted_symbol(if ready { "checkmark.circle" } else { "hand.draw" }, hint, ink)
+        Graphics.draw_image(mark, rect(bounds.w - 42.0, 27.0, 24.0, 22.0))
+    }
+}
+
+priv fn shortcut_picker(owner: Receiver, index: u64, modifier: bool) -> NativeView needs { Controls, Menus, Graphics } {
+    let v = Controls.popup()
+    if modifier {
+        for name in MODIFIERS { Controls.choice(v, native_label(name)) }
+    } else {
+        for name in KEYS { Controls.choice(v, native_label(name)) }
+    }
+    Controls.tag(v, index.to_i64())
+    let title = MODES[index].title
+    Controls.name(v, native_label(if modifier { "$title modifiers" } else { "$title key" }))
+    Controls.target(v, owner)
+    Controls.action(v, Menus.selector(c"changeShortcut:"))
+    v
+}
+
+priv fn preference(owner: Receiver, eye: NativeView, e: Element) -> NativeView needs { Controls, Menus, Graphics, Preferences } {
+    let title = element_text(e.text)
+    let part = e.action.part
+    match part {
+        .Caption => {
+            let v = Controls.label(Controls.fields(), title)
+            if e.size == 15.0 {
+                Controls.font(v, Controls.bold(Controls.fonts(), e.size.to_f64()))
+                Controls.heading(v)
+            } else if e.size == 12.0 {
+                Controls.font(v, Controls.regular(Controls.fonts(), e.size.to_f64()))
+                Controls.ink(v, Graphics.secondary(Graphics.colors()))
+            }
+            v
+        }
+        .Login | .CloseOnCopy | .Animations => {
+            let v = Controls.toggle()
+            Controls.name(v, title)
+            Controls.target(v, owner)
+            if part == .Login { Controls.action(v, Menus.selector(c"toggleLogin:")) }
+            else if part == .CloseOnCopy {
+                Controls.action(v, Menus.selector(c"toggleCloseOnCopy:"))
+                Controls.state(v, if Preferences.flag(defaults(), native_label(CLOSE_KEY)) { 1 } else { 0 })
+            } else { Controls.action(v, Menus.selector(c"changeMotion:")) }
+            v
+        }
+        .LoginItems => panel_button(title, owner, c"reviewLoginItems")
+        .Access => panel_button(title, owner, c"showAccessGuide")
+        .Reveal => {
+            let v = panel_button(title, owner, c"showAppInFinder")
+            Controls.tooltip(v, native_label("Reveal this copy of Bloodshot in Finder"))
+            v
+        }
+        .LoginHint | .ScreenHint | .Warning | .MotionHint => {
+            let v = field(title, 12.0, part == .Warning || part == .ScreenHint)
+            Controls.ink(v, Graphics.secondary(Graphics.colors()))
+            v
+        }
+        .Rule => Controls.divider()
+        .Modifiers | .Letter => shortcut_picker(owner, e.action.index.to_u64(), part == .Modifiers)
+        .Effect => {
+            let v = Controls.checkbox(Controls.buttons(), title, owner, Menus.selector(c"changeMotion:"))
+            Controls.tag(v, e.action.index.to_i64())
+            v
+        }
+        .Speed => {
+            let titles = [native_label("Slow"), native_label("Normal"), native_label("Fast")]
+            let labels = Controls.labels(Graphics.arrays(), titles, titles.len())
+            let v = Controls.segmented(Controls.segments(), labels, 0, owner, Menus.selector(c"changeMotion:"))
+            Controls.segment_color(v, rgb(0xd81735))
+            Controls.name(v, native_label("Animation speed"))
+            v
+        }
+        .PreviewEye => eye
+        .PreviewMotion => {
+            let v = panel_button(title, owner, c"previewMotion")
+            Controls.image(v, Graphics.symbol(Graphics.images(), native_label("play.fill"), native_label("Preview animations")))
+            Controls.position(v, IMAGE_LEADING)
+            Controls.bezel(v, rgb(e.background))
+            v
+        }
+        _ => { assert false; eye }
+    }
+}
+
+@export("bs_preference_view")
+pub fn preference_view(owner: Receiver, parent: NativeView, eye: NativeView, e: Element, height: f64) -> NativeView {
+    provide { Controls, Menus, Graphics, Preferences } {
+        let v = preference(owner, eye, e)
+        panel_place(parent, v, e.bounds, height)
+        v
+    }
+}

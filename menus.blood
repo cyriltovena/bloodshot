@@ -22,6 +22,9 @@ extern service Menus {
     @objc("setSubmenu:") fn attach(item: MenuItem, menu: Menu)
     @objc("setTag:") fn tag(item: MenuItem, tag: i64)
     @objc("setImage:") fn image(item: MenuItem, image: Image)
+    @objc("itemAtIndex:") fn at(menu: Menu, index: i64) -> MenuItem
+    @objc("setTitle:") fn title(item: MenuItem, title: NativeString)
+    @objc("setKeyEquivalent:") fn key(item: MenuItem, key: NativeString)
     @objc("setKeyEquivalentModifierMask:") fn modifiers(item: MenuItem, mask: u64)
 }
 

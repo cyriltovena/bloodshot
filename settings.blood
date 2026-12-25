@@ -58,12 +58,11 @@ fn settings(mut v: ui.View<Action>) {
         v.spacer("motionGap", .Fill, .Fixed(11.0))
         setting(mut v, "Animations", .Animations)
         v.spacer("effectsGap", .Fill, .Fixed(8.0))
-        let effects = ["Move shot into editor", "Screen glow and drips", "Image border pulse", "Eye and blood tear", "Blood flow on hover"]
         v.col("effects", ui.Box { gap: 6.0 }) { mut v =>
             for row in 0..3 {
                 v.row("row$row", ui.Box { h: .Fixed(24.0), gap: 4.0 }) { mut v =>
-                    for i in row*2..std.num.min(row*2+2, effects.len()) {
-                        v.button_box(effects[i], effects[i], .Fixed(204.0), .Fill, ui.StyleId.none(),
+                    for i in row*2..std.num.min(row*2+2, EFFECTS.len()) {
+                        v.button_box(EFFECTS[i].name, EFFECTS[i].name, .Fixed(204.0), .Fill, ui.StyleId.none(),
                             Action { part: .Effect, index: i.to_u32() })
                     }
                 }
@@ -93,8 +92,7 @@ pub struct LoginView {
 @repr(u32) @derive(Copy, Eq)
 pub enum Login { Off, Enabled, Review }
 
-@export("bs_login")
-pub fn login_view(state: Login, dismissed: bool) -> LoginView {
+fn login_view(state: Login, dismissed: bool) -> LoginView {
     let review = state == .Review
     // macOS may report NotFound until it creates a login item record.
     let view = LoginView { offer: state == .Off && !dismissed }
@@ -114,20 +112,21 @@ pub struct MotionOptions {
 @repr(C)
 pub struct Motion {
     speed: i64, scale: f64
+    enabled: bool, selected: [bool; 5]
     adjustable: bool, preview: bool
     fly: bool, drips: bool, pulse: bool, eye: bool, flow: bool
     hint: [u8; 64] = [0; 64]
 }
 
 // Respect Reduce Motion without losing the user's individual effect choices.
-@export("bs_motion")
-pub fn motion(options: MotionOptions) -> Motion {
+fn motion(options: MotionOptions) -> Motion {
     let o = options
     let any = o.fly || o.drips || o.pulse || o.eye || o.flow
     let play = o.enabled && any && !o.reduced
     let m = Motion {
         speed: if o.speed < 0 || o.speed > 2 { 1 } else { o.speed }
         scale: match o.speed { 0 => 1.5, 2 => 0.65, _ => 1.0 }
+        enabled: o.enabled, selected: [o.fly, o.drips, o.pulse, o.eye, o.flow]
         adjustable: o.enabled && any, preview: play
         fly: play && o.fly, drips: play && o.drips, pulse: play && o.pulse, eye: play && o.eye, flow: play && o.flow
     }

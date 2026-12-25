@@ -1,8 +1,6 @@
 #import "Access.h"
 #import "Capture.h"
 
-static NSColor *accent(void) { return [NSColor colorWithSRGBRed:1 green:.22 blue:.32 alpha:1]; }
-
 @interface BundleCard : NSView <NSDraggingSource>
 @property(nonatomic) BOOL ready;
 @end
@@ -27,32 +25,9 @@ static NSColor *accent(void) { return [NSColor colorWithSRGBRed:1 green:.22 blue
     self.needsDisplay = YES;
 }
 - (void)drawRect:(NSRect)dirty {
-    NSColor *ink = _ready ? NSColor.systemGreenColor : accent();
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 1, 1)
-                                                         xRadius:14
-                                                         yRadius:14];
-    [[ink colorWithAlphaComponent:.09] setFill];
-    [path fill];
-    [[ink colorWithAlphaComponent:.45] setStroke];
-    [path stroke];
-    [icon drawInRect:NSMakeRect(10, 10, 56, 56)];
-    [NSBundle.mainBundle.bundleURL.lastPathComponent
-           drawAtPoint:NSMakePoint(74, 39)
-        withAttributes:@{
-            NSFontAttributeName : [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold],
-            NSForegroundColorAttributeName : NSColor.labelColor
-        }];
-    NSString *hint = _ready ? @"Screen access granted" : @"Drag to System Settings";
-    [hint drawAtPoint:NSMakePoint(74, 20)
-        withAttributes:@{
-            NSFontAttributeName : [NSFont systemFontOfSize:12],
-            NSForegroundColorAttributeName : NSColor.secondaryLabelColor
-        }];
-    NSImage *mark = [NSImage imageWithSystemSymbolName:_ready ? @"checkmark.circle" : @"hand.draw"
-                              accessibilityDescription:nil];
-    mark = [mark
-        imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[ ink ]]];
-    [mark drawInRect:NSMakeRect(NSWidth(self.bounds) - 42, 27, 24, 22)];
+    bloodshot_Bounds bounds = bloodRect(self.bounds);
+    bs_guide_card(&bounds, _ready, (__bridge bloodshot_Image *)icon,
+                  (__bridge bloodshot_NativeString *)self.accessibilityLabel);
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
     return YES;
@@ -97,13 +72,6 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
     NSTextField *status, *instruction, *detail, *checked;
     NSButton *open;
 }
-- (NSTextField *)line:(NSRect)frame size:(CGFloat)size {
-    NSTextField *field = [NSTextField wrappingLabelWithString:@""];
-    field.font = [NSFont systemFontOfSize:size];
-    field.frame = frame;
-    [self.contentView addSubview:field];
-    return field;
-}
 - (instancetype)init {
     self = [super initWithContentRect:NSMakeRect(0, 0, 390, 326)
                             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -128,52 +96,20 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
                              .screen = bloodshot_Screen_Guide};
     Element nodes[MaxElements];
     NSUInteger count = presentScene(state, NULL, 0, nodes).count;
+    card = [[BundleCard alloc] initWithFrame:NSZeroRect];
     for (NSUInteger i = 0; i < count; i++) {
         const Element *e = &nodes[i];
-        NSRect r = nativeRect(e->bounds);
-        r.origin.y = state.height - NSMaxY(r);
+        bloodshot_NativeView *view = bs_guide_view((__bridge bloodshot_Receiver *)self,
+                                                    (__bridge bloodshot_NativeView *)self.contentView,
+                                                    (__bridge bloodshot_NativeView *)card, e, state.height);
+        NSCAssert(view, @"Missing guide control: %s", blood_last_trap_msg());
         switch (e->action.part) {
-        case bloodshot_Part_Caption: {
-            NSTextField *heading = [self line:r size:e->size];
-            heading.font = [NSFont boldSystemFontOfSize:e->size];
-            heading.stringValue = uiText(e->text);
-            break;
-        }
-        case bloodshot_Part_GuideStatus:
-            status = [self line:r size:12];
-            status.alignment = NSTextAlignmentRight;
-            status.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
-            break;
-        case bloodshot_Part_GuideIntro:
-            instruction = [self line:r size:13];
-            break;
-        case bloodshot_Part_GuideCard:
-            card = [[BundleCard alloc] initWithFrame:r];
-            [self.contentView addSubview:card];
-            break;
-        case bloodshot_Part_GuideDetail:
-            detail = [self line:r size:12];
-            detail.textColor = NSColor.secondaryLabelColor;
-            break;
-        case bloodshot_Part_GuideChecked:
-            checked = [self line:r size:11];
-            checked.textColor = NSColor.secondaryLabelColor;
-            break;
-        case bloodshot_Part_Reveal: {
-            NSButton *locate = [NSButton buttonWithTitle:uiText(e->text) target:self action:@selector(reveal)];
-            locate.frame = r;
-            [self.contentView addSubview:locate];
-            break;
-        }
-        case bloodshot_Part_Access:
-            open = [NSButton buttonWithTitle:uiText(e->text) target:self action:@selector(openPrivacySettings)];
-            open.bezelColor = [NSColor colorWithSRGBRed:.85 green:.09 blue:.21 alpha:1];
-            open.frame = r;
-            open.keyEquivalent = @"\r";
-            [self.contentView addSubview:open];
-            break;
-        default:
-            NSCAssert(NO, @"Missing native guide control");
+        case bloodshot_Part_GuideStatus: status = (__bridge NSTextField *)view; break;
+        case bloodshot_Part_GuideIntro: instruction = (__bridge NSTextField *)view; break;
+        case bloodshot_Part_GuideDetail: detail = (__bridge NSTextField *)view; break;
+        case bloodshot_Part_GuideChecked: checked = (__bridge NSTextField *)view; break;
+        case bloodshot_Part_Access: open = (__bridge NSButton *)view; break;
+        default: break;
         }
     }
     [self center];
@@ -240,7 +176,9 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
     NSString *url = [writer pasteboardPropertyListForType:NSPasteboardTypeFileURL];
     NSCAssert([url isEqual:NSBundle.mainBundle.bundleURL.absoluteString],
               @"drag must carry the app bundle's file URL");
-    NSCAssert(!card.ready && open.action == @selector(openPrivacySettings), @"missing setup action");
+    NSCAssert(!card.ready && open.action == @selector(openPrivacySettings) &&
+                  [open.keyEquivalent isEqual:@"\r"] && status.alignment == NSTextAlignmentRight,
+              @"missing setup action or misplaced status");
     NSRect display = NSMakeRect(-1440, 100, 1440, 900);
     for (NSNumber *x in @[ @(-1410), @(-780) ]) {
         NSRect prefs = NSMakeRect(x.doubleValue, 180, 640, 660);

@@ -109,25 +109,6 @@ static NSImage *sample(void) {
     return [[NSImage alloc] initWithCGImage:rep.CGImage size:NSZeroSize];
 }
 
-static NSImage *symbol(NSString *name, NSString *title) {
-    return [NSImage imageWithSystemSymbolName:name accessibilityDescription:title];
-}
-static NSImage *toolSymbol(NSString *name, NSString *title) {
-    // SF Symbols have different optical widths. Give every label the same starting position.
-    NSImage *glyph = symbol(name, title);
-    NSImage *icon = [NSImage imageWithSize:NSMakeSize(24, 18)
-                                   flipped:NO
-                            drawingHandler:^BOOL(NSRect rect) {
-                                NSSize size = glyph.size;
-                                CGFloat factor = 16 / MAX(size.width, size.height);
-                                CGFloat w = round(size.width * factor), h = round(size.height * factor);
-                                [glyph drawInRect:R(round(9 - w / 2), round(NSMidY(rect) - h / 2), w, h)];
-                                return YES;
-                            }];
-    icon.template = YES;
-    return icon;
-}
-
 static const NSWindowStyleMask baseWindowStyle =
     NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView;
 
@@ -140,25 +121,8 @@ static void styleWindow(NSWindow *window, NSString *title) {
 }
 
 static NSString *const closeOnCopyKey = @"CloseEditorAfterCopy";
-static NSString *const animationsKey = @"AnimationsEnabled";
-static NSString *const speedKey = @"AnimationSpeed";
-static NSString *const flyKey = @"AnimateShot";
-static NSString *const dripsKey = @"AnimateScreen";
-static NSString *const pulseKey = @"AnimateImageBorder";
-static NSString *const eyeKey = @"AnimateEye";
-static NSString *const flowKey = @"AnimateBloodFlow";
-
 static bloodshot_Motion playback(void) {
-    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    bloodshot_MotionOptions options = {.enabled = [d boolForKey:animationsKey],
-                                       .reduced = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion,
-                                       .speed = [d integerForKey:speedKey],
-                                       .fly = [d boolForKey:flyKey],
-                                       .drips = [d boolForKey:dripsKey],
-                                       .eye = [d boolForKey:eyeKey],
-                                       .pulse = [d boolForKey:pulseKey],
-                                       .flow = [d boolForKey:flowKey]};
-    return bs_motion(&options);
+    return bs_motion(NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
 }
 static ShotEffects shotEffects(void) {
     bloodshot_Motion effect = playback();
@@ -225,23 +189,12 @@ static CALayer *playPulse(NSView *view, NSRect rect, CALayer *pulse) {
     [CATransaction setDisableActions:YES];
     if (!pulse) {
         pulse = [CALayer layer];
-        pulse.borderColor = rgb(0xff2542).CGColor;
-        pulse.borderWidth = 2;
-        pulse.cornerRadius = 5;
-        pulse.shadowColor = pulse.borderColor;
-        pulse.shadowOffset = CGSizeZero;
-        pulse.shadowRadius = 8;
-        pulse.shadowOpacity = .85;
-        pulse.opacity = 0;
         [view.layer addSublayer:pulse];
     }
-    pulse.frame = NSInsetRect(rect, -4, -4);
+    bloodshot_Bounds area = bloodRect(rect);
+    bs_pulse((__bridge bloodshot_Layer *)pulse, &area, effect.scale);
     [CATransaction commit];
-    CAKeyframeAnimation *beat = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-    beat.values = @[ @0, @1, @.24, @.65, @0 ];
-    beat.keyTimes = @[ @0, @.13, @.38, @.5, @1 ];
-    beat.duration = .65 * effect.scale;
-    [pulse addAnimation:beat forKey:@"capture"];
+    NSCAssert(!blood_last_trap_code(), @"Blood pulse: %s", blood_last_trap_msg());
     return pulse;
 }
 
@@ -276,20 +229,8 @@ enum {
     WindowCapture = bloodshot_CaptureMode_Window,
     ShortcutCount
 };
-static const bloodshot_Catalog *catalog(void) {
-    static bloodshot_Catalog data;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        data = bs_catalog();
-        NSCAssert(!blood_last_trap_code(), @"Blood shortcut catalog: %s", blood_last_trap_msg());
-    });
-    return &data;
-}
 static NSString *shortcutName(Shortcut mode) {
-    return uiText(catalog()->modes[mode].title);
-}
-static NSImage *captureSymbol(Shortcut mode) {
-    return symbol(uiText(catalog()->modes[mode].icon), shortcutName(mode));
+    return (__bridge NSString *)bs_mode_text(mode, NO);
 }
 static void activateEditor(void) {
     if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular)
@@ -705,102 +646,32 @@ typedef struct {
 }
 - (SceneButton *)buttonForElement:(const Element *)e {
     bloodshot_Part part = e->action.part;
-    NSString *text = uiText(e->text), *help = uiText(e->help);
     SceneButton *b = part == bloodshot_Part_CaptureChoice ? [CaptureChoice new] : [SceneButton new];
     b.target = self;
     b.action = @selector(performControl:);
     b.sceneID = e->id;
-    b.title = text;
-    b.toolTip = help.length ? help : nil;
+    bs_button((__bridge bloodshot_NativeView *)b, e);
+    NSCAssert(!blood_last_trap_code(), @"Blood button: %s", blood_last_trap_msg());
     switch (part) {
     case bloodshot_Part_CaptureChoice: {
         Shortcut i = e->action.index;
         CaptureChoice *choice = (CaptureChoice *)b;
         launchButtons[i] = choice;
-        choice.tag = i;
         choice.style = *e;
-        choice.accessibilityLabel = shortcutName(i);
-        NSImageSymbolConfiguration *size =
-            [NSImageSymbolConfiguration configurationWithPointSize:22 weight:NSFontWeightMedium];
-        NSImageSymbolConfiguration *ink =
-            [NSImageSymbolConfiguration configurationWithPaletteColors:@[ NSColor.whiteColor ]];
-        b.image =
-            [captureSymbol(i) imageWithSymbolConfiguration:[size configurationByApplyingConfiguration:ink]];
         [self setShortcutHint:@"" forMode:i];
         break;
     }
-    case bloodshot_Part_Open:
-    case bloodshot_Part_Paste:
-        b.image = part == bloodshot_Part_Open ? symbol(@"folder", @"Open Image (⌘O)")
-                                              : symbol(@"doc.on.clipboard", @"Paste Image (⌘V)");
-        b.imagePosition = NSImageLeading;
+    case bloodshot_Part_Capture:
+        captureButton = b;
+        [self setShortcutHint:launchButtons[Area].shortcut forMode:Area];
         break;
-    case bloodshot_Part_EnableLogin:
-        break;
-    case bloodshot_Part_SelectTool:
-        b.bordered = NO;
-        b.alignment = NSTextAlignmentLeft;
-        b.tag = e->action.tool;
-        b.image = toolSymbol(uiText(toolInfo(b.tag)->icon), text);
-        b.imagePosition = NSImageLeading;
-        b.toolTip = [NSString stringWithFormat:@"%@  (%@)", help, toolKey(b.tag).uppercaseString];
-        [tools addObject:b];
-        break;
-    case bloodshot_Part_Copy:
-        copyButton = b;
-        b.bordered = NO;
-        b.wantsLayer = YES;
-        b.layer.cornerRadius = e->radius;
-        b.layer.backgroundColor = rgb(e->background).CGColor;
-        b.contentTintColor = rgb(e->ink);
-        b.font = [NSFont systemFontOfSize:e->size weight:NSFontWeightSemibold];
-        b.image = symbol(@"doc.on.doc", @"Copy");
-        b.imagePosition = NSImageLeading;
-        b.imageHugsTitle = YES;
-        b.accessibilityLabel = @"Copy";
-        break;
-    case bloodshot_Part_Units:
-        units = b;
-        break;
-    case bloodshot_Part_TogglePinStyle:
-        pinStyle = b;
-        [b setButtonType:NSButtonTypeSwitch];
-        b.refusesFirstResponder = YES;
-        break;
-    case bloodshot_Part_ResetMove:
-        break;
-    default:
-        b.title = @"";
-        b.image = symbol(text, help);
-        b.imagePosition = NSImageOnly;
-        b.accessibilityLabel = help;
-        b.bezelStyle = NSBezelStyleAccessoryBar;
-        b.showsBorderOnlyWhileMouseInside = YES;
-        b.contentTintColor = rgb(e->ink);
-        if (part == bloodshot_Part_Capture) {
-            captureButton = b;
-            b.bezelStyle = NSBezelStylePush;
-            b.showsBorderOnlyWhileMouseInside = NO;
-            b.bezelColor = rgb(e->background);
-            b.image = [b.image
-                imageWithSymbolConfiguration:[NSImageSymbolConfiguration
-                                                 configurationWithPaletteColors:@[ NSColor.whiteColor ]]];
-            [self setShortcutHint:launchButtons[Area].shortcut forMode:Area];
-        } else if (part == bloodshot_Part_CaptureMenu) {
-            b.symbolConfiguration =
-                [NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightSemibold];
-        } else if (part == bloodshot_Part_Undo) {
-            undoButton = b;
-        } else if (part == bloodshot_Part_Settings) {
-            settingsButton = b;
-            b.contentTintColor = nil;
-            b.accessibilityLabel = @"Settings";
-        } else if (part == bloodshot_Part_Dismiss) {
-            b.bordered = NO;
-            b.controlSize = NSControlSizeSmall;
-            b.contentTintColor = nil;
-            b.accessibilityLabel = @"Dismiss Login Suggestion";
-        }
+    case bloodshot_Part_SelectTool: [tools addObject:b]; break;
+    case bloodshot_Part_Copy: copyButton = b; break;
+    case bloodshot_Part_Units: units = b; break;
+    case bloodshot_Part_TogglePinStyle: pinStyle = b; break;
+    case bloodshot_Part_Undo: undoButton = b; break;
+    case bloodshot_Part_Settings: settingsButton = b; break;
+    default: break;
     }
     return b;
 }
@@ -814,37 +685,22 @@ typedef struct {
         return sidebarTitle = appTitle(sidebarEye, YES);
     case bloodshot_Part_LoginOffer:
         loginOffer = [NSView new];
-        loginOffer.wantsLayer = YES;
-        loginOffer.layer.backgroundColor = [rgb(0x250711) colorWithAlphaComponent:.85].CGColor;
-        loginOffer.layer.borderWidth = 1;
-        loginOffer.layer.borderColor = [NSColor.whiteColor colorWithAlphaComponent:.12].CGColor;
-        loginOffer.layer.cornerRadius = 16;
+        bs_login_offer((__bridge bloodshot_NativeView *)loginOffer);
         return loginOffer;
-    case bloodshot_Part_LoginIcon: {
-        NSImageView *bar = [NSImageView imageViewWithImage:symbol(uiText(e->text), @"Menu Bar")];
-        bar.contentTintColor = rgb(e->ink);
-        return bar;
-    }
+    case bloodshot_Part_LoginIcon:
     case bloodshot_Part_Hint:
-    case bloodshot_Part_Caption: {
-        NSTextField *field = [NSTextField labelWithString:uiText(e->text)];
-        field.textColor = rgb(e->ink ?: 0xe4c3c6);
-        field.font = [NSFont systemFontOfSize:e->size ?: 12];
-        field.lineBreakMode = NSLineBreakByTruncatingTail;
+    case bloodshot_Part_Caption:
+    case bloodshot_Part_Target: {
+        NSView *view = (__bridge NSView *)bs_field((__bridge bloodshot_Receiver *)self, e, !photo);
+        NSCAssert(view, @"Blood field: %s", blood_last_trap_msg());
         if (e->action.part == bloodshot_Part_Hint)
-            hint = field;
-        else if (photo)
-            dimensions = field;
-        if (!photo)
-            field.alignment = NSTextAlignmentCenter;
-        return field;
+            hint = (NSTextField *)view;
+        else if (e->action.part == bloodshot_Part_Target)
+            target = (NSTextField *)view;
+        else if (e->action.part == bloodshot_Part_Caption && photo)
+            dimensions = (NSTextField *)view;
+        return view;
     }
-    case bloodshot_Part_Target:
-        target = [NSTextField textFieldWithString:@""];
-        target.bezelStyle = NSTextFieldRoundedBezel;
-        target.placeholderString = @"Target gap";
-        target.delegate = self;
-        return target;
     case bloodshot_Part_Alignment:
         return textAlignment;
     default:
@@ -895,20 +751,9 @@ typedef struct {
         }
         if (!NSEqualRects(view.frame, rect))
             view.frame = rect;
-        if ([view isKindOfClass:SceneButton.class]) {
-            SceneButton *b = (SceneButton *)view;
-            b.enabled = !e->disabled;
-            if (e->action.part == bloodshot_Part_SelectTool) {
-                b.contentTintColor = rgb(e->ink);
-                b.font = e->selected ? font(e->size) : [NSFont systemFontOfSize:e->size];
-                b.accessibilitySelected = e->selected;
-            } else if (b == units) {
-                b.title = uiText(e->text);
-            } else if (b == pinStyle) {
-                b.state = e->selected ? NSControlStateValueOn : NSControlStateValueOff;
-            }
-        } else if (view == dimensions) {
-            dimensions.stringValue = uiText(e->text);
+        if (e->clickable || view == dimensions) {
+            bs_refresh((__bridge bloodshot_NativeView *)view, e);
+            NSCAssert(!blood_last_trap_code(), @"Blood control: %s", blood_last_trap_msg());
         }
     }
     self.needsDisplay = YES;
@@ -921,21 +766,8 @@ typedef struct {
     controls = [[Controls alloc] initWithFrame:self.bounds];
     controls.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self addSubview:controls];
-    textAlignment = [NSSegmentedControl segmentedControlWithImages:@[
-        symbol(@"text.alignleft", @"Align Left"), symbol(@"text.aligncenter", @"Center"),
-        symbol(@"text.alignright", @"Align Right")
-    ]
-                                                      trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                            target:self
-                                                            action:@selector(alignText:)];
-    textAlignment.refusesFirstResponder = YES;
-    textAlignment.selectedSegment = 0;
-    textAlignment.selectedSegmentBezelColor = rgb(0xd81735);
-    const NSTextAlignment alignments[] = {NSTextAlignmentLeft, NSTextAlignmentCenter, NSTextAlignmentRight};
-    for (NSInteger i = 0; i < textAlignment.segmentCount; i++) {
-        [textAlignment setTag:alignments[i] forSegment:i];
-        [textAlignment setToolTip:[textAlignment imageForSegment:i].accessibilityDescription forSegment:i];
-    }
+    textAlignment = (__bridge NSSegmentedControl *)bs_alignment((__bridge bloodshot_Receiver *)self);
+    NSCAssert(textAlignment, @"Blood alignment: %s", blood_last_trap_msg());
     [self updateScene];
     [self registerForDraggedTypes:@[ NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeTIFF ]];
 }
@@ -953,7 +785,7 @@ typedef struct {
     CaptureChoice *button = launchButtons[mode];
     button.shortcut = shortcut;
     button.needsDisplay = YES;
-    NSString *action = uiText(catalog()->modes[mode].hint);
+    NSString *action = (__bridge NSString *)bs_mode_text(mode, YES);
     button.toolTip = shortcut.length ? [action stringByAppendingFormat:@"  %@", shortcut] : action;
     if (mode == Area)
         captureButton.toolTip = [button.toolTip stringByAppendingString:@"  (Space selects a window)"];
@@ -1773,7 +1605,7 @@ typedef struct {
     [self message:copied ? @"Copied the image." : @"Could not copy the image."];
     if (!copied)
         return;
-    if ([NSUserDefaults.standardUserDefaults boolForKey:closeOnCopyKey])
+    if (bs_close_on_copy())
         [self.window close];
     else
         [sidebarEye play];
@@ -2047,6 +1879,14 @@ typedef struct {
     [self smokePixelLines];
     [self loadImage:sample()];
     [ShotArrival smokeWithWindow:self.window image:[photo CGImageForProposedRect:NULL context:nil hints:nil]];
+    CALayer *border = [CALayer layer];
+    bloodshot_Bounds borderFrame = bloodRect(self.imageRect);
+    bs_pulse((__bridge bloodshot_Layer *)border, &borderFrame, .7);
+    CAKeyframeAnimation *beat = (CAKeyframeAnimation *)[border animationForKey:@"capture"];
+    NSCAssert(NSEqualRects(border.frame, NSInsetRect(self.imageRect, -4, -4)) &&
+                  border.opacity == 0 && border.borderWidth == 2 && [beat.keyPath isEqual:@"opacity"] &&
+                  beat.values.count == 5 && beat.keyTimes.count == 5 && fabs(beat.duration - .455) < .001,
+              @"capture pulse must fit the image and use the selected speed");
     [self layoutSubtreeIfNeeded];
     [self setCapturing:YES];
     NSCAssert(!captureButton.enabled, @"disabled toolbar capture");
@@ -2054,6 +1894,17 @@ typedef struct {
     NSCAssert(captureButton.enabled, @"toolbar capture recovery");
     [tools[Spacing] performClick:nil];
     NSCAssert(session.tool == Spacing && !target.hidden, @"Blood tool action did not update the toolbar");
+    NSCAssert(target.delegate == self && [target.placeholderString isEqual:@"Target gap"] &&
+                  target.bezelStyle == NSTextFieldRoundedBezel && [tools[Spacing].toolTip hasSuffix:@"(S)"] &&
+                  tools[Spacing].image.template && [copyButton.accessibilityLabel isEqual:@"Copy"] &&
+                  copyButton.layer.cornerRadius > 0, @"native editor controls lost the scene style");
+    const NSTextAlignment alignments[] = {NSTextAlignmentLeft, NSTextAlignmentCenter, NSTextAlignmentRight};
+    NSCAssert(textAlignment.segmentCount == 3 && textAlignment.target == self &&
+                  textAlignment.action == @selector(alignText:), @"text alignment action");
+    for (NSInteger i = 0; i < textAlignment.segmentCount; i++)
+        NSCAssert([textAlignment tagForSegment:i] == alignments[i] &&
+                      [textAlignment toolTipForSegment:i].length && [textAlignment imageForSegment:i],
+                  @"text alignment choice %ld", (long)i);
     NSButton *zoom = [self.window standardWindowButton:NSWindowZoomButton];
     NSRect zoomFrame = [self convertRect:zoom.bounds fromView:zoom];
     NSCAssert(zoom && NSMaxY(zoomFrame) < NSMinY(sidebarTitle.frame) &&
@@ -2345,7 +2196,14 @@ typedef struct {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSDictionary *arguments = [defaults volatileDomainForName:NSArgumentDomain];
     [defaults removeVolatileDomainForName:NSArgumentDomain];
-    [defaults setVolatileDomain:@{closeOnCopyKey : @NO} forName:NSArgumentDomain];
+    [defaults setVolatileDomain:@{closeOnCopyKey : @NO, @"AnimationsEnabled" : @YES, @"AnimationSpeed" : @2,
+                                 @"AnimateShot" : @NO, @"AnimateScreen" : @YES, @"AnimateEye" : @YES,
+                                 @"AnimateImageBorder" : @NO, @"AnimateBloodFlow" : @NO}
+                       forName:NSArgumentDomain];
+    bloodshot_Motion enabled = bs_motion(NO), reduced = bs_motion(YES);
+    NSCAssert(!enabled.fly && enabled.drips && enabled.eye && !enabled.pulse && !enabled.flow &&
+                  enabled.speed == 2 && enabled.scale == .65 && !reduced.preview && !reduced.eye &&
+                  reduced.selected[3] && !reduced.selected[4], @"motion settings changed under Reduce Motion");
     [self dragFrom:P(920, 60) to:P(920, 60)];
     NSCAssert(writer && [writer validateMenuItem:copy] && !writer.string.length,
               @"pin copy must be available");
@@ -2384,18 +2242,7 @@ static const UInt32 modifiers[] = {shiftKey | cmdKey,
                                    optionKey | shiftKey | cmdKey};
 
 #define CountOf(a) (sizeof(a) / sizeof((a)[0]))
-_Static_assert(CountOf(catalog()->keys) == CountOf(codes), "missing Carbon key code");
-_Static_assert(CountOf(catalog()->modifiers) == CountOf(modifiers), "missing Carbon modifier");
-_Static_assert(CountOf(catalog()->modes) == ShortcutCount, "missing capture mode");
-
-static NSArray *choiceNames(const bloodshot_Choice *list, size_t count) {
-    NSMutableArray *names = [NSMutableArray arrayWithCapacity:count];
-    for (size_t i = 0; i < count; ++i)
-        [names addObject:uiText(list[i].name)];
-    return names;
-}
-
-static NSString *const dismissedLoginKey = @"DismissedLoginOffer";
+_Static_assert(CountOf(((bloodshot_ShortcutLabels *)0)->modes) == ShortcutCount, "missing capture mode");
 
 @interface App () {
     NSWindow *window;
@@ -2424,7 +2271,6 @@ static NSString *const dismissedLoginKey = @"DismissedLoginOffer";
     NSPopUpButton *mods[ShortcutCount], *letters[ShortcutCount];
     EventHotKeyRef hotKeys[ShortcutCount];
     bloodshot_Combo shortcuts[ShortcutCount];
-    NSArray *keyChoices, *modChoices;
     BOOL handlerReady;
 }
 @end
@@ -2456,7 +2302,7 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     BOOL enabled = status == SMAppServiceStatusEnabled;
     bloodshot_Login state = approval ? bloodshot_Login_Review
                                      : enabled ? bloodshot_Login_Enabled : bloodshot_Login_Off;
-    bloodshot_LoginView view = bs_login(state, [NSUserDefaults.standardUserDefaults boolForKey:dismissedLoginKey]);
+    bloodshot_LoginView view = bs_login(state);
     trayLogin.state = loginSwitch.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
     trayLogin.title = uiText(view.title);
     loginSwitch.hidden = approval;
@@ -2468,7 +2314,7 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     [self displayLoginStatus:SMAppService.mainAppService.status];
 }
 - (void)dismissLoginOffer {
-    [NSUserDefaults.standardUserDefaults setBool:YES forKey:dismissedLoginKey];
+    bs_setting(bloodshot_Part_Dismiss, 0, YES);
     [editor showLoginOffer:NO];
 }
 - (void)reviewLoginItems {
@@ -2611,19 +2457,23 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     for (int i = 0; i < ShortcutCount; i++)
         active[i] = hotKeys[i] != NULL;
 }
+- (bloodshot_CaptureMenus)captureMenus {
+    return (bloodshot_CaptureMenus){.tray = (__bridge bloodshot_Menu *)tray,
+                                      .file = (__bridge bloodshot_Menu *)fileMenu,
+                                      .editor = (__bridge bloodshot_Menu *)editor.captureMenu};
+}
 - (void)refreshShortcuts {
     bool active[ShortcutCount];
     [self readRegisteredModes:active];
-    bloodshot_ShortcutLabels labels = bs_shortcuts(shortcuts, ShortcutCount, active, ShortcutCount);
+    bloodshot_CaptureMenus menus = self.captureMenus;
+    uint64_t masks[CountOf(modifiers)];
+    for (size_t i = 0; i < CountOf(masks); i++)
+        masks[i] = menuModifiers(modifiers[i]);
+    bloodshot_ShortcutLabels labels = bs_shortcuts(&menus, shortcuts, ShortcutCount, active, ShortcutCount,
+                                                    masks, CountOf(masks));
+    NSCAssert(!blood_last_trap_code(), @"Blood shortcut menus: %s", blood_last_trap_msg());
     for (int i = 0; i < ShortcutCount; i++) {
         bloodshot_Combo combo = shortcuts[i];
-        NSArray *items =
-            @[ [tray itemAtIndex:i], [fileMenu itemAtIndex:i], [editor.captureMenu itemAtIndex:i] ];
-        for (NSMenuItem *item in items) {
-            item.title = uiText(labels.modes[i].title);
-            item.keyEquivalent = active[i] ? [keyChoices[combo.key] lowercaseString] : @"";
-            item.keyEquivalentModifierMask = menuModifiers(modifiers[combo.modifiers]);
-        }
         [editor setShortcutHint:uiText(labels.modes[i].hint) forMode:i];
         [letters[i] selectItemAtIndex:combo.key];
         [mods[i] selectItemAtIndex:combo.modifiers];
@@ -2638,6 +2488,8 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     if (change != bloodshot_Binding_Replace)
         return change == bloodshot_Binding_Keep;
     EventHotKeyRef next = NULL;
+    if ((NSUInteger)k >= CountOf(codes) || (NSUInteger)m >= CountOf(modifiers))
+        return NO;
     if (k && (!handlerReady || RegisterEventHotKey(codes[k], modifiers[m], (EventHotKeyID){'BShT', i},
                                                    GetApplicationEventTarget(), 0, &next)))
         return NO;
@@ -2656,19 +2508,16 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
         NSBeep();
         return;
     }
-    [NSUserDefaults.standardUserDefaults setObject:@[ keyChoices[k], modChoices[m] ]
-                                            forKey:shortcutName(i)];
+    bs_save_combo(i, &shortcuts[i]);
     [self refreshShortcuts];
 }
 - (void)refreshMotion {
     bloodshot_Motion effect = playback();
     [editor configureFlow:effect.flow];
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    BOOL on = [defaults boolForKey:animationsKey];
-    trayAnimations.state = animationSwitch.state = on ? NSControlStateValueOn : NSControlStateValueOff;
+    trayAnimations.state = animationSwitch.state = effect.enabled ? NSControlStateValueOn : NSControlStateValueOff;
     for (NSButton *box in effects) {
-        box.state = [defaults boolForKey:box.identifier] ? NSControlStateValueOn : NSControlStateValueOff;
-        box.enabled = on;
+        box.state = effect.selected[box.tag] ? NSControlStateValueOn : NSControlStateValueOff;
+        box.enabled = effect.enabled;
     }
     speed.selectedSegment = effect.speed;
     speed.enabled = effect.adjustable;
@@ -2688,16 +2537,15 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     [self refreshMotion];
 }
 - (void)changeMotion:(id)sender {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (sender == trayAnimations)
-        [defaults setBool:![defaults boolForKey:animationsKey] forKey:animationsKey];
+        bs_setting(bloodshot_Part_Animations, 0, trayAnimations.state == NSControlStateValueOff);
     else if (sender == animationSwitch)
-        [defaults setBool:animationSwitch.state == NSControlStateValueOn forKey:animationsKey];
+        bs_setting(bloodshot_Part_Animations, 0, animationSwitch.state);
     else if (sender == speed)
-        [defaults setInteger:speed.selectedSegment forKey:speedKey];
+        bs_setting(bloodshot_Part_Speed, 0, speed.selectedSegment);
     else {
         NSButton *box = sender;
-        [defaults setBool:box.state == NSControlStateValueOn forKey:box.identifier];
+        bs_setting(bloodshot_Part_Effect, box.tag, box.state);
     }
     [self motionDidChange:nil];
 }
@@ -2726,122 +2574,9 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     previewPulse = playPulse(settings.contentView, previewEye.frame, previewPulse);
 }
 - (void)toggleCloseOnCopy:(NSSwitch *)sender {
-    [NSUserDefaults.standardUserDefaults setBool:sender.state == NSControlStateValueOn forKey:closeOnCopyKey];
+    bs_setting(bloodshot_Part_CloseOnCopy, 0, sender.state);
 }
 
-- (NSView *)preferenceView:(const Element *)e {
-    NSString *label = uiText(e->text);
-    bloodshot_Part part = e->action.part;
-    switch (part) {
-    case bloodshot_Part_Caption: {
-        NSTextField *field = [NSTextField labelWithString:label];
-        if (e->size == 15) {
-            field.font = [NSFont boldSystemFontOfSize:e->size];
-            if (@available(macOS 26.0, *))
-                field.accessibilityRole = NSAccessibilityHeadingRole;
-        } else if (e->size == 12) {
-            field.font = [NSFont systemFontOfSize:e->size];
-            field.textColor = NSColor.secondaryLabelColor;
-        }
-        return field;
-    }
-    case bloodshot_Part_Login:
-    case bloodshot_Part_CloseOnCopy:
-    case bloodshot_Part_Animations: {
-        NSSwitch *toggle = [NSSwitch new];
-        toggle.accessibilityLabel = label;
-        toggle.target = self;
-        if (part == bloodshot_Part_Login) {
-            loginSwitch = toggle;
-            toggle.action = @selector(toggleLogin:);
-        } else if (part == bloodshot_Part_CloseOnCopy) {
-            closeOnCopySwitch = toggle;
-            toggle.action = @selector(toggleCloseOnCopy:);
-            toggle.state = [NSUserDefaults.standardUserDefaults boolForKey:closeOnCopyKey]
-                               ? NSControlStateValueOn
-                               : NSControlStateValueOff;
-        } else {
-            animationSwitch = toggle;
-            toggle.action = @selector(changeMotion:);
-        }
-        return toggle;
-    }
-    case bloodshot_Part_LoginItems:
-        return reviewLogin = [NSButton buttonWithTitle:label target:self action:@selector(reviewLoginItems)];
-    case bloodshot_Part_Access:
-        return reviewScreen = [NSButton buttonWithTitle:label target:self action:@selector(showAccessGuide)];
-    case bloodshot_Part_Reveal:
-        revealApp = [NSButton buttonWithTitle:label target:self action:@selector(showAppInFinder)];
-        revealApp.toolTip = @"Reveal this copy of Bloodshot in Finder";
-        return revealApp;
-    case bloodshot_Part_LoginHint:
-    case bloodshot_Part_ScreenHint:
-    case bloodshot_Part_Warning:
-    case bloodshot_Part_MotionHint: {
-        NSTextField *field = (part == bloodshot_Part_Warning || part == bloodshot_Part_ScreenHint)
-                                 ? [NSTextField wrappingLabelWithString:@""]
-                                 : [NSTextField labelWithString:@""];
-        field.font = [NSFont systemFontOfSize:12];
-        field.textColor = NSColor.secondaryLabelColor;
-        if (part == bloodshot_Part_LoginHint)
-            loginHint = field;
-        else if (part == bloodshot_Part_ScreenHint)
-            screenHint = field;
-        else if (part == bloodshot_Part_Warning)
-            warning = field;
-        else
-            motionHint = field;
-        return field;
-    }
-    case bloodshot_Part_Rule: {
-        NSBox *divider = [NSBox new];
-        divider.boxType = NSBoxSeparator;
-        return divider;
-    }
-    case bloodshot_Part_Modifiers:
-    case bloodshot_Part_Letter: {
-        NSUInteger i = e->action.index;
-        NSCAssert(i < ShortcutCount, @"Unknown shortcut");
-        NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-        BOOL modifier = part == bloodshot_Part_Modifiers;
-        if (modifier)
-            mods[i] = popup;
-        else
-            letters[i] = popup;
-        [popup addItemsWithTitles:modifier ? modChoices : keyChoices];
-        popup.tag = i;
-        popup.accessibilityLabel =
-            [shortcutName(i) stringByAppendingString:modifier ? @" modifiers" : @" key"];
-        popup.target = self;
-        popup.action = @selector(changeShortcut:);
-        return popup;
-    }
-    case bloodshot_Part_Effect: {
-        NSButton *box = [NSButton checkboxWithTitle:label target:self action:@selector(changeMotion:)];
-        box.identifier = @[ flyKey, dripsKey, pulseKey, eyeKey, flowKey ][e->action.index];
-        [effects addObject:box];
-        return box;
-    }
-    case bloodshot_Part_Speed:
-        speed = [NSSegmentedControl segmentedControlWithLabels:@[ @"Slow", @"Normal", @"Fast" ]
-                                                  trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                        target:self
-                                                        action:@selector(changeMotion:)];
-        speed.selectedSegmentBezelColor = rgb(0xd81735);
-        speed.accessibilityLabel = @"Animation speed";
-        return speed;
-    case bloodshot_Part_PreviewEye:
-        return previewEye = [EyeView new];
-    case bloodshot_Part_PreviewMotion:
-        previewEffects = [NSButton buttonWithTitle:label target:self action:@selector(previewMotion)];
-        previewEffects.image = symbol(@"play.fill", @"Preview animations");
-        previewEffects.imagePosition = NSImageLeading;
-        previewEffects.bezelColor = rgb(e->background);
-        return previewEffects;
-    default:
-        return nil;
-    }
-}
 - (void)buildSettings {
     bloodshot_Model state = {.width = 460, .height = 637, .screen = bloodshot_Screen_Settings};
     settings = [[NSPanel alloc] initWithContentRect:R(0, 0, state.width, state.height)
@@ -2853,15 +2588,38 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     settings.releasedWhenClosed = NO;
     settings.contentView.wantsLayer = YES;
     effects = [NSMutableArray array];
+    previewEye = [EyeView new];
     Element nodes[MaxElements];
     NSUInteger count = presentScene(state, NULL, 0, nodes).count;
     for (NSUInteger i = 0; i < count; i++) {
-        NSView *view = [self preferenceView:&nodes[i]];
-        NSCAssert(view, @"Missing native settings control");
-        NSRect rect = nativeRect(nodes[i].bounds);
-        rect.origin.y = state.height - NSMaxY(rect);
-        view.frame = rect;
-        [settings.contentView addSubview:view];
+        const Element *e = &nodes[i];
+        bloodshot_NativeView *view = bs_preference_view((__bridge bloodshot_Receiver *)self,
+                                                         (__bridge bloodshot_NativeView *)settings.contentView,
+                                                         (__bridge bloodshot_NativeView *)previewEye, e, state.height);
+        NSCAssert(view, @"Missing settings control: %s", blood_last_trap_msg());
+        // Retain references only for controls that receive later OS updates.
+        switch (e->action.part) {
+        case bloodshot_Part_Login: loginSwitch = (__bridge NSSwitch *)view; break;
+        case bloodshot_Part_CloseOnCopy: closeOnCopySwitch = (__bridge NSSwitch *)view; break;
+        case bloodshot_Part_Animations: animationSwitch = (__bridge NSSwitch *)view; break;
+        case bloodshot_Part_LoginItems: reviewLogin = (__bridge NSButton *)view; break;
+        case bloodshot_Part_Access: reviewScreen = (__bridge NSButton *)view; break;
+        case bloodshot_Part_Reveal: revealApp = (__bridge NSButton *)view; break;
+        case bloodshot_Part_LoginHint: loginHint = (__bridge NSTextField *)view; break;
+        case bloodshot_Part_ScreenHint: screenHint = (__bridge NSTextField *)view; break;
+        case bloodshot_Part_Warning: warning = (__bridge NSTextField *)view; break;
+        case bloodshot_Part_MotionHint: motionHint = (__bridge NSTextField *)view; break;
+        case bloodshot_Part_Modifiers:
+        case bloodshot_Part_Letter:
+            NSCAssert(e->action.index < ShortcutCount, @"Unknown shortcut");
+            (e->action.part == bloodshot_Part_Modifiers ? mods : letters)[e->action.index] =
+                (__bridge NSPopUpButton *)view;
+            break;
+        case bloodshot_Part_Effect: [effects addObject:(__bridge NSButton *)view]; break;
+        case bloodshot_Part_Speed: speed = (__bridge NSSegmentedControl *)view; break;
+        case bloodshot_Part_PreviewMotion: previewEffects = (__bridge NSButton *)view; break;
+        default: break;
+        }
     }
     [settings center];
 }
@@ -2877,8 +2635,6 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     [self refreshScreenAccess];
 }
 - (void)buildMenus {
-    keyChoices = choiceNames(catalog()->keys, CountOf(codes));
-    modChoices = choiceNames(catalog()->modifiers, CountOf(modifiers));
     NSMenu *menu = [NSMenu new];
     tray = [NSMenu new];
     tray.delegate = self;
@@ -2966,6 +2722,18 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
         }
     }
     [self buildSettings];
+    for (NSView *view in settings.contentView.subviews) {
+        if (![view isKindOfClass:NSControl.class])
+            continue;
+        NSControl *control = (NSControl *)view;
+        NSCAssert(!control.target || [control.target respondsToSelector:control.action],
+                  @"unknown settings action %@", control);
+    }
+    NSArray *keyChoices = letters[Area].itemTitles, *modChoices = mods[Area].itemTitles;
+    NSCAssert(effects.count == 5 && speed.segmentCount == 3 && [[speed labelForSegment:1] isEqual:@"Normal"] &&
+                  keyChoices.count == CountOf(codes) && modChoices.count == CountOf(modifiers) &&
+                  [keyChoices.firstObject isEqual:@"Off"] && [keyChoices.lastObject isEqual:@"P"],
+              @"settings controls must match their Blood catalogs");
     NSCAssert(ShortcutCount == 3 && [shortcutName(Area) isEqual:@"Capture Area"] &&
                   [tray itemWithTitle:@"Copy Image"].action == @selector(copyImage) &&
                   NSMinY(letters[WindowCapture].frame) > NSMaxY(warning.frame),
@@ -2998,6 +2766,30 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
         NSCAssert(![self registerMode:i key:choice.key modifier:choice.modifiers] && !shortcuts[i].key,
                   @"a failed registration must preserve the previous binding");
     }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSDictionary *arguments = [defaults volatileDomainForName:NSArgumentDomain];
+    [defaults removeVolatileDomainForName:NSArgumentDomain];
+    [defaults setVolatileDomain:@{@"Capture Full Screen": @[@"Off", @"⌥⇧⌘"],
+                                 @"Capture Area": @[@"S", @"⌃⌥⌘"],
+                                 @"Capture Window": @[@1, @"⌥⌘"]}
+                       forName:NSArgumentDomain];
+    bloodshot_Combo off = bs_load_combo(FullScreen), area = bs_load_combo(Area), bad = bs_load_combo(WindowCapture);
+    [defaults removeVolatileDomainForName:NSArgumentDomain];
+    [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
+    NSCAssert(off.key == 0 && off.modifiers == 5 && area.key == 11 && area.modifiers == 3 &&
+                  bad.key == 3 && bad.modifiers == 0, @"shortcut preference compatibility");
+    bloodshot_CaptureMenus menus = self.captureMenus;
+    bloodshot_Combo choices[] = {off, area, bad};
+    bool active[] = {false, true, false};
+    uint64_t masks[CountOf(modifiers)] = {[3] = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption};
+    bs_shortcuts(&menus, choices, ShortcutCount, active, ShortcutCount, masks, CountOf(masks));
+    for (NSMenu *menu in @[ tray, fileMenu, editor.captureMenu ]) {
+        NSMenuItem *item = [menu itemAtIndex:Area];
+        NSCAssert([item.keyEquivalent isEqual:@"s"] && item.keyEquivalentModifierMask == masks[area.modifiers] &&
+                      ![menu itemAtIndex:FullScreen].keyEquivalent.length &&
+                      [[menu itemAtIndex:WindowCapture].title hasSuffix:@"(unavailable)"],
+                  @"capture menu key equivalents");
+    }
     [self refreshShortcuts];
     [self refreshMotion];
     saveSnapshot(settings, @"build/settings.png");
@@ -3028,16 +2820,7 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     BOOL atLogin = loginLaunch(NSAppleEventManager.sharedAppleEventManager.currentAppleEvent);
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{
-        closeOnCopyKey : @YES,
-        animationsKey : @YES,
-        flyKey : @YES,
-        dripsKey : @YES,
-        pulseKey : @YES,
-        eyeKey : @YES,
-        flowKey : @YES,
-        speedKey : @1
-    }];
+    bs_defaults();
     editor = [[Editor alloc] initWithFrame:R(0, 0, 1020, 640)];
     [self buildMenus];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--smoke"]) {
@@ -3067,10 +2850,7 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     EventTypeSpec spec = {kEventClassKeyboard, kEventHotKeyPressed};
     handlerReady = InstallApplicationEventHandler(shortcut, 1, &spec, (__bridge void *)editor, NULL) == noErr;
     for (int i = 0; i < ShortcutCount; i++) {
-        NSArray *saved = [NSUserDefaults.standardUserDefaults arrayForKey:shortcutName(i)];
-        NSInteger key = saved.count == 2 ? [keyChoices indexOfObject:saved[0]] : NSNotFound;
-        NSInteger modifier = saved.count == 2 ? [modChoices indexOfObject:saved[1]] : NSNotFound;
-        shortcuts[i] = bs_preferred(i, key, modifier);
+        shortcuts[i] = bs_load_combo(i);
         [self registerMode:i key:shortcuts[i].key modifier:shortcuts[i].modifiers];
     }
     [NSWorkspace.sharedWorkspace.notificationCenter
