@@ -49,11 +49,11 @@ Look for the eye in the menu bar. Press <kbd>⇧⌘2</kbd> and drag to capture a
 <details>
 <summary><strong>Install without Homebrew</strong></summary>
 
-Download the [Mac archive](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.2/bloodshot-0.1.2-macos-universal.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.2/bloodshot-0.1.2-macos-universal.tar.gz.sha256). Open Terminal in the download folder.
+Download the [Mac archive](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.3/bloodshot-0.1.3-macos-universal.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.3/bloodshot-0.1.3-macos-universal.tar.gz.sha256). Open Terminal in the download folder.
 
 ```sh
-shasum -a 256 -c bloodshot-0.1.2-macos-universal.tar.gz.sha256 &&
-  tar -xzf bloodshot-0.1.2-macos-universal.tar.gz
+shasum -a 256 -c bloodshot-0.1.3-macos-universal.tar.gz.sha256 &&
+  tar -xzf bloodshot-0.1.3-macos-universal.tar.gz
 ```
 
 Move the complete `Bloodshot.app` from the extracted folder to **Applications**. Open it there.
