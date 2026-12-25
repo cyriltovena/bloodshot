@@ -1,9 +1,9 @@
 # Compare two builds on macOS
 
-Use separate local checkouts on the same Apple silicon Mac. Build each app with the same compiler, SDK and signing options. Run these commands from the candidate checkout. Replace `BASE_REVISION` with the commit that you want to compare.
+Use separate local checkouts on the same Apple silicon Mac. Build each app with the same compiler, SDK and signing options. Run these commands from the candidate checkout. Replace `BASE_REVISION` with a commit that pins the same Blood version in [package.blood](../package.blood).
 
 ```sh
-export BLOOD_TOOLCHAIN=0.0.22
+export BLOOD_TOOLCHAIN=0.0.23
 lab=$(mktemp -d)
 git worktree add --detach "$lab/before" BASE_REVISION
 make -C "$lab/before" test SIGN_IDENTITY=-

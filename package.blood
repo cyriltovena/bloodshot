@@ -1,6 +1,6 @@
 Package {
     name: "bloodshot"
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
     ffi: Ffi {
         symbols: [
             // Entry points called by the native host and icon tool
@@ -118,7 +118,7 @@ Package {
             name: "ui"
             source: .Git {
                 url: "https://github.com/anomalyco/blood.git"
-                rev: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+                rev: "f3fc22cb0beab5bef698feaf274a7d472deb61af"
                 path: "pkg/ui"
             }
             allow_ffi: true
