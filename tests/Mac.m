@@ -184,6 +184,50 @@ static void smokeCaptureCancel(NSView *view) {
     }
 }
 
+// The editor window stays offscreen. Let the normal responder chain handle
+// Edit > Copy without activating an application or posting global events.
+@interface HiddenEditorApp : NSApplication
+@property(nonatomic, weak) NSWindow *testWindow;
+@end
+@implementation HiddenEditorApp
+- (NSWindow *)keyWindow { return self.testWindow ?: [super keyWindow]; }
+- (NSWindow *)mainWindow { return self.testWindow ?: [super mainWindow]; }
+@end
+
+static BOOL menuCopy(NSView *editor) {
+    NSWindow *window = editor.window;
+    HiddenEditorApp *app = (HiddenEditorApp *)NSApp;
+    app.testWindow = window;
+    [window makeFirstResponder:editor];
+    NSCAssert([NSApp targetForAction:@selector(copy:)] == editor, @"wrong Copy responder");
+    NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                           modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:window.windowNumber
+                           context:nil characters:@"c" charactersIgnoringModifiers:@"c" isARepeat:NO keyCode:kVK_ANSI_C];
+    [NSApp.mainMenu update];
+    BOOL sent = [NSApp.mainMenu performKeyEquivalent:event];
+    app.testWindow = nil;
+    return sent;
+}
+
+// Check the Carbon ABI and routing with a local synthetic event. An active
+// picker rejects even a valid shortcut before it can request screen access.
+static void smokeShortcut(NSView *editor) {
+    EventRef event = NULL;
+    NSCAssert(CreateEvent(NULL, kEventClassKeyboard, kEventHotKeyPressed, 0, kEventAttributeNone, &event) == noErr,
+              @"could not create keyboard event");
+    editorSession(editor)->capturing = true;
+    const EventHotKeyID ids[] = {{'TstX', 0}, {'BShT', 3}, {'BShT', 0}, {'BShT', 1}, {'BShT', 2}};
+    for (size_t i = 0; i < sizeof(ids) / sizeof(*ids); ++i) {
+        NSCAssert(SetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, sizeof(ids[i]), &ids[i]) == noErr,
+                  @"hotkey event parameters");
+        OSStatus result = bs_hotkey(0, (uintptr_t)event, peer(editor));
+        NSCAssert(result == (i < 2 ? eventNotHandledErr : noErr) && !held(editor, "bsTask") && !blood_last_trap_code(),
+                  @"incorrect hotkey routing");
+    }
+    editorSession(editor)->capturing = false;
+    ReleaseEvent(event);
+}
+
 static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     return (__bridge NSArray *)bs_capture_arguments(&plan, (__bridge bloodshot_NativeString *)path);
 }
@@ -753,6 +797,7 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     NSInteger beforeCover = pb.changeCount;
     [self mouseDown:[self mouseEvent:NSEventTypeLeftMouseDown atPixel:P(20, 150)]];
     [self mouseDragged:[self mouseEvent:NSEventTypeLeftMouseDragged atPixel:P(320, 270)]];
+    menuCopy(self);
     NSCAssert(!self.bsCopyButton.enabled && ![self validateUserInterfaceItem:copy] &&
                   !self.annotated && !self.sheet && ![self writeImage] && pb.changeCount == beforeCover,
               @"a redaction preview must never expose the original on the clipboard or in an export");
@@ -919,6 +964,9 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     [self.bsWriter copy:copy];
     NSCAssert(!self.bsWriter && closes == 0 && [[pb dataForType:NSPasteboardTypePNG] isEqual:withPin],
               @"copying from a blank note must copy the numbered image");
+    NSInteger previous = pb.changeCount;
+    NSCAssert(menuCopy(self) && pb.changeCount > previous && closes == 0 &&
+                  [[pb dataForType:NSPasteboardTypePNG] isEqual:withPin], @"Command-C must copy the edited PNG");
     [defaults removeVolatileDomainForName:NSArgumentDomain];
     [defaults setVolatileDomain:@{closeOnCopyKey : @YES} forName:NSArgumentDomain];
     [self copyText:@"#F00000" success:@"Copied a color"];
@@ -1195,7 +1243,7 @@ int main(int argc, const char *argv[]) {
         BOOL live = argc == 2 && !strcmp(argv[1], "--live-updates");
         if (!live && (argc != 2 || strcmp(argv[1], "--smoke")))
             return 2;
-        [NSApplication sharedApplication];
+        [HiddenEditorApp sharedApplication];
         @try {
             id<TestDelegate> owner = testApp();
             smokeUpdates(owner, live);
@@ -1205,6 +1253,7 @@ int main(int argc, const char *argv[]) {
             NSCAssert(!held(owner, "bsWindow") && !editor.window, @"menu bar launch must defer the editor");
             [owner prepareEditor];
             NSCAssert(!blood_last_trap_code(), @"Blood editor: %s", blood_last_trap_msg());
+            smokeShortcut(editor);
             [FlowChecks smoke];
             [editor smoke];
             smokeCaptureCancel(editor);
