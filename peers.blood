@@ -220,31 +220,28 @@ priv fn refresh(v: NativeView, e: Element) needs { Controls, Graphics, EditorVie
     }
 }
 
-// The host owns the NSView subclasses and their strong references. It
-// copies any data it needs from the borrowed element before returning.
-extern service Host {
-    @objc("scenePeer:") fn peer(owner: Receiver, id: u64) -> Option<NativeView>
-    @objc("customPeer:") fn custom(owner: Receiver, e: Element) -> NativeView
-    @objc("mountPeer:element:") fn mount(owner: Receiver, v: NativeView, e: Element)
-}
-
-priv fn create_peer(owner: Receiver, e: Element, welcome: bool) -> NativeView needs { Host, Controls, Graphics, Layers, EditorViews, Windows, objc.BlockRuntime } {
+priv fn create_peer(owner: Receiver, e: Element, welcome: bool) -> NativeView needs { Cocoa, Workspace, Numbers, Buttons, Controls, Graphics, Layers, EditorViews, Windows, objc.BlockRuntime, std.Unsafe } {
     let v = match e.action.part {
-        .WelcomeTitle | .SidebarTitle => app_title(Host.custom(owner, e), e.action.part == .SidebarTitle)
+        .WelcomeTitle | .SidebarTitle => {
+            let eye = make_eye()
+            let sidebar = e.action.part == .SidebarTitle
+            keep_object(owner.raw, if sidebar { c"bsSidebarEye" } else { c"bsWelcomeEye" }, eye.raw)
+            app_title(eye, sidebar)
+        }
         .LoginOffer => {
-            let v = Host.custom(owner, e)
+            let v = new_view(c"NSView", Bounds {})
             login_offer(v)
             v
         }
         .LoginIcon | .Hint | .Caption | .Target => editor_field(owner, e, welcome)
-        .Alignment => Host.custom(owner, e)
+        .Alignment => control(NativeView { raw: owner.raw }, c"bsTextAlignment")
         _ => {
-            let v = Host.custom(owner, e)
+            let v = scene_button(owner, e)
             editor_button(v, e)
             v
         }
     }
-    Host.mount(owner, v, e)
+    mount_peer(owner, v, e)
     v
 }
 
@@ -259,10 +256,10 @@ pub fn present_editor(owner: Receiver, model: Model, previous: [Element], mut ou
     let layout = Layout { count }
     if count > out.len() { return layout }
     let delta = changes(previous, out[0..count])
-    provide { Host, Controls, Graphics, Layers, EditorViews, Windows, objc.BlockSys, objc.DarwinBlockRuntime } {
+    provide { Cocoa, Workspace, Numbers, Buttons, Controls, Graphics, Layers, EditorViews, Windows, objc.BlockSys, objc.DarwinBlockRuntime, std.Unsafe } {
         for i in 0..previous.len() {
             if (delta.hide & (1u64 << i)) == 0 { continue }
-            if Host.peer(owner, previous[i].id) is .Some(v) { Controls.hide(v, true) }
+            if scene_peer(owner, previous[i].id) is .Some(v) { Controls.hide(v, true) }
         }
         for i in 0..count {
             let e = out[i]
@@ -272,7 +269,7 @@ pub fn present_editor(owner: Receiver, model: Model, previous: [Element], mut ou
                 _ => {}
             }
             if (delta.update & (1u64 << i)) == 0 { continue }
-            let v = match Host.peer(owner, e.id) {
+            let v = match scene_peer(owner, e.id) {
                 .Some(view) => view
                 .None => create_peer(owner, e, model.image_w == 0)
             }

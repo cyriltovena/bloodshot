@@ -33,7 +33,7 @@ pub enum RestoreWindow { Hidden, Behind, Front }
 @repr(C) @derive(Copy)
 pub struct Visibility { shown: bool = false, active: bool = false }
 
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct CapturePlan {
     monitor: bool
     cancelled: RestoreWindow

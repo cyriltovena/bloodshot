@@ -1,0 +1,95 @@
+namespace bloodshot
+
+extern service EditorMethods {
+    @c_symbol("bs_restore_snapshot") fn restore_snapshot() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_align_text") fn align_text() -> std.ffi.CFn<fn(NativeView, Selector, NativeView) -> ()>
+    @c_symbol("bs_text_changed") fn text_changed() -> std.ffi.CFn<fn(NativeView, Selector, u64) -> ()>
+    @c_symbol("bs_text_ended") fn text_ended() -> std.ffi.CFn<fn(NativeView, Selector, u64) -> ()>
+    @c_symbol("bs_text_command") fn text_command() -> std.ffi.CFn<fn(NativeView, Selector, NativeView, Selector) -> bool>
+    @c_symbol("bs_preview_closed") fn preview_closed() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_editor_draw") fn editor_draw() -> std.ffi.CFn<fn(NativeView, Selector, move Bounds) -> ()>
+    @c_symbol("bs_editor_layout") fn editor_layout() -> std.ffi.CFn<fn(NativeView, Selector) -> ()>
+    @c_symbol("bs_gap_command") fn gap_command() -> std.ffi.CFn<fn(NativeView, Selector, NativeView, NativeView, Selector) -> bool>
+    @c_symbol("bs_editor_tracking") fn editor_tracking() -> std.ffi.CFn<fn(NativeView, Selector) -> ()>
+    @c_symbol("bs_editor_exit") fn editor_exit() -> std.ffi.CFn<fn(NativeView, Selector, u64) -> ()>
+    @c_symbol("bs_editor_moved") fn editor_moved() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_editor_press") fn editor_press() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_editor_drag") fn editor_drag() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_editor_release") fn editor_release() -> std.ffi.CFn<fn(NativeView, Selector, u64) -> ()>
+    @c_symbol("bs_drag_entered") fn drag_entered() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> u64>
+    @c_symbol("bs_drag_image") fn drag_image() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> bool>
+    @c_symbol("bs_perform_control") fn perform_control() -> std.ffi.CFn<fn(NativeView, Selector, NativeView) -> ()>
+    @c_symbol("bs_choose_tool") fn choose_tool() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_editor_key") fn editor_key() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_edit_command") fn edit_command() -> std.ffi.CFn<fn(NativeView, Selector, u64) -> ()>
+    @c_symbol("bs_editor_command") fn editor_command() -> std.ffi.CFn<fn(NativeView, Selector) -> ()>
+    @c_symbol("bs_capture_action") fn capture_action() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_editor_validate") fn editor_validate() -> std.ffi.CFn<fn(NativeView, Selector, MenuItem) -> bool>
+}
+
+@export("bs_register_editor")
+pub fn register_editor() {
+    provide { Cocoa, Responders, EditorMethods } {
+        let snapshot = subclass(c"NSObject", c"BSDocumentSnapshot")
+        add_slot<Document>(snapshot, c"_geometry")
+        Cocoa.register(snapshot)
+
+        let task = subclass(c"NSObject", c"BSRecognitionTask")
+        add_slot<RecognitionTask>(task, c"_task")
+        Cocoa.register(task)
+
+        let request = subclass(c"NSObject", c"BSCaptureRequest")
+        add_slot<u64>(request, c"_mode")
+        Cocoa.register(request)
+
+        let cls = subclass(c"NSView", c"BSEditor")
+        add_slot<Session>(cls, c"_session")
+        add_slot<Model>(cls, c"_lastModel")
+        add_slot<Layout>(cls, c"_layout")
+        add_slot<[Element; 64]>(cls, c"_elements")
+        add_slot<CapturePlan>(cls, c"_plan")
+        add_slot<bool>(cls, c"_flowEnabled")
+        conform(cls, c"NSDraggingDestination")
+        conform(cls, c"NSTextViewDelegate")
+        conform(cls, c"NSTextFieldDelegate")
+        conform(cls, c"NSUserInterfaceValidations")
+        conform(cls, c"NSWindowDelegate")
+        override_method(cls, c"isFlipped", Responders.flipped())
+        override_method(cls, c"acceptsFirstResponder", Responders.flipped())
+        let intel = std.os.host_arch_raw() is .Some(.X86_64)
+        implement(cls, c"restoreSnapshot:", EditorMethods.restore_snapshot(), c"v@:@")
+        implement(cls, c"alignText:", EditorMethods.align_text(), c"v@:@")
+        implement(cls, c"textDidChange:", EditorMethods.text_changed(), c"v@:@")
+        implement(cls, c"textDidEndEditing:", EditorMethods.text_ended(), c"v@:@")
+        implement(cls, c"textView:doCommandBySelector:", EditorMethods.text_command(), if intel { c"c@:@:" } else { c"B@:@:" })
+        implement(cls, c"windowWillClose:", EditorMethods.preview_closed(), c"v@:@")
+        override_method(cls, c"drawRect:", EditorMethods.editor_draw())
+        override_method(cls, c"layout", EditorMethods.editor_layout())
+        implement(cls, c"control:textView:doCommandBySelector:", EditorMethods.gap_command(), if intel { c"c@:@@:" } else { c"B@:@@:" })
+        override_method(cls, c"updateTrackingAreas", EditorMethods.editor_tracking())
+        override_method(cls, c"mouseExited:", EditorMethods.editor_exit())
+        override_method(cls, c"mouseMoved:", EditorMethods.editor_moved())
+        override_method(cls, c"mouseDown:", EditorMethods.editor_press())
+        override_method(cls, c"mouseDragged:", EditorMethods.editor_drag())
+        override_method(cls, c"mouseUp:", EditorMethods.editor_release())
+        implement(cls, c"draggingEntered:", EditorMethods.drag_entered(), c"Q@:@")
+        implement(cls, c"performDragOperation:", EditorMethods.drag_image(), if intel { c"c@:@" } else { c"B@:@" })
+        implement(cls, c"performControl:", EditorMethods.perform_control(), c"v@:@")
+        implement(cls, c"choose:", EditorMethods.choose_tool(), c"v@:@")
+        override_method(cls, c"keyDown:", EditorMethods.editor_key())
+        implement(cls, c"copy:", EditorMethods.edit_command(), c"v@:@")
+        implement(cls, c"paste:", EditorMethods.edit_command(), c"v@:@")
+        implement(cls, c"undo:", EditorMethods.edit_command(), c"v@:@")
+        implement(cls, c"redo:", EditorMethods.edit_command(), c"v@:@")
+        implement(cls, c"show", EditorMethods.editor_command(), c"v@:")
+        implement(cls, c"openFile", EditorMethods.editor_command(), c"v@:")
+        implement(cls, c"pasteImage", EditorMethods.editor_command(), c"v@:")
+        implement(cls, c"copyImage", EditorMethods.editor_command(), c"v@:")
+        implement(cls, c"save", EditorMethods.editor_command(), c"v@:")
+        implement(cls, c"preview", EditorMethods.editor_command(), c"v@:")
+        implement(cls, c"resetMove", EditorMethods.editor_command(), c"v@:")
+        implement(cls, c"capture:", EditorMethods.capture_action(), c"v@:@")
+        implement(cls, c"validateUserInterfaceItem:", EditorMethods.editor_validate(), if intel { c"c@:@" } else { c"B@:@" })
+        Cocoa.register(cls)
+    }
+}

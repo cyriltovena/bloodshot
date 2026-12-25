@@ -119,4 +119,5 @@ pub fn register_views() {
     register_location()
     register_flow()
     register_guide()
+    register_editor()
 }

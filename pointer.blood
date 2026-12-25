@@ -1,0 +1,254 @@
+namespace bloodshot
+
+extern service Pointer {
+    @objc("convertPoint:fromView:") fn local(view: NativeView, move p: Point, from: u64) -> Point
+    @objc("mouseLocationOutsideOfEventStream") fn location(window: NativeWindow) -> Point
+    @objc("clickCount") fn clicks(event: Receiver) -> u64
+    @objc("performWindowDragWithEvent:") fn drag(window: NativeWindow, event: Receiver)
+    @objc("removeTrackingArea:") fn remove(view: NativeView, area: NativeView)
+    @objc_super("updateTrackingAreas") fn refresh(view: NativeView, cls: NativeClass)
+    @objc("setDurationScale:") fn speed(flow: NativeView, scale: f64)
+    @objc("moveTo:avoiding:") fn move_to(flow: NativeView, move p: Point, move image: Bounds)
+    @objc("lift") fn lift(flow: NativeView)
+}
+
+@c_fn("bs_editor_tracking")
+pub fn editor_tracking(view: NativeView, cmd: Selector) {
+    provide { Cocoa, Pointer, Buttons } {
+        Pointer.refresh(view, Cocoa.lookup(c"BSEditor"))
+        if component(view, c"bsTracker") is .Some(area) { Pointer.remove(view, area) }
+        let tracker = add_tracking(view, 0x223) // enter, exit and move in the visible area of the key window
+        keep_object(view.raw, c"bsTracker", tracker.raw)
+    }
+}
+
+@c_fn("bs_editor_exit")
+pub fn editor_exit(view: NativeView, cmd: Selector, event: u64) {
+    provide { Cocoa, Pointer, Buttons, std.Unsafe } {
+        if component(view, c"bsFlow") is .Some(flow) { Pointer.lift(flow) }
+        let s = session(view).read()
+        s.hovering = false
+        session(view).write(s)
+        if s.gesture.kind == .Idle {
+            keep_object(view.raw, c"bsPending", 0)
+            Buttons.invalidate(view, true)
+        }
+    }
+}
+
+@export("bs_pixel_at")
+pub fn pixel_at(view: NativeView, location: Point) -> Point {
+    provide { Cocoa, Pointer, std.Unsafe } {
+        let p = Pointer.local(view, location, 0)
+        pixel(session(view).read().doc, scene_layout(view).canvas, p.x, p.y)
+    }
+}
+
+@export("bs_ruler_pixel")
+pub fn ruler_pixel(view: NativeView) -> Point {
+    provide { Cocoa, Pointer, Responders, std.Unsafe } {
+        let s = session(view).read()
+        pixel_at(view, if s.hovering { s.pointer } else { Pointer.location(Responders.window(view)) })
+    }
+}
+
+@export("bs_pixel_data")
+pub fn pixel_data(view: NativeView) -> Option<PixelCache> {
+    provide { Cocoa } {
+        let raw = held_object(view.raw, c"bsPixels")
+        if raw != 0 { return .Some(PixelCache { raw }) }
+        let .Some(image) = photo(view) else { return .None }
+        let cache = pixel_cache(image)
+        if cache is .Some(data) { keep_object(view.raw, c"bsPixels", data.raw) }
+        cache
+    }
+}
+
+fn new_pending(view: NativeView) -> NativeMark needs { Cocoa } {
+    NativeMark { raw: keep_new(view.raw, c"bsPending", c"BSMark").raw }
+}
+
+@export("bs_probe_at")
+pub fn probe_at(view: NativeView, p: Point, flip: bool) {
+    provide { Cocoa, Buttons, Cards, History, std.Unsafe } {
+        Buttons.invalidate(view, true)
+        let s = session(view).read()
+        let result = probe(mut s, p, flip, Cards.value(control(view, c"bsTarget")))
+        if result.row || result.column { scan(pixel_data(view), mut result) }
+        s.axis = result.axis
+        session(view).write(s)
+        if !result.visible {
+            keep_object(view.raw, c"bsPending", 0)
+            return
+        }
+        let mark = active_mark(view, c"bsPending") ?? new_pending(view)
+        History.reshape(mark, result.mark)
+    }
+}
+
+@export("bs_explain_mode")
+pub fn explain_mode(view: NativeView) {
+    provide { Cocoa, std.Unsafe } {
+        editor_message(view, .Some(mode_hint(session(view).read(), true)))
+    }
+}
+
+@c_fn("bs_gap_command")
+pub fn gap_command(view: NativeView, cmd: Selector, field: NativeView, writer: NativeView, action: Selector) -> bool {
+    provide { Cocoa, Cards, Workspace, Responders } {
+        if held_object(view.raw, c"bsTarget") != field.raw { return false }
+        if action.raw == Cocoa.sel(c"cancelOperation:").raw { let _ = Cards.abort(field) }
+        else if action.raw != Cocoa.sel(c"insertNewline:").raw { return false }
+        focus_editor(view)
+        probe_at(view, ruler_pixel(view), false)
+        explain_mode(view)
+        true
+    }
+}
+
+@export("bs_track_pointer")
+pub fn track_pointer(view: NativeView, event: Receiver) -> Hover {
+    provide { Cocoa, Events, std.Unsafe } {
+        let input = HoverInput {
+            location: Events.point(event), writing: held_object(view.raw, c"bsWriter") != 0
+            effects: slot<bool>(view.raw, c"_flowEnabled").read()
+        }
+        let s = session(view).read()
+        let result = hover(mut s, input)
+        session(view).write(s)
+        result
+    }
+}
+
+@c_fn("bs_editor_moved")
+pub fn editor_moved(view: NativeView, cmd: Selector, event: Receiver) {
+    let result = track_pointer(view, event)
+    provide { Cocoa, Pointer, Events, std.Unsafe } {
+        if result.animate {
+            let p = Pointer.local(view, Events.point(event), 0)
+            let image = scene_layout(view).canvas
+            if held_object(view.raw, c"bsFlow") == 0 && !contains(image, p) {
+                if hover_view(view) is .Some(flow) {
+                    keep_object(view.raw, c"bsFlow", flow.raw)
+                    Pointer.speed(flow, current_motion().scale)
+                } else {
+                    slot<bool>(view.raw, c"_flowEnabled").write(false)
+                }
+            }
+            if component(view, c"bsFlow") is .Some(flow) { Pointer.move_to(flow, p, image) }
+        }
+        if result.measure { probe_at(view, ruler_pixel(view), false) }
+    }
+}
+
+@export("bs_pinned")
+pub fn show_measurement(view: NativeView, shape: Shape) {
+    provide { Cocoa, Graphics, std.Unsafe } {
+        let dimension = gap_label(shape, session(view).read().points)
+        editor_message(view, .Some(Graphics.append_text(native_label("Pinned  "), dimension)))
+    }
+}
+
+@export("bs_edit_target")
+pub fn edit_target(view: NativeView) {
+    provide { Cocoa, Cards, Documents, Marks, History, std.Unsafe } {
+        let marks = saved_marks(view)
+        let index = Marks.count(marks) - 1
+        let last = Marks.at(marks, index)
+        let shape = History.shape(last)
+        let alert = Cocoa.create(Cocoa.lookup(c"NSAlert"))
+        defer Cocoa.release(alert.raw)
+        let points = session(view).read().points
+        let field = gap_alert(Alert { raw: alert.raw }, shape, points)
+        if Documents.run(alert) == 1000 {
+            checkpoint(view)
+            let replacement = History.copy(Receiver { raw: last.raw })
+            defer Cocoa.release(replacement.raw)
+            let mark = NativeMark { raw: replacement.raw }
+            shape.target = target_pixels(Cards.value(field), points)
+            History.reshape(mark, shape)
+            History.replace(marks, index, mark)
+            show_measurement(view, shape)
+        }
+    }
+}
+
+fn clipboard(view: NativeView) -> Option<Pasteboard> needs { Cocoa } {
+    let raw = held_object(view.raw, c"bsClipboard")
+    if raw == 0 { .None } else { .Some(Pasteboard { raw }) }
+}
+
+@export("bs_transfer_text")
+pub fn transfer_text(view: NativeView, text: NativeString, message: NativeString) {
+    provide { Cocoa, Graphics } {
+        let ok = copy_text(clipboard(view), .Some(text))
+        editor_message(view, .Some(if ok { message } else { native_label("Could not copy text.") }))
+    }
+}
+
+@export("bs_pick_color")
+pub fn pick_color(view: NativeView, p: Point) {
+    provide { Graphics } {
+        if pixel_data(view) is .Some(data) && sample_color(sample_row(data, p.y.to_i64()), p.x.to_i64()) is .Some(hex) {
+            transfer_text(view, hex, Graphics.append_text(native_label("Copied "), hex))
+        } else {
+            editor_message(view, .Some(native_label("Cannot sample this color.")))
+        }
+    }
+}
+
+@c_fn("bs_editor_press")
+pub fn editor_press(view: NativeView, cmd: Selector, event: Receiver) {
+    provide { Cocoa, Events, Responders, Pointer, Workspace, History, Marks, std.Unsafe } {
+        if component(view, c"bsFlow") is .Some(flow) { History.stop(flow) }
+        let _ = track_pointer(view, event)
+        finish_card(view, true)
+        focus_editor(view)
+        keep_object(view.raw, c"bsPending", 0)
+        keep_object(view.raw, c"bsOriginal", 0)
+        let p = Pointer.local(view, Events.point(event), 0)
+        let image = scene_layout(view).canvas
+        if !contains(image, p) {
+            Pointer.drag(Responders.window(view), event)
+            return
+        }
+        let marks = saved_marks(view)
+        let s = session(view).read()
+        let result = press(mut s, image, p, Pointer.clicks(event), marks)
+        session(view).write(s)
+        match result.kind {
+            .Idle => return
+            .Target => { edit_target(view); return }
+            .Select | .Translate => { editor_message(view, .None); return }
+            .Ruler => { probe_at(view, result.pixel, false); return }
+            .Sample => { pick_color(view, result.pixel); return }
+            _ => {}
+        }
+        let pending = if result.index < Marks.count(marks) {
+            let old = Marks.at(marks, result.index)
+            if s.tool == .Text { edit_card(view, old); return }
+            keep_object(view.raw, c"bsOriginal", old.raw)
+            clone_mark(view, c"bsPending", old)
+        } else { new_pending(view) }
+        History.reshape(pending, s.gesture.initial)
+        editor_message(view, .None)
+    }
+}
+
+@c_fn("bs_editor_drag")
+pub fn editor_drag(view: NativeView, cmd: Selector, event: Receiver) {
+    provide { Cocoa, Events, Responders, History, Buttons, std.Unsafe } {
+        if session(view).read().gesture.kind == .Idle { return }
+        let _ = track_pointer(view, event)
+        let p = pixel_at(view, Events.point(event))
+        let s = session(view).read()
+        if s.gesture.kind == .Ruler { probe_at(view, p, false); return }
+        let pending = active_mark(view, c"bsPending")
+        let shape = match pending { .Some(mark) => History.shape(mark), .None => Shape {} }
+        drag_to(mut s, p, (Responders.flags(event) & SHIFT_FLAG) != 0, scene_layout(view).canvas.w, mut shape)
+        session(view).write(s)
+        if pending is .Some(mark) { History.reshape(mark, shape) }
+        update_scene(view)
+        Buttons.invalidate(view, true)
+    }
+}

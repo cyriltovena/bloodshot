@@ -14,7 +14,7 @@ pub struct Shape {
 @repr(u32) @derive(Copy, Eq)
 pub enum Drag { Idle, Select, Translate, Ruler, Draw, Pin, Anchor, Note, Sample, Target }
 
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct Gesture {
     kind: Drag = .Idle
     start: Point = Point {}

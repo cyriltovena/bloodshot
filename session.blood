@@ -2,7 +2,7 @@ namespace bloodshot
 
 // AppKit keeps the image, text objects, and undo stack. This value owns the
 // live interaction. Only its document geometry belongs in an undo snapshot.
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct Session {
     doc: Document = Document { width: 0, height: 0 }
     gesture: Gesture = Gesture {}

@@ -86,12 +86,12 @@ static void measureFlow(BOOL editor) {
     printf("flow %s %.4f %u %u\n", editor ? "cursor" : "waves", trail / count, liquid.bead, liquid.ripple);
 }
 
-@implementation Editor (Bench)
+@implementation NSView (Bench)
 // Repeat the common load, pin and copy path in one running editor. Avoid
 // including the pause for deferred AppKit work in the per-image timer.
 - (void)benchmarkShots {
-    clipboard = [NSPasteboard pasteboardWithUniqueName];
-    flowEnabled = NO;
+    self.bsClipboard = [NSPasteboard pasteboardWithUniqueName];
+    [self configureFlow:NO];
     NSUndoManager *undo = self.window.undoManager;
     undo.groupsByEvent = NO;
     NSData *png = [NSData dataWithContentsOfFile:@"fixture.png"];
@@ -108,17 +108,17 @@ static void measureFlow(BOOL editor) {
             NSCAssert([self toolShortcut:'p'], @"no pin tool");
             [undo beginUndoGrouping];
             [self dragFrom:P(900, 300) to:P(900, 300)];
-            [self->writer insertText:@"Align this label" replacementRange:self->writer.selectedRange];
+            [self.bsWriter insertText:@"Align this label" replacementRange:self.bsWriter.selectedRange];
             [self finishCard:YES];
             [undo endUndoGrouping];
-            NSCAssert(self->marks.count == 1 && [self->marks.lastObject.text isEqual:@"Align this label"],
+            NSCAssert(self.bsMarks.count == 1 && [self.bsMarks.lastObject.text isEqual:@"Align this label"],
                       @"missing pin note");
             [self cacheDisplayInRect:self.bounds toBitmapImageRep:buffer];
             NSCAssert([self writeImage], @"copy failed");
             [self suspend];
         });
         @autoreleasepool {
-            NSData *out = [clipboard dataForType:NSPasteboardTypePNG];
+            NSData *out = [self.bsClipboard dataForType:NSPasteboardTypePNG];
             if (!first)
                 first = out;
             NSCAssert(first.length && [out isEqualToData:first], @"copy changed on image %d", i);
@@ -127,14 +127,14 @@ static void measureFlow(BOOL editor) {
         memory(phase);
     }
     NSCAssert([first writeToFile:@"output.png" atomically:YES], @"missing PNG");
-    [clipboard releaseGlobally];
-    clipboard = nil;
+    [self.bsClipboard releaseGlobally];
+    self.bsClipboard = nil;
     NSCAssert(!self.window.visible, @"benchmark window was visible");
 }
 
 - (void)benchmark {
-    clipboard = [NSPasteboard pasteboardWithUniqueName];
-    flowEnabled = NO; // Measure the editor without a live cursor or display link.
+    self.bsClipboard = [NSPasteboard pasteboardWithUniqueName];
+    [self configureFlow:NO]; // Measure the editor without a live cursor or display link.
     NSUndoManager *undo = self.window.undoManager;
     undo.groupsByEvent = NO;
     @autoreleasepool {
@@ -149,22 +149,22 @@ static void measureFlow(BOOL editor) {
     memory("loaded");
     measure("first_ruler", 1, ^(__unused int i) {
         NSCAssert([self toolShortcut:'s'], @"no spacing tool");
-        NSCAssert(self->pending.length == 40, @"wrong gap");
+        NSCAssert(self.bsPending.length == 40, @"wrong gap");
     });
     memory("spacing");
     measure("hover", 2048, ^(int i) {
         NSPoint p = P(480 * (i % 7 + 1), 120 + 240 * (i % 9));
         [self mouseMoved:[self mouseEvent:NSEventTypeMouseMoved atPixel:p]];
-        NSCAssert(self->pending.length == 40, @"wrong ruler");
+        NSCAssert(self.bsPending.length == 40, @"wrong ruler");
     });
     measure("sweep", 2048, ^(int i) {
         NSPoint p = P(480 + (i % 31) - 15, 120 + (i / 31) % 70);
         [self mouseMoved:[self mouseEvent:NSEventTypeMouseMoved atPixel:p]];
-        NSCAssert(self->pending.length == 40, @"wrong gap in horizontal sweep");
+        NSCAssert(self.bsPending.length == 40, @"wrong gap in horizontal sweep");
     });
     measure("flip", 120, ^(int i) {
         NSCAssert([self toolShortcut:'s'], @"no ruler flip");
-        NSCAssert(self->pending.vertical == !(i % 2), @"wrong axis");
+        NSCAssert(self.bsPending.vertical == !(i % 2), @"wrong axis");
     });
     [self toolShortcut:'m'];
     memory("after_ruler");
@@ -174,12 +174,12 @@ static void measureFlow(BOOL editor) {
     }
     memory("display");
     measure("warm_ruler", 1, ^(__unused int i) {
-        NSCAssert([self toolShortcut:'s'] && self->pending.length == 40, @"wrong warm ruler");
+        NSCAssert([self toolShortcut:'s'] && self.bsPending.length == 40, @"wrong warm ruler");
     });
     memory("warm_spacing");
     measure("tracking", 120, ^(int i) {
         [self mouseMoved:[self mouseEvent:NSEventTypeMouseMoved atPixel:P(480, 40 + i)]];
-        NSCAssert(self->pending.length == 40, @"lost the live ruler");
+        NSCAssert(self.bsPending.length == 40, @"lost the live ruler");
     });
     [self toolShortcut:'m'];
     [undo beginUndoGrouping];
@@ -200,7 +200,7 @@ static void measureFlow(BOOL editor) {
     const Tool palette[] = {Pin, Arrow, Frame, Move};
     const Tool *order = palette;
     measure("control", 240, ^(int i) {
-        [self performControl:self->tools[order[i % 4]]];
+        [self performControl:self.bsTools[order[i % 4]]];
     });
     [self toolShortcut:'p'];
     measure("annotate", 12, ^(int i) {
@@ -208,14 +208,14 @@ static void measureFlow(BOOL editor) {
         NSPoint p = P(330 + 930 * (i % 4), 350 + 720 * (i / 4));
         [self dragFrom:p to:p];
         for (NSString *piece in @[ @"Adjust ", @"this ", @"radius" ])
-            [self->writer insertText:piece replacementRange:self->writer.selectedRange];
+            [self.bsWriter insertText:piece replacementRange:self.bsWriter.selectedRange];
         [self finishCard:YES];
-        NSCAssert(self->marks.count == (NSUInteger)i + 1 &&
-                      [self->marks.lastObject.text isEqual:@"Adjust this radius"],
+        NSCAssert(self.bsMarks.count == (NSUInteger)i + 1 &&
+                      [self.bsMarks.lastObject.text isEqual:@"Adjust this radius"],
                   @"incorrect pin %d", i + 1);
         [undo endUndoGrouping];
     });
-    NSCAssert(marks.count == 12 && [marks.lastObject.text isEqual:@"Adjust this radius"], @"lost a pin");
+    NSCAssert(self.bsMarks.count == 12 && [self.bsMarks.lastObject.text isEqual:@"Adjust this radius"], @"lost a pin");
     memory("editing");
     @autoreleasepool {
         NSBitmapImageRep *buffer = [self bitmapImageRepForCachingDisplayInRect:self.bounds];
@@ -229,10 +229,10 @@ static void measureFlow(BOOL editor) {
     });
     memory("copied");
     @autoreleasepool {
-        NSData *bytes = [clipboard dataForType:NSPasteboardTypePNG];
+        NSData *bytes = [self.bsClipboard dataForType:NSPasteboardTypePNG];
         NSCAssert([bytes writeToFile:@"output.png" atomically:YES], @"missing PNG");
-        [clipboard releaseGlobally];
-        clipboard = nil;
+        [self.bsClipboard releaseGlobally];
+        self.bsClipboard = nil;
         [self suspend];
     }
     idle("retained");
@@ -243,7 +243,7 @@ static void measureFlow(BOOL editor) {
 @implementation App (Bench)
 - (void)benchmark {
     @autoreleasepool {
-        editor = [[Editor alloc] initWithFrame:R(0, 0, 1020, 640)];
+        editor = makeEditor();
         [self buildMenus];
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--shots"]) {

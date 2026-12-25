@@ -64,12 +64,14 @@ pub fn register_animation() {
 
 @export("bs_eye")
 pub fn new_eye() -> NativeView {
-    provide { Cocoa, Layers, Buttons } {
-        let v = new_view(c"BSEyeView", Bounds {})
-        Layers.backing(v, true)
-        let _ = add_tracking(v, 0x221)
-        v
-    }
+    provide { Cocoa, Layers, Buttons } { make_eye() }
+}
+
+fn make_eye() -> NativeView needs { Cocoa, Layers, Buttons } {
+    let v = new_view(c"BSEyeView", Bounds {})
+    Layers.backing(v, true)
+    let _ = add_tracking(v, 0x221)
+    v
 }
 
 @c_fn("bs_eye_progress")
