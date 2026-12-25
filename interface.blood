@@ -7,6 +7,7 @@ pub struct Model {
     width: f32, height: f32
     image_w: i64 = 0, image_h: i64 = 0
     tool: Tool = .Move
+    axis: Axis = .Auto
     displaced: bool = false, points: bool = false, writing: bool = false
     offer_login: bool = false, capturing: bool = false, can_undo: bool = false
     settings: bool = false
@@ -172,7 +173,8 @@ fn toolbar(m: Model, mut v: ui.View<Action>) {
         for t in TOOLS {
             if t.tool == m.tool {
                 let suffix = if original(m.tool, m.displaced) { "    ·    Original" } else { "" }
-                v.text_box("size", "${t.name}    ·    ${m.image_w} × ${m.image_h} px$suffix", .Fill, .Fixed(16.0), caption(mut v))
+                let direction = match m.axis { .Auto => "", .Horizontal => " ↔", .Vertical => " ↕" }
+                v.text_box("size", "${t.name}$direction    ·    ${m.image_w} × ${m.image_h} px$suffix", .Fill, .Fixed(16.0), caption(mut v))
             }
         }
         v.spacer("sizeGap", .Fixed(10.0), .Fill)

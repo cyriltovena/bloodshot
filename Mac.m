@@ -324,6 +324,24 @@ static const bloodshot_ToolInfo *toolInfo(Tool tool) {
     return &list[tool];
 }
 static NSString *toolKey(Tool tool) { return [NSString stringWithFormat:@"%c", toolInfo(tool)->key]; }
+static NSString *toolLetter(NSEvent *event) {
+    if (event.modifierFlags &
+        (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))
+        return nil;
+    return event.charactersIgnoringModifiers.lowercaseString;
+}
+
+// The target accepts a distance. Only this field gives S back to the ruler.
+@interface GapFieldEditor : NSTextView
+@end
+@implementation GapFieldEditor
+- (void)keyDown:(NSEvent *)event {
+    if (!self.hasMarkedText && [toolLetter(event) isEqual:toolKey(Spacing)])
+        [self.window.contentView keyDown:event];
+    else
+        [super keyDown:event];
+}
+@end
 
 typedef bloodshot_Element Element;
 enum { MaxElements = 64 };
@@ -626,8 +644,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 }
 @end
 
-@interface Editor
-    : NSView <NSDraggingDestination, NSTextViewDelegate, NSUserInterfaceValidations, NSWindowDelegate> {
+@interface Editor : NSView <NSDraggingDestination, NSTextViewDelegate, NSTextFieldDelegate,
+                            NSUserInterfaceValidations, NSWindowDelegate> {
     int64_t box[8];
     NSImage *photo;
     NSPasteboard *clipboard;
@@ -659,12 +677,14 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSBox *card;
     NSMutableArray<Mark *> *marks;
     NSTextField *target;
+    GapFieldEditor *gapEditor;
     Mark *pending;
     NSPoint hover;
     BOOL hasHover;
     BOOL dragging;
     Tool tool;
-    int axis, unit;
+    bloodshot_Axis axis;
+    int unit;
     NSTrackingArea *tracker;
     NSBitmapImageRep *pixels;
     NSPanel *previewPanel;
@@ -705,6 +725,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                              .image_w = box[0],
                              .image_h = box[1],
                              .tool = tool,
+                             .axis = axis,
                              .displaced = box[6] || box[7],
                              .points = unit == 2,
                              .writing = writer != nil,
@@ -912,6 +933,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         target = [NSTextField textFieldWithString:@""];
         target.bezelStyle = NSTextFieldRoundedBezel;
         target.placeholderString = @"Target gap";
+        target.delegate = self;
         return target;
     case bloodshot_Part_Alignment:
         return textAlignment;
@@ -1280,7 +1302,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     dotPins = NO;
     if (tool != Spacing && tool != Color)
         pixels = nil;
-    axis = 0;
+    axis = bloodshot_Axis_Auto;
     pending = nil;
     dragging = NO;
 
@@ -1373,28 +1395,32 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     return pixels;
 }
 - (void)probe:(NSPoint)p flip:(BOOL)flip {
-    pending = nil;
-    if (!NSPointInRect(p, R(0, 0, box[0], box[1]))) {
+    self.needsDisplay = YES;
+    NSPoint origin = dragging ? start : p;
+    if (!NSPointInRect(origin, R(0, 0, box[0], box[1]))) {
+        pending = nil;
         if (flip)
-            axis = axis == 1 ? 2 : 1;
-        self.needsDisplay = YES;
+            axis = axis == bloodshot_Axis_Horizontal ? bloodshot_Axis_Vertical : bloodshot_Axis_Horizontal;
         return;
     }
-    NSBitmapImageRep *src = self.pixelData;
-    int64_t edges[4] = {0};
-    bs_gap(src.bitmapData, src.bytesPerRow * src.pixelsHigh, src.bytesPerRow, box[0], box[1], p.x, p.y, edges,
-           4);
-    BOOL vertical = axis ? axis == 2 : bs_axis(edges, 4, box[0], box[1]);
-    if (flip) {
-        vertical = !vertical;
-        axis = vertical ? 2 : 1;
+    BOOL manual = dragging && hypot(p.x - start.x, p.y - start.y) >= 3;
+    int64_t edges[4] = {origin.x, MIN(box[0], MAX(0, p.x)), origin.y, MIN(box[1], MAX(0, p.y))};
+    if (!manual) {
+        NSBitmapImageRep *src = self.pixelData;
+        bs_gap(src.bitmapData, src.bytesPerRow * src.pixelsHigh, src.bytesPerRow, box[0], box[1], origin.x,
+               origin.y, edges, 4);
     }
-    pending = [Mark new];
+    bloodshot_Ruler ruler = {.width = box[0], .height = box[1], .lock = axis, .manual = manual, .flip = flip};
+    bloodshot_Axis direction = bs_axis(edges, 4, &ruler);
+    if (flip)
+        axis = direction;
+    BOOL vertical = direction == bloodshot_Axis_Vertical;
+    if (!pending)
+        pending = [Mark new];
     pending.tool = Spacing;
-    pending.a = vertical ? P(p.x, edges[2]) : P(edges[0], p.y);
-    pending.b = vertical ? P(p.x, edges[3]) : P(edges[1], p.y);
+    pending.a = vertical ? P(origin.x, edges[2]) : P(edges[0], origin.y);
+    pending.b = vertical ? P(origin.x, edges[3]) : P(edges[1], origin.y);
     pending.target = target.doubleValue * unit;
-    self.needsDisplay = YES;
 }
 - (void)mouseMoved:(NSEvent *)e {
     hover = e.locationInWindow;
@@ -1625,7 +1651,12 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     if (!dragging)
         return;
     hover = e.locationInWindow;
+    hasHover = YES;
     NSPoint p = [self pixelAt:hover];
+    if (tool == Spacing) {
+        [self probe:p flip:NO];
+        return;
+    }
     p.x = MAX(0, MIN(p.x, box[0]));
     p.y = MAX(0, MIN(p.y, box[1]));
     if (tool == Move) {
@@ -1634,12 +1665,6 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                     e.modifierFlags & NSEventModifierFlagShift);
         else
             bs_select(box, 8, start.x, start.y, p.x, p.y);
-    } else if (tool == Spacing) {
-        CGFloat dx = p.x - start.x, dy = p.y - start.y;
-        if (hypot(dx, dy) < 3)
-            return;
-        pending.a = start;
-        pending.b = fabs(dx) > fabs(dy) ? P(p.x, start.y) : P(start.x, p.y);
     } else if (tool == Pin && original) {
         CGFloat dx = p.x - start.x, dy = p.y - start.y;
         if (hypot(dx, dy) * NSWidth(self.imageRect) / box[0] < 2)
@@ -1774,6 +1799,25 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     } else
         [self message:nil];
 }
+- (NSTextView *)fieldEditorFor:(id)client {
+    if (!target || client != target)
+        return nil;
+    if (!gapEditor) {
+        gapEditor = [GapFieldEditor new];
+        gapEditor.fieldEditor = YES;
+    }
+    return gapEditor;
+}
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)action {
+    if (control != target || (action != @selector(insertNewline:) && action != @selector(cancelOperation:)))
+        return NO;
+    if (action == @selector(cancelOperation:))
+        [target abortEditing];
+    [self.window makeFirstResponder:self];
+    [self probe:self.rulerPixel flip:NO];
+    [self showRulerAxis];
+    return YES;
+}
 - (void)showRulerAxis {
     [self message:@[
         @"Automatic axis · S flips the ruler", @"Horizontal · S flips the ruler · ← returns to auto",
@@ -1789,10 +1833,10 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         return YES;
     }
     if (action.part == bloodshot_Part_FlipRuler) {
-        if (!dragging) {
-            [self probe:self.rulerPixel flip:YES];
-            [self showRulerAxis];
-        }
+        if (target.currentEditor)
+            [self.window makeFirstResponder:self];
+        [self probe:self.rulerPixel flip:YES];
+        [self showRulerAxis];
         return YES;
     }
     if (action.part != bloodshot_Part_SelectTool)
@@ -1803,9 +1847,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     return YES;
 }
 - (void)keyDown:(NSEvent *)e {
-    if (photo && !(e.modifierFlags &
-                   (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))) {
-        NSString *key = e.charactersIgnoringModifiers.lowercaseString;
+    if (photo) {
+        NSString *key = toolLetter(e);
         if (e.isARepeat && (tool == Spacing || tool == Pin) && [key isEqual:toolKey(tool)])
             return;
         if (key.length == 1 && [self toolShortcut:[key characterAtIndex:0]])
@@ -1820,10 +1863,12 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         return;
     }
     if (tool == Spacing && k >= NSUpArrowFunctionKey && k <= NSRightArrowFunctionKey) {
-        if (dragging || e.isARepeat)
+        if (e.isARepeat)
             return;
-        int choice = (k == NSUpArrowFunctionKey || k == NSDownArrowFunctionKey) ? 2 : 1;
-        axis = axis == choice ? 0 : choice;
+        bloodshot_Axis choice = (k == NSUpArrowFunctionKey || k == NSDownArrowFunctionKey)
+                                    ? bloodshot_Axis_Vertical
+                                    : bloodshot_Axis_Horizontal;
+        axis = axis == choice ? bloodshot_Axis_Auto : choice;
         [self probe:self.rulerPixel flip:NO];
         [self showRulerAxis];
         return;
@@ -2311,8 +2356,32 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert([self toolShortcut:'s'] && tool == Spacing && pending && !pending.vertical &&
                   pending.length == 21,
               @"S must show the automatic ruler without a mouse move");
-    target.stringValue = @"44";
-    NSCAssert([self toolShortcut:'s'] && pending.vertical && pending.a.x == gapPoint.x &&
+    [self.window makeFirstResponder:target];
+    NSTextView *input = (NSTextView *)target.currentEditor;
+    [input insertText:@"44" replacementRange:input.selectedRange];
+    [input doCommandBySelector:@selector(insertNewline:)];
+    NSCAssert(target.doubleValue == 44 && self.window.firstResponder == self && pending.target == 44,
+              @"Return must apply the gap and give S back to the ruler");
+    [self.window makeFirstResponder:target];
+    input = (NSTextView *)target.currentEditor;
+    [input insertText:@"88" replacementRange:input.selectedRange];
+    [input doCommandBySelector:@selector(cancelOperation:)];
+    NSCAssert(target.doubleValue == 44 && self.window.firstResponder == self && pending.target == 44,
+              @"Escape must cancel the gap edit and return focus to the ruler");
+    [self.window makeFirstResponder:target];
+    NSCAssert(target.currentEditor == gapEditor && gapEditor,
+              @"only the target needs a ruler-aware field editor");
+    [gapEditor keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                              location:NSZeroPoint
+                                         modifierFlags:0
+                                             timestamp:0
+                                          windowNumber:self.window.windowNumber
+                                               context:nil
+                                            characters:@"s"
+                           charactersIgnoringModifiers:@"s"
+                                             isARepeat:NO
+                                               keyCode:kVK_ANSI_S]];
+    NSCAssert(self.window.firstResponder == self && pending.vertical && pending.a.x == gapPoint.x &&
                   pending.target == 44,
               @"S must flip the live ruler at the same pixel");
     NSCAssert([self toolShortcut:'s'] && !pending.vertical && pending.length == 21 && pending.target == 44 &&
@@ -2326,10 +2395,23 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert([self toolShortcut:'s'] && pending.vertical && marks.count == 1 && marks.lastObject == gap &&
                   !gap.vertical,
               @"flipping must preserve a pinned ruler");
+    [self mouseDown:[self mouseEvent:NSEventTypeLeftMouseDown atPixel:P(457, 95)]];
+    [self mouseDragged:[self mouseEvent:NSEventTypeLeftMouseDragged atPixel:P(537, 145)]];
+    NSCAssert(pending.vertical && pending.length == 50 && [dimensions.stringValue containsString:@"↕"],
+              @"a wider drag must still use the locked vertical axis");
+    NSCAssert([self toolShortcut:'s'] && !pending.vertical && pending.length == 80 &&
+                  [dimensions.stringValue containsString:@"↔"],
+              @"S must flip a drag without a mouse move");
+    [self mouseDragged:[self mouseEvent:NSEventTypeLeftMouseDragged atPixel:P(468, 145)]];
+    NSCAssert(!pending.vertical && pending.length == 11, @"drag must keep the new horizontal axis");
+    NSCAssert([self toolShortcut:'s'] && pending.vertical && pending.length == 50,
+              @"flip back while dragging");
+    [self mouseUp:[self mouseEvent:NSEventTypeLeftMouseUp atPixel:P(468, 145)]];
+    NSCAssert(marks.count == 2 && marks.lastObject.vertical && marks.lastObject.length == 50,
+              @"a drag must pin only the last direction");
     [self choose:tools[Spacing]];
-    NSCAssert(!axis && !pending, @"the Spacing button must restore auto detection");
-    [self dragFrom:P(457, 95) to:P(457, 145)];
-    NSCAssert(marks.lastObject.vertical && marks.lastObject.length == 50, @"wrong vertical ruler");
+    NSCAssert(axis == bloodshot_Axis_Auto && !pending && ![dimensions.stringValue containsString:@"↕"],
+              @"the Spacing button must restore auto detection");
     [units performClick:nil];
     NSCAssert([[marks.lastObject dimension:unit] isEqual:@"25 pt"], @"Retina conversion");
     [units performClick:nil];
@@ -3272,6 +3354,9 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {
     return NO;
+}
+- (id)windowWillReturnFieldEditor:(NSWindow *)sender toObject:(id)client {
+    return sender == window ? [editor fieldEditorFor:client] : nil;
 }
 - (void)windowWillClose:(NSNotification *)note {
     if (note.object == settings) {

@@ -28,12 +28,35 @@ pub fn gap(data: [u8], stride: i64, w: i64, h: i64, x: i64, y: i64, mut bounds: 
     bounds[3] = b
 }
 
-@export("bs_axis")
-pub fn axis(bounds: [i64], w: i64, h: i64) -> bool {
+@repr(u32) @derive(Copy, Eq)
+pub enum Axis { Auto, Horizontal, Vertical }
+
+@repr(C) @derive(Copy)
+pub struct Ruler {
+    width: i64, height: i64
+    lock: Axis = .Auto
+    manual: bool = false, flip: bool = false
+}
+
+priv fn vertical_gap(bounds: [i64], w: i64, h: i64) -> bool {
     let horizontal = bounds[0] > 0 && bounds[1] < w
     let vertical = bounds[2] > 0 && bounds[3] < h
     if horizontal != vertical { return vertical }
     bounds[3]-bounds[2] < bounds[1]-bounds[0]
+}
+
+// A manual ruler follows the longer drag component. A gap follows the shorter
+// bounded span. An explicit axis must win in both cases.
+@export("bs_axis")
+pub fn axis(bounds: [i64], ruler: Ruler) -> Axis {
+    let vertical = match ruler.lock {
+        .Horizontal => false
+        .Vertical => true
+        .Auto => if ruler.manual {
+            magnitude(bounds[3] - bounds[2]) >= magnitude(bounds[1] - bounds[0])
+        } else { vertical_gap(bounds, ruler.width, ruler.height) }
+    }
+    if vertical != ruler.flip { .Vertical } else { .Horizontal }
 }
 
 test "gap counts the background only, tolerates noise and respects row stride" {
@@ -47,8 +70,32 @@ test "gap counts the background only, tolerates noise and respects row stride" {
     let edges: Vec<i64> = [0,0,0,0]
     gap(bytes,28,6,5,3,2,mut edges)
     assert edges[0] == 2 && edges[1] == 4 && edges[2] == 1 && edges[3] == 4
-    assert !axis(edges,6,5)
+    let ruler = Ruler { width: 6, height: 5 }
+    assert axis(edges, ruler) == .Horizontal
+    ruler.flip = true
+    assert axis(edges, ruler) == .Vertical
     gap(bytes,28,6,5,0,3,mut edges)
-    assert axis(edges,6,5)
+    ruler.flip = false
+    assert axis(edges, ruler) == .Vertical
     assert edges[0] == 0 && edges[1] == 1
+}
+
+test "S reverses the live axis and holds it across clicks and drags" {
+    let edges: [i64; 4] = [80, 60, 25, 100]
+    let ruler = Ruler { width: 200, height: 150, manual: true }
+    assert axis(edges, ruler) == .Vertical
+    ruler.flip = true
+    ruler.lock = axis(edges, ruler)
+    assert ruler.lock == .Horizontal
+    ruler.flip = false
+    assert axis(edges, ruler) == .Horizontal
+    ruler.flip = true
+    ruler.lock = axis(edges, ruler)
+    assert ruler.lock == .Vertical
+    let gap: [i64; 4] = [60, 80, 25, 100]
+    ruler.manual = false
+    ruler.flip = false
+    assert axis(gap, ruler) == .Vertical
+    ruler.flip = true
+    assert axis(gap, ruler) == .Horizontal
 }

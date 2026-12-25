@@ -75,7 +75,9 @@ open -R "$(brew --prefix cyriltovena/tap/bloodshot)/libexec/Bloodshot.app"
 
 ![A proposed 44 px move to the right, with a striped strip at the original position](docs/move.png)
 
-**Measure a gap.** Press <kbd>S</kbd> and point at a gap. Tap <kbd>S</kbd> again to flip the ruler between horizontal and vertical. Click to pin the measurement. Double-click to add a target such as **21 → 44 px**. Drag for a manual ruler. For a Retina capture, switch from pixels to points.
+**Measure a gap.** Press <kbd>S</kbd> and point at a gap. Click to pin the measurement or drag for a manual ruler. Tap <kbd>S</kbd> again to flip the live ruler, even during a drag. **↔** or **↕** shows the locked axis. Click **Spacing** to restore automatic detection. For a Retina capture, switch from pixels to points.
+
+**Show the desired gap.** Enter **44** in **Target gap** and press <kbd>Return</kbd>. Click a 21 px gap to mark it **21 → 44 px**. You can also double-click a gap to set its target. In the field, <kbd>S</kbd> keeps the value and flips the ruler. <kbd>Esc</kbd> cancels the edit.
 
 **Attach a note.** Press <kbd>P</kbd> and click to drop a numbered pin. Type a note and press <kbd>Return</kbd>, or press <kbd>Esc</kbd> for the pin alone. The number stays visible in the editor and the exported image. Drag the note to reposition it. Drag the pin to move both. Click either to edit the note. Clear the text and press <kbd>Return</kbd> to remove just the note.
 

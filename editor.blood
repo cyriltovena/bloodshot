@@ -23,7 +23,7 @@ pub fn translate(mut box: [i64], dx: i64, dy: i64, lock: bool) {
     box[7] = if lock && horizontal { 0 } else { std.num.clamp(dy, -box[3], box[1] - box[3] - box[5]) }
 }
 
-priv fn magnitude(v: i64) -> i64 { if v < 0 { -v } else { v } }
+fn magnitude(v: i64) -> i64 { if v < 0 { -v } else { v } }
 
 test "select backwards across image edges and reset displacement" {
     let b: Vec<i64> = [200, 80, 0, 0, 0, 0, 3, 5]
