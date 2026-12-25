@@ -10,4 +10,5 @@
 @end
 @interface FlowChecks : NSObject
 + (void)smoke;
++ (void)checkView;
 @end

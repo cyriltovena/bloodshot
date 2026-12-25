@@ -2438,6 +2438,7 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
             [self prepareEditor];
             [FlowChecks smoke];
             [editor smoke];
+            [FlowChecks checkView];
             NSCAssert(NSApp.activationPolicy == NSApplicationActivationPolicyAccessory && !statusItem,
                       @"tests must stay out of the Dock and menu bar");
         } @catch (NSException *exception) {

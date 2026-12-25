@@ -107,7 +107,6 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
         puts("Metal unavailable, skipped hover render");
         return;
     }
-    [self checkView];
     NSCAssert(FlowRenderer.shared, @"Metal pipeline failed");
     MTLTextureDescriptor *desc =
         [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
