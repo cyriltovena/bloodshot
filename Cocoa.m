@@ -89,3 +89,9 @@ NSImage *BSToolSymbol(NSImage *glyph) {
     icon.template = YES;
     return icon;
 }
+
+// Both image and text copies stay on this Mac.
+NSPasteboardType BSPreparePasteboard(NSPasteboard *board, BOOL png) {
+    [board prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    return png ? NSPasteboardTypePNG : NSPasteboardTypeString;
+}

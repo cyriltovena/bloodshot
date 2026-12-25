@@ -3,18 +3,20 @@ Package {
     toolchain: "0.0.22"
     ffi: Ffi {
         symbols: [
-            "bs_authorize", "bs_access", "bs_pin", "bs_note", "bs_finish_note", "bs_frame", "bs_card",
-            "bs_dimension", "bs_canvas", "bs_render_sheet", "bs_render_region", "bs_selection", "bs_shot",
-            "bs_window", "bs_guide", "bs_arrival", "bs_backdrop", "bs_choice", "bs_guide_view",
-            "bs_guide_card", "bs_preference_view", "bs_pixel", "bs_arrow", "bs_offset", "bs_sheet",
-            "bs_preview", "bs_flow", "bs_drag", "bs_icon", "bs_pulse", "bs_wash", "bs_tile",
-            "bs_transition", "bs_menus", "bs_cursor_tile", "bs_track", "bs_tick", "bs_texture",
-            "bs_scissor", "bs_alignment", "bs_login_offer", "bs_field", "bs_button", "bs_refresh",
-            "bs_pointer", "bs_capture", "bs_display", "bs_screen_rect", "bs_defaults", "bs_close_on_copy",
-            "bs_login", "bs_motion", "bs_setting", "bs_model", "bs_load", "bs_restore", "bs_unsaved",
-            "bs_route", "bs_press", "bs_release", "bs_readback", "bs_mode_text", "bs_preferred",
-            "bs_binding", "bs_load_combo", "bs_save_combo", "bs_shortcuts", "bs_probe", "bs_scan",
-            "bs_tools", "bs_original", "bs_mode_hint",
+            "bs_authorize", "bs_access", "bs_pin", "bs_frame", "bs_card", "bs_dimension", "bs_canvas",
+            "bs_render_sheet", "bs_render_region", "bs_selection", "bs_shot", "bs_window", "bs_guide",
+            "bs_arrival", "bs_backdrop", "bs_choice", "bs_guide_view", "bs_guide_card",
+            "bs_preference_view", "bs_pixel", "bs_arrow", "bs_offset", "bs_sheet", "bs_preview", "bs_flow",
+            "bs_drag", "bs_icon", "bs_pulse", "bs_wash", "bs_tile", "bs_transition", "bs_menus",
+            "bs_cursor_tile", "bs_track", "bs_tick", "bs_texture", "bs_scissor", "bs_alignment",
+            "bs_login_offer", "bs_field", "bs_button", "bs_refresh", "bs_pointer", "bs_capture",
+            "bs_display", "bs_screen_rect", "bs_lines", "bs_row", "bs_column", "bs_color", "bs_defaults",
+            "bs_close_on_copy", "bs_login", "bs_motion", "bs_setting", "bs_model", "bs_load", "bs_restore",
+            "bs_unsaved", "bs_route", "bs_press", "bs_release", "bs_readback", "bs_mode_text",
+            "bs_preferred", "bs_binding", "bs_load_combo", "bs_save_combo", "bs_shortcuts", "bs_probe",
+            "bs_scan_row", "bs_scan_column", "bs_placeholder", "bs_open_note", "bs_layout_note",
+            "bs_commit_note", "bs_tools", "bs_original", "bs_mode_hint", "bs_copy_image", "bs_copy_text",
+            "bs_save_image",
 
             "checkboxWithTitle:target:action:", "setEnabled:", "setStringValue:", "setTitle:",
             "setRefusesFirstResponder:", "setContentTintColor:", "setTarget:", "setAction:", "setState:",
@@ -57,15 +59,23 @@ Package {
             "setSelectedSegment:", "setTag:forSegment:", "setToolTip:forSegment:", "NSImageView",
             "imageViewWithImage:", "setLineBreakMode:", "textFieldWithString:", "setPlaceholderString:",
             "setDelegate:", "NSScreen", "mainScreen", "screens", "count", "objectAtIndex:", "frame",
-            "NSUserDefaults", "standardUserDefaults", "boolForKey:", "integerForKey:", "setBool:forKey:",
-            "setInteger:forKey:", "NSNumber", "numberWithBool:", "numberWithInteger:", "NSDictionary",
+            "pixelsWide", "colorAtX:y:", "NSColorSpace", "sRGBColorSpace", "colorUsingColorSpace:",
+            "redComponent", "greenComponent", "blueComponent", "NSUserDefaults", "standardUserDefaults",
+            "boolForKey:", "integerForKey:", "setBool:forKey:", "setInteger:forKey:", "NSNumber",
+            "numberWithBool:", "numberWithInteger:", "NSDictionary",
             "dictionaryWithObjects:forKeys:count:", "registerDefaults:", "arrayForKey:",
-            "setObject:forKey:", "isEqual:", "lowercaseString", "BSSwitch", "BSSeparator", "BSPopup",
-            "BSHeading", "BSMediumFont", "BSSemiboldFont", "NSRectFillUsingOperation", "NSRectFill",
-            "NSRectClip", "BSString", "BSDecimal", "BSRegular", "BSMono", "BSMedium", "BSSemibold",
-            "BSParagraph", "BSNoteSize", "sel_registerName", "BSToolSymbol", "BSSymbolSize"
+            "setObject:forKey:", "isEqual:", "lowercaseString", "setContentViewMargins:", "setRichText:",
+            "setDrawsBackground:", "textContainer", "setLineFragmentPadding:", "setContainerSize:",
+            "setInsertionPointColor:", "setString:", "font", "pointSize", "NSCharacterSet",
+            "whitespaceAndNewlineCharacterSet", "stringByTrimmingCharactersInSet:", "isEqualToString:",
+            "setData:forType:", "setString:forType:", "writeToURL:atomically:", "BSSwitch", "BSSeparator",
+            "BSPopup", "BSHeading", "BSMediumFont", "BSSemiboldFont", "NSRectFillUsingOperation",
+            "NSRectFill", "NSRectClip", "BSString", "BSDecimal", "BSRegular", "BSMono", "BSMedium",
+            "BSSemibold", "BSParagraph", "BSNoteSize", "sel_registerName", "BSToolSymbol", "BSSymbolSize",
+            "CGContextSaveGState", "CGContextRestoreGState", "CGContextClipToRect", "CGContextDrawImage",
+            "BSPreparePasteboard"
         ]
-        macos: Link { c_sources: ["Cocoa.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "QuartzCore"] }
+        macos: Link { c_sources: ["Cocoa.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "QuartzCore", "CoreGraphics"] }
     }
     deps: [
         Dep {

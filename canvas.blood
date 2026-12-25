@@ -18,7 +18,7 @@ pub fn note_frame(mark: Shape, image: Bounds, zoom: f64, text: NativeString, edi
 
 fn measure_card(mark: Shape, image: Bounds, zoom: f64, text: NativeString, editing: bool) -> Card needs { Graphics } {
     let empty = Graphics.length(text) == 0
-    let content = if empty { native_label(if mark.tool == .Pin { "Add a note…" } else { "Type here" }) } else { text }
+    let content = if empty { native_label(if mark.tool == .Pin { NOTE_PLACEHOLDER } else { "Type here" }) } else { text }
     let type = text_metrics(mark, image, zoom)
     let size = Graphics.note_size(content, type.size, type.width)
     card_layout(mark, image, zoom, MeasuredText { width: size.x, height: size.y, editing, empty })
@@ -162,8 +162,27 @@ pub fn render_sheet(s: Session, photo: Image, plan: Sheet, marks: [Annotation]) 
     }
 }
 
+// Source pixels have integral edges. Reject the entire edit before drawing
+// anything if a crop is out of bounds or a cover would miss the source.
+priv fn inside_image(doc: Document, area: Bounds) -> bool {
+    area.x >= 0.0 && area.y >= 0.0 && area.w > 0.0 && area.h > 0.0 &&
+        area.x + area.w <= doc.width.to_f64() && area.y + area.h <= doc.height.to_f64() &&
+        area.x == std.f64.round(area.x) && area.y == std.f64.round(area.y) &&
+        area.w == std.f64.round(area.w) && area.h == std.f64.round(area.h)
+}
+
+priv fn valid_region(doc: Document, edit: Commit) -> bool {
+    match edit.edit {
+        .Cover => edit.area.x == 0.0 && edit.area.y == 0.0 && edit.area.w == doc.width.to_f64() &&
+                  edit.area.h == doc.height.to_f64() && inside_image(doc, edit.mask)
+        .Crop | .Recognize => inside_image(doc, edit.area)
+        _ => false
+    }
+}
+
 @export("bs_render_region")
 pub fn render_region(doc: Document, photo: Image, edit: Commit, marks: [Annotation]) -> bool {
+    if !valid_region(doc, edit) { return false }
     provide { Graphics } {
         let dest = rect(-edit.area.x, -edit.area.y, doc.width.to_f64(), doc.height.to_f64())
         Graphics.image(photo, dest, Bounds {}, 1, 1.0, true, 0)
@@ -173,12 +192,8 @@ pub fn render_region(doc: Document, photo: Image, edit: Commit, marks: [Annotati
                     draw_annotation(item, dest, 1.0, false)
                 }
             }
-            .Cover => {
-                if edit.mask.w <= 0.0 || edit.mask.h <= 0.0 { return false }
-                fill(rounded(edit.mask, 0.0), rgb(0))
-            }
-            .Recognize => {}
-            _ => return false
+            .Cover => fill(rounded(edit.mask, 0.0), rgb(0))
+            _ => {}
         }
         true
     }
@@ -192,4 +207,23 @@ test "gap captions use the same precision in points and pixels" {
         mark.target = 0.0
         assert dimension(mark, true) == "10.5 pt"
     }
+}
+
+test "an incomplete or misplaced cover never exports source pixels" {
+    let doc = Document { width: 400, height: 240 }
+    let edit = Commit { edit: .Cover, area: extent(doc), mask: rect(379.0, 100.0, 21.0, 140.0) }
+    assert valid_region(doc, edit)
+    edit.mask.w = 22.0
+    assert !valid_region(doc, edit)
+    edit.mask.w = 0.0
+    assert !valid_region(doc, edit)
+    edit.mask = rect(1.5, 1.0, 5.0, 5.0)
+    assert !valid_region(doc, edit)
+    edit.mask = rect(1.0, 1.0, 5.0, 5.0)
+    edit.area.w = 399.0
+    assert !valid_region(doc, edit)
+    edit.edit = .Crop
+    assert valid_region(doc, edit)
+    edit.area.y = -1.0
+    assert !valid_region(doc, edit)
 }

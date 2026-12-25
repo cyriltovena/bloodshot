@@ -63,6 +63,7 @@ pub struct Probe {
     row: bool = false, column: bool = false
     flip: bool = false, visible: bool = false
     mark: Shape = Shape { tool: .Spacing }
+    reach: i64 = 0, edges: [i64; 4] = [0; 4]
 }
 
 priv fn finish_ruler(mut result: Probe, edges: [i64], doc: Document, manual: bool) {
@@ -86,7 +87,7 @@ priv fn finish_ruler(mut result: Probe, edges: [i64], doc: Document, manual: boo
 pub fn probe(doc: Document, gesture: Gesture, p: Point, lock: Axis, flip: bool, target: f64) -> Probe {
     let drag = gesture.kind == .Ruler
     let origin = if drag { gesture.start } else { p }
-    let result = Probe { axis: lock, flip }
+    let result = Probe { axis: lock, flip, reach: doc.height }
     if !contains(extent(doc), origin) {
         if flip { result.axis = if lock == .Horizontal { .Vertical } else { .Horizontal } }
         return result
@@ -104,18 +105,29 @@ pub fn probe(doc: Document, gesture: Gesture, p: Point, lock: Axis, flip: bool, 
     result
 }
 
-@export("bs_scan")
-pub fn scan(mut result: Probe, doc: Document, row: [u8], column: [u8], stride: i64) {
-    let edges: [i64; 4] = [0; 4]
-    let p = result.mark.a
-    if result.row && !span(row, 4, doc.width, p.x.to_i64(), doc.width, mut edges[0..2]) { return }
-    if result.column {
-        // A bounded horizontal gap wins ties. Once the vertical span reaches
-        // that length it cannot win. A flip still needs the entire other span.
-        let bounded = edges[0] > 0 && edges[1] < doc.width
-        let limit = if result.axis == .Auto && bounded && !result.flip { edges[1] - edges[0] } else { doc.height }
-        if !span(column, stride, doc.height, p.y.to_i64(), limit, mut edges[2..4]) { return }
+@export("bs_scan_row")
+pub fn scan_row(mut result: Probe, doc: Document, row: [u8]) {
+    let x = result.mark.a.x.to_i64()
+    if !span(row, 4, doc.width, x, doc.width, mut result.edges[0..2]) {
+        result.column = false
+        return
     }
+    let edges = result.edges
+    if !result.column {
+        finish_ruler(mut result, edges, doc, false)
+        return
+    }
+    // A bounded horizontal gap wins ties. Neither drawing nor scanning
+    // needs to pass that distance unless the user flips the ruler.
+    if result.axis == .Auto && !result.flip && edges[0] > 0 && edges[1] < doc.width {
+        result.reach = std.num.min(doc.height, edges[1] - edges[0])
+    }
+}
+
+@export("bs_scan_column")
+pub fn scan_column(mut result: Probe, doc: Document, column: [u8], stride: i64) {
+    let edges = result.edges
+    if !span(column, stride, doc.height, result.mark.a.y.to_i64(), result.reach, mut edges[2..4]) { return }
     finish_ruler(mut result, edges, doc, false)
 }
 
@@ -167,17 +179,15 @@ test "S reverses the live axis and holds it across clicks and drags" {
     assert axis(gap, ruler) == .Horizontal
 }
 
-
 test "probing requests pixels only for an automatic gap and rejects truncated rows" {
     let d = Document { width: 64, height: 36 }
     let p = Point { x: 10.0, y: 8.0 }
     let g = begin(d, .Spacing, p, Click {})
-    let empty: Vec<u8> = []
     let missing = probe(d, g, p, .Auto, false, 0.0)
     assert missing.row && missing.column && !missing.visible
     let short: [u8; 8] = [0; 8]
-    scan(mut missing, d, short, empty, 4)
-    assert !missing.visible
+    scan_row(mut missing, d, short)
+    assert !missing.visible && !missing.column
     let r = probe(d, g, Point { x: 74.0, y: 18.0 }, .Vertical, true, 44.0)
     assert r.visible && !r.row && !r.column && r.mark.a.x == 10.0 && r.mark.b.x == 64.0
     assert r.mark.a.y == r.mark.b.y && r.mark.target == 44.0 && r.axis == .Horizontal
@@ -188,14 +198,13 @@ test "a locked ruler needs only one scan line and flips at the pinned origin" {
     let p = Point { x: 1.0, y: 1.0 }
     let g = begin(d, .Spacing, p, Click {})
     let line: [u8; 16] = [80; 16]
-    let empty: Vec<u8> = []
     let r = probe(d, g, Point { x: 2.0, y: 2.0 }, .Vertical, true, 6.0)
     assert r.row && !r.column
-    scan(mut r, d, line, empty, 0)
+    scan_row(mut r, d, line)
     assert r.visible && r.axis == .Horizontal && r.mark.b.x == 4.0 && r.mark.b.y == 1.0
     r = probe(d, g, p, .Vertical, false, 6.0)
     assert !r.row && r.column
-    scan(mut r, d, empty, line, 4)
+    scan_column(mut r, d, line, 4)
     assert r.visible && r.mark.b.x == 1.0 && r.mark.b.y == 3.0
 }
 
@@ -213,7 +222,10 @@ test "an early exit gives the same gap as two full scans, including flips and ed
                     let bounds: [i64; 4] = [l.to_i64(), r.to_i64(), t.to_i64(), b.to_i64()]
                     for flip in [false, true] {
                         let result = probe(doc, Gesture {}, p, .Auto, flip, 0.0)
-                        scan(mut result, doc, row, col, 4)
+                        scan_row(mut result, doc, row)
+                        let full = l == 0 || r == 9 || flip
+                        assert result.reach == (if full { 9 } else { (r-l).to_i64() })
+                        scan_column(mut result, doc, col, 4)
                         assert result.visible
                         if vertical_gap(bounds, 9, 9) != flip {
                             assert result.mark.a.y == t.to_f64() && result.mark.b.y == b.to_f64()

@@ -1,0 +1,86 @@
+namespace bloodshot
+
+// AppKit keeps the field editor, selection, and input method. Blood uses
+// the same text metrics for live edits, pointer hits, preview, and export.
+const NOTE_PLACEHOLDER: str = "Add a note…"
+
+@repr(transparent) @derive(Copy) struct TextContainer { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Characters { priv raw: u64 }
+
+extern service TextKit {
+    @objc("setContentViewMargins:") fn margins(box: NativeView, move size: Point)
+    @objc("setCornerRadius:") fn radius(box: NativeView, size: f64)
+    @objc("setBorderColor:") fn border(box: NativeView, color: Color)
+    @objc("setBorderWidth:") fn width(box: NativeView, width: f64)
+    @objc("setFillColor:") fn fill(box: NativeView, color: Color)
+    @objc("setRichText:") fn rich(view: NativeView, styled: bool)
+    @objc("setDrawsBackground:") fn background(view: NativeView, draws: bool)
+    @objc("textContainer") fn container(view: NativeView) -> TextContainer
+    @objc("setLineFragmentPadding:") fn padding(container: TextContainer, value: f64)
+    @objc("setContainerSize:") fn size(container: TextContainer, move size: Point)
+    @objc("setInsertionPointColor:") fn cursor(view: NativeView, color: Color)
+    @objc("setString:") fn text(view: NativeView, text: NativeString)
+    @objc("bounds") fn bounds(view: NativeView) -> Bounds
+    @objc("font") fn font(view: NativeView) -> Option<Font>
+    @objc("pointSize") fn points(font: Font) -> f64
+    @objc_class("NSCharacterSet") fn sets() -> NativeClass
+    @objc("whitespaceAndNewlineCharacterSet") fn spaces(cls: NativeClass) -> Characters
+    @objc("stringByTrimmingCharactersInSet:") fn trim(text: NativeString, set: Characters) -> NativeString
+    @objc("isEqualToString:") fn equal(a: NativeString, b: NativeString) -> bool
+}
+
+@export("bs_placeholder")
+pub fn placeholder(size: f64) {
+    provide { Graphics } {
+        Graphics.label(native_label(NOTE_PLACEHOLDER), pt(2.0, 0.0), Graphics.medium(size, rgb(0xffc9d0)))
+    }
+}
+
+@export("bs_open_note")
+pub fn open_note(card: NativeView, writer: NativeView, item: Annotation) -> Note {
+    provide { Graphics, Controls, TextKit } {
+        let note = note_style(item.shape, Graphics.length(item.text) > 0)
+        TextKit.width(card, 0.0)
+        TextKit.margins(card, Point {})
+        TextKit.radius(card, 6.0)
+        TextKit.border(card, rgb(0xff7185))
+        Controls.name(writer, element_text(note.name))
+        TextKit.rich(writer, false)
+        TextKit.background(writer, false)
+        TextKit.padding(TextKit.container(writer), 0.0)
+        let ink = Graphics.white(Graphics.colors())
+        Controls.ink(writer, ink)
+        TextKit.cursor(writer, ink)
+        TextKit.text(writer, item.text)
+        Controls.align(writer, item.alignment)
+        note
+    }
+}
+
+@export("bs_layout_note")
+pub fn layout_note(card: NativeView, writer: NativeView, item: Annotation, image: Bounds, zoom: f64) {
+    provide { Graphics, Controls, TextKit } {
+        let layout = measure_card(item.shape, image, zoom, item.text, true)
+        TextKit.fill(card, rgb(layout.fill))
+        TextKit.width(card, layout.border)
+        Controls.place(card, layout.bounds)
+        let size = match TextKit.font(writer) { .Some(font) => TextKit.points(font), .None => 0.0 }
+        if size != layout.size {
+            Controls.font(writer, Controls.medium(layout.size))
+        }
+        Controls.place(writer, layout.text)
+        let actual = TextKit.bounds(writer)
+        TextKit.size(TextKit.container(writer), pt(actual.w, actual.h))
+    }
+}
+
+@export("bs_commit_note")
+pub fn commit_note(mut shape: Shape, text: NativeString, before: NativeString, realigned: bool, apply: bool) -> NoteEdit {
+    provide { Graphics, TextKit } {
+        let trimmed = TextKit.trim(text, TextKit.spaces(TextKit.sets()))
+        let changed = !TextKit.equal(text, before) || (Graphics.length(text) > 0 && realigned)
+        finish_note(mut shape, NoteChange {
+            apply, changed, blank: Graphics.length(trimmed) == 0, had_note: Graphics.length(before) > 0
+        })
+    }
+}

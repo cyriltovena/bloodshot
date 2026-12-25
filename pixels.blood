@@ -1,0 +1,135 @@
+namespace bloodshot
+
+// Quartz owns the buffers and the color conversion. A one-row bitmap and a
+// narrow stripe cover a ruler probe without a second full-size image.
+@repr(transparent) @derive(Copy) pub struct Raster { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Quartz { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Bitmap { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Space { priv raw: u64 }
+
+extern service Pixels {
+    fn save(ctx: Quartz) = "CGContextSaveGState"
+    fn restore(ctx: Quartz) = "CGContextRestoreGState"
+    fn clip(ctx: Quartz, move area: Bounds) = "CGContextClipToRect"
+    fn draw(ctx: Quartz, move area: Bounds, photo: Raster) = "CGContextDrawImage"
+    @objc("pixelsWide") fn width(row: Bitmap) -> i64
+    @objc("colorAtX:y:") fn sample(row: Bitmap, x: i64, y: i64) -> Option<Color>
+    @objc_class("NSColorSpace") fn spaces() -> NativeClass
+    @objc("sRGBColorSpace") fn srgb(cls: NativeClass) -> Space
+    @objc("colorUsingColorSpace:") fn convert(color: Color, space: Space) -> Option<Color>
+    @objc("redComponent") fn red(c: Color) -> f64
+    @objc("greenComponent") fn green(c: Color) -> f64
+    @objc("blueComponent") fn blue(c: Color) -> f64
+}
+
+@repr(C)
+pub struct Lines {
+    width: i64, height: i64, stripe: i64
+    row: i64 = -1, first: i64 = -1, top: i64 = 0, bottom: i64 = 0
+}
+
+@export("bs_lines")
+pub fn lines(width: i64, height: i64) -> Lines {
+    Lines { width, height, stripe: std.num.min(16, width) }
+}
+
+// Quartz counts from the bottom. Row zero is the top of the capture.
+@export("bs_row")
+pub fn draw_row(mut cache: Lines, ctx: Quartz, image: Raster, y: i64) -> bool {
+    if y < 0 || y >= cache.height { return false }
+    if y != cache.row {
+        let r = rect(0.0, (y + 1 - cache.height).to_f64(), cache.width.to_f64(), cache.height.to_f64())
+        provide { Pixels } { Pixels.draw(ctx, r, image) }
+        cache.row = y
+    }
+    true
+}
+
+struct Column { offset: i64, draw: bool }
+
+priv fn read_column(mut cache: Lines, x: i64, y: i64, reach: i64) -> Option<Column> {
+    if x < 0 || x >= cache.width || y < 0 || y >= cache.height || cache.stripe <= 0 || reach <= 0 { return .None }
+    // span() reads at most reach - 1 pixels on either side of the cursor.
+    // Keep a small margin so a diagonal sweep can reuse the previous draw.
+    let top = std.num.max(0, y + 1 - reach)
+    let bottom = std.num.min(cache.height, y + reach)
+    let first = std.num.min(x / cache.stripe * cache.stripe, cache.width - cache.stripe)
+    let draw = cache.first != first || cache.top > top || cache.bottom < bottom
+    if draw {
+        // Prime a lazily decoded CGImage with one full-height draw. Starting
+        // with clipped draws can force Quartz to decode every pointer jump.
+        let cold = cache.first < 0
+        cache.first = first
+        cache.top = if cold { 0 } else { std.num.max(0, top - 16) }
+        cache.bottom = if cold { cache.height } else { std.num.min(cache.height, bottom + 16) }
+    }
+    .Some(Column { offset: (x - first) * 4, draw })
+}
+
+@export("bs_column")
+pub fn draw_column(mut cache: Lines, ctx: Quartz, image: Raster, x: i64, y: i64, reach: i64) -> i64 {
+    let .Some(line) = read_column(mut cache, x, y, reach) else { return -1 }
+    if line.draw {
+        provide { Pixels } {
+            let r = rect(-cache.first.to_f64(), 0.0, cache.width.to_f64(), cache.height.to_f64())
+            let partial = cache.top != 0 || cache.bottom != cache.height
+            if partial {
+                Pixels.save(ctx)
+                Pixels.clip(ctx, rect(0.0, (cache.height - cache.bottom).to_f64(),
+                    cache.stripe.to_f64(), (cache.bottom - cache.top).to_f64()))
+            }
+            Pixels.draw(ctx, r, image)
+            if partial { Pixels.restore(ctx) }
+        }
+    }
+    line.offset
+}
+
+priv fn hex_color(channels: [f64; 3]) -> str {
+    let digits = "0123456789ABCDEF"
+    let bytes: [u8; 7] = ['#'; 7]
+    for i in 0..channels.len() {
+        let channel = std.f64.round(std.num.clamp(channels[i], 0.0, 1.0) * 255.0).to_u64()
+        bytes[1 + i * 2] = digits.byte(channel / 16)
+        bytes[2 + i * 2] = digits.byte(channel % 16)
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+@export("bs_color")
+pub fn sample_color(row: Option<Bitmap>, x: i64) -> Option<NativeString> {
+    let .Some(pixels) = row else { return .None }
+    provide { Pixels, Graphics } {
+        if x < 0 || x >= Pixels.width(pixels) { return .None }
+        let .Some(source) = Pixels.sample(pixels, x, 0) else { return .None }
+        let .Some(c) = Pixels.convert(source, Pixels.srgb(Pixels.spaces())) else { return .None }
+        .Some(native_label(hex_color([Pixels.red(c), Pixels.green(c), Pixels.blue(c)])))
+    }
+}
+
+test "ruler reuses only columns and rows that Quartz has drawn" {
+    let cache = lines(73, 400)
+    let .Some(cold) = read_column(mut cache, 0, 100, 30) else { assert false; return }
+    assert cold.draw && cache.top == 0 && cache.bottom == 400
+    let .Some(first) = read_column(mut cache, 16, 200, 30) else { assert false; return }
+    assert first.draw && cache.first == 16 && first.offset == 0
+    assert cache.top <= 171 && cache.bottom >= 230 && cache.bottom < 400
+    let .Some(neighbor) = read_column(mut cache, 31, 205, 30) else { assert false; return }
+    assert !neighbor.draw && neighbor.offset == 60
+    let .Some(far) = read_column(mut cache, 31, 0, 30) else { assert false; return }
+    assert far.draw && cache.top == 0
+    let .Some(flip) = read_column(mut cache, 31, 0, 400) else { assert false; return }
+    assert flip.draw && cache.top == 0 && cache.bottom == 400
+    let .Some(last) = read_column(mut cache, 72, 399, 20) else { assert false; return }
+    assert last.draw && cache.first == 57 && last.offset == 60 && cache.bottom == 400
+    assert read_column(mut cache, 73, 0, 1).is_none() && read_column(mut cache, -1, 0, 1).is_none()
+    let tiny = lines(1, 1)
+    let .Some(single) = read_column(mut tiny, 0, 0, 1) else { assert false; return }
+    assert tiny.stripe == 1 && single.draw && single.offset == 0
+}
+
+test "eyedropper rounds sRGB to six uppercase hexadecimal digits" {
+    assert hex_color([1.0, 0.5, 0.0]) == "#FF8000"
+    assert hex_color([0.01, 0.2, 0.8]) == "#0333CC"
+    assert hex_color([-0.01, 0.0, 1.01]) == "#0000FF"
+}

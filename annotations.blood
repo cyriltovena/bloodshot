@@ -126,8 +126,7 @@ pub struct Note {
     hint: [u8; 96] = [0; 96]
 }
 
-@export("bs_note")
-pub fn note_style(mark: Shape, filled: bool) -> Note {
+fn note_style(mark: Shape, filled: bool) -> Note {
     let note = Note { select_all: mark.tool == .Pin }
     c_text(mut note.name, if mark.number > 0 { "Optional note for pin ${mark.number}" }
         else if mark.tool == .Pin { "Optional pin note" } else { "Text" })
@@ -141,13 +140,12 @@ pub fn note_style(mark: Shape, filled: bool) -> Note {
 @repr(u32) @derive(Copy, Eq)
 pub enum NoteEdit { Discard, Clear, Save }
 
-@repr(C) @derive(Copy)
-pub struct NoteChange { apply: bool, blank: bool, had_note: bool, changed: bool }
+@derive(Copy)
+struct NoteChange { apply: bool, blank: bool, had_note: bool, changed: bool }
 
-// The text view owns Unicode input and compares the strings. A blank pin
+// TextKit owns Unicode input and compares the strings. A blank pin
 // loses only its note and offset. A cancelled edit keeps the original.
-@export("bs_finish_note")
-pub fn finish_note(mut mark: Shape, edit: NoteChange) -> NoteEdit {
+fn finish_note(mut mark: Shape, edit: NoteChange) -> NoteEdit {
     if !edit.apply { return .Discard }
     if edit.blank {
         if mark.tool != .Pin || !edit.had_note { return .Discard }

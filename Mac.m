@@ -302,15 +302,13 @@ static NSString *toolLetter(NSEvent *event) {
 @implementation SceneButton
 @end
 
-static NSString *const pinPlaceholder = @"Add a note…";
-
 @interface PinNoteView : NSTextView
 @end
 @implementation PinNoteView
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
     if (!self.string.length)
-        label(pinPlaceholder, 2, 0, self.font, 0xffc9d0);
+        bs_placeholder(self.font.pointSize);
 }
 // A freshly placed pin has keyboard focus. Keep the image copy shortcut
 // available unless the user has selected text to copy.
@@ -448,14 +446,14 @@ typedef struct {
 @interface PixelLines : NSObject
 - (instancetype)initWithPhoto:(NSImage *)photo;
 - (NSBitmapImageRep *)rowAt:(NSInteger)y;
-- (PixelColumn)columnAt:(NSInteger)x;
+- (PixelColumn)columnAt:(NSInteger)x row:(NSInteger)y reach:(NSInteger)reach;
 @end
 
 @implementation PixelLines {
     CGImageRef image;
     NSBitmapImageRep *row, *column;
     NSGraphicsContext *horizontal, *vertical;
-    NSInteger rowIndex, columnIndex;
+    bloodshot_Lines cache;
 }
 - (instancetype)initWithPhoto:(NSImage *)photo {
     if (!(self = [super init]))
@@ -463,8 +461,9 @@ typedef struct {
     image = CGImageRetain([photo CGImageForProposedRect:NULL context:nil hints:nil]);
     if (!image)
         return nil;
-    row = newBitmap((int)CGImageGetWidth(image), 1);
-    column = newBitmap((int)MIN(16, CGImageGetWidth(image)), (int)CGImageGetHeight(image));
+    cache = bs_lines(CGImageGetWidth(image), CGImageGetHeight(image));
+    row = newBitmap((int)cache.width, 1);
+    column = newBitmap((int)cache.stripe, (int)cache.height);
     if (!row || !column)
         return nil;
     horizontal = [NSGraphicsContext graphicsContextWithBitmapImageRep:row];
@@ -473,31 +472,19 @@ typedef struct {
         return nil;
     CGContextSetBlendMode(horizontal.CGContext, kCGBlendModeCopy);
     CGContextSetBlendMode(vertical.CGContext, kCGBlendModeCopy);
-    rowIndex = columnIndex = -1;
     return self;
 }
 - (void)dealloc {
     CGImageRelease(image);
 }
 - (NSBitmapImageRep *)rowAt:(NSInteger)y {
-    if (y != rowIndex) {
-        // Quartz uses a bottom-left origin. Row zero is the top of the capture.
-        CGContextDrawImage(horizontal.CGContext,
-                           R(0, y + 1 - column.pixelsHigh, row.pixelsWide, column.pixelsHigh), image);
-        rowIndex = y;
-    }
-    return row;
+    return bs_row(&cache, (bloodshot_Quartz *)horizontal.CGContext, (bloodshot_Raster *)image, y) ? row : nil;
 }
-- (PixelColumn)columnAt:(NSInteger)x {
-    if (x < 0 || x >= row.pixelsWide)
+- (PixelColumn)columnAt:(NSInteger)x row:(NSInteger)y reach:(NSInteger)reach {
+    NSInteger offset = bs_column(&cache, (bloodshot_Quartz *)vertical.CGContext,
+                                  (bloodshot_Raster *)image, x, y, reach);
+    if (offset < 0 || blood_last_trap_code())
         return (PixelColumn){0};
-    NSInteger width = column.pixelsWide;
-    NSInteger first = MIN(x / width * width, row.pixelsWide - width);
-    if (first != columnIndex) {
-        CGContextDrawImage(vertical.CGContext, R(-first, 0, row.pixelsWide, column.pixelsHigh), image);
-        columnIndex = first;
-    }
-    size_t offset = (x - first) * 4;
     return (PixelColumn){column.bitmapData + offset, column.bytesPerRow * column.pixelsHigh - offset,
                          column.bytesPerRow};
 }
@@ -1038,9 +1025,14 @@ typedef struct {
     bloodshot_Probe result = bs_probe(&session.doc, &session.gesture, &p, session.axis, flip, target.doubleValue * self.unit);
     if (result.row || result.column) {
         PixelLines *lines = self.pixelData;
-        NSBitmapImageRep *row = result.row ? [lines rowAt:result.mark.a.y] : nil;
-        PixelColumn column = result.column && lines ? [lines columnAt:result.mark.a.x] : (PixelColumn){0};
-        bs_scan(&result, &session.doc, row.bitmapData, row.bytesPerRow, column.bytes, column.length, column.stride);
+        if (result.row) {
+            NSBitmapImageRep *row = [lines rowAt:result.mark.a.y];
+            bs_scan_row(&result, &session.doc, row.bitmapData, row.bytesPerRow);
+        }
+        if (result.column && lines) {
+            PixelColumn column = [lines columnAt:result.mark.a.x row:result.mark.a.y reach:result.reach];
+            bs_scan_column(&result, &session.doc, column.bytes, column.length, column.stride);
+        }
     }
     session.axis = result.axis;
     if (!result.visible) {
@@ -1071,17 +1063,12 @@ typedef struct {
 - (void)layoutCard {
     if (!writer)
         return;
-    NSRect image = self.imageRect;
-    CGFloat z = NSWidth(image) / session.doc.width;
     draft.text = writer.string;
-    bloodshot_Card layout = [draft layout:image scale:z editing:YES];
-    card.fillColor = rgb(layout.fill);
-    card.borderWidth = layout.border;
-    card.frame = nativeRect(layout.bounds);
-    if (writer.font.pointSize != layout.size)
-        writer.font = font(layout.size);
-    writer.frame = nativeRect(layout.text);
-    writer.textContainer.containerSize = writer.bounds.size;
+    bloodshot_Annotation note = draft.annotation;
+    bloodshot_Bounds image = bloodRect(self.imageRect);
+    bs_layout_note((__bridge bloodshot_NativeView *)card, (__bridge bloodshot_NativeView *)writer,
+                   &note, &image, image.w / session.doc.width);
+    NSCAssert(!blood_last_trap_code(), @"Blood text layout: %s", blood_last_trap_msg());
     [self setNeedsDisplay:YES];
 }
 - (void)layout {
@@ -1101,27 +1088,17 @@ typedef struct {
 - (void)editCard:(Mark *)mark {
     original = [marks containsObject:mark] ? mark : nil;
     draft = mark.copy;
-    bloodshot_Shape shape = mark.shape;
-    bloodshot_Note note = bs_note(&shape, mark.text.length > 0);
     if (original)
         [textAlignment selectSegmentWithTag:original.alignment];
     draft.alignment = [textAlignment tagForSegment:textAlignment.selectedSegment];
     card = [NSBox new];
     card.boxType = NSBoxCustom;
-    card.borderWidth = 0;
-    card.contentViewMargins = NSZeroSize;
-    card.cornerRadius = 6;
-    card.borderColor = rgb(0xff7185);
     [self addSubview:card];
-    writer = [(shape.tool == Pin ? [PinNoteView alloc] : [NSTextView alloc]) initWithFrame:R(0, 0, 100, 24)];
-    writer.accessibilityLabel = uiText(note.name);
-    writer.richText = NO;
-    writer.drawsBackground = NO;
-    writer.textContainer.lineFragmentPadding = 0;
-    writer.textColor = NSColor.whiteColor;
-    writer.insertionPointColor = writer.textColor;
-    writer.string = mark.text ?: @"";
-    writer.alignment = draft.alignment;
+    writer = [(mark.shape.tool == Pin ? [PinNoteView alloc] : [NSTextView alloc]) initWithFrame:R(0, 0, 100, 24)];
+    bloodshot_Annotation item = draft.annotation;
+    bloodshot_Note note = bs_open_note((__bridge bloodshot_NativeView *)card,
+                                      (__bridge bloodshot_NativeView *)writer, &item);
+    NSCAssert(!blood_last_trap_code(), @"Blood text editor: %s", blood_last_trap_msg());
     writer.delegate = self;
     [card.contentView addSubview:writer];
     [self layoutCard];
@@ -1156,14 +1133,10 @@ typedef struct {
     [card removeFromSuperview];
     card = nil;
     writer = nil;
-    NSString *trimmed =
-        [draft.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    BOOL changed = ![(draft.text ?: @"") isEqual:(original.text ?: @"")] ||
-                   (draft.text.length && draft.alignment != original.alignment);
     bloodshot_Shape shape = draft.shape;
-    bloodshot_NoteChange change = {.apply = apply, .blank = !trimmed.length,
-                                    .had_note = original.text.length > 0, .changed = changed};
-    bloodshot_NoteEdit edit = bs_finish_note(&shape, &change);
+    bloodshot_NoteEdit edit = bs_commit_note(&shape, (__bridge bloodshot_NativeString *)draft.text,
+                                              (__bridge bloodshot_NativeString *)(original.text ?: @""),
+                                              draft.alignment != original.alignment, apply);
     if (edit != bloodshot_NoteEdit_Discard) {
         if (edit == bloodshot_NoteEdit_Clear) {
             draft.text = nil;
@@ -1232,14 +1205,12 @@ typedef struct {
         [self probe:p flip:NO];
         return;
     case bloodshot_Drag_Sample: {
-        NSColor *c = [[[self.pixelData rowAt:p.y] colorAtX:p.x y:0] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-        if (!c) {
+        NSBitmapImageRep *row = [self.pixelData rowAt:p.y];
+        NSString *hex = (__bridge NSString *)bs_color((__bridge bloodshot_Bitmap *)row, p.x);
+        if (!hex) {
             [self message:@"Cannot sample this color."];
             return;
         }
-        NSString *hex =
-            [NSString stringWithFormat:@"#%02lX%02lX%02lX", lround(c.redComponent * 255),
-                                       lround(c.greenComponent * 255), lround(c.blueComponent * 255)];
         [self copyText:hex success:[@"Copied " stringByAppendingString:hex]];
         return;
     }
@@ -1591,14 +1562,8 @@ typedef struct {
 }
 - (BOOL)writeImage {
     [self finishCard:YES];
-    NSData *image = self.png;
-    if (!image.length)
-        return NO;
-    [clipboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
-    if (![clipboard setData:image forType:NSPasteboardTypePNG])
-        return NO;
-    session.exported = YES;
-    return YES;
+    return bs_copy_image(&session, (__bridge bloodshot_Pasteboard *)clipboard,
+                         (__bridge bloodshot_Encoded *)self.png);
 }
 - (void)copyImage {
     BOOL copied = [self writeImage];
@@ -1611,8 +1576,8 @@ typedef struct {
         [sidebarEye play];
 }
 - (void)copyText:(NSString *)text success:(NSString *)message {
-    [clipboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
-    BOOL copied = [clipboard setString:text forType:NSPasteboardTypeString];
+    BOOL copied = bs_copy_text((__bridge bloodshot_Pasteboard *)clipboard,
+                               (__bridge bloodshot_NativeString *)text);
     [self message:copied ? message : @"Could not copy text."];
 }
 - (void)preview {
@@ -1673,9 +1638,8 @@ typedef struct {
     NSData *png = comparison.state == NSControlStateValueOn
                       ? [self.sheet representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
                       : self.png;
-    BOOL saved = [png writeToURL:panel.URL atomically:YES];
-    if (saved)
-        session.exported = YES;
+    BOOL saved = bs_save_image(&session, (__bridge bloodshot_Encoded *)png,
+                               (__bridge bloodshot_Destination *)panel.URL);
     [self message:saved ? @"Saved PNG." : @"Could not save PNG."];
 }
 - (NSEvent *)mouseEvent:(NSEventType)kind atPixel:(NSPoint)p {
@@ -1717,13 +1681,29 @@ typedef struct {
         });
         PixelLines *lines = [[PixelLines alloc] initWithPhoto:img];
         NSCAssert(lines && reference, @"missing color samples");
+        NSCAssert(![lines rowAt:-1] && ![lines rowAt:41] && ![lines columnAt:73 row:0 reach:41].bytes &&
+                      !bs_color(NULL, 0), @"invalid pixel sample");
+        NSBitmapImageRep *sample = [lines rowAt:26];
+        NSColor *color = [[reference colorAtX:51 y:26] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        NSString *expected = [NSString stringWithFormat:@"#%02lX%02lX%02lX", lround(color.redComponent * 255),
+                              lround(color.greenComponent * 255), lround(color.blueComponent * 255)];
+        NSString *hex = (__bridge NSString *)bs_color((__bridge bloodshot_Bitmap *)sample, 51);
+        NSCAssert([hex isEqual:expected], @"sample %@ differs from %@ in %@", hex, expected, space);
         for (int y = 0; y < 41; ++y) {
             NSBitmapImageRep *row = [lines rowAt:y];
             NSCAssert(!memcmp(row.bitmapData, reference.bitmapData + y * reference.bytesPerRow, 73 * 4),
                       @"row %d differs in %@", y, space);
         }
         for (int x = 0; x < 73; ++x) {
-            PixelColumn column = [lines columnAt:x];
+            // Sample both clipped edges and then expand the same stripe to its full height.
+            for (int center = 0; center <= 40; center += 20) {
+                PixelColumn band = [lines columnAt:x row:center reach:4];
+                for (int y = MAX(0, center - 3); y < MIN(41, center + 4); y++)
+                    NSCAssert(!memcmp(band.bytes + y * band.stride,
+                                      reference.bitmapData + y * reference.bytesPerRow + x * 4, 4),
+                              @"clipped column %d row %d differs in %@", x, y, space);
+            }
+            PixelColumn column = [lines columnAt:x row:0 reach:41];
             for (int y = 0; y < 41; ++y)
                 NSCAssert(!memcmp(column.bytes + y * column.stride,
                                   reference.bitmapData + y * reference.bytesPerRow + x * 4, 4),
@@ -1836,7 +1816,9 @@ typedef struct {
     NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
     clipboard = pb;
     [pb setString:@"Previous clipboard item" forType:NSPasteboardTypeString];
-    NSCAssert(![self writeImage] &&
+    NSInteger initialChange = pb.changeCount;
+    NSCAssert(![self writeImage] && !bs_copy_text((__bridge bloodshot_Pasteboard *)pb,
+                  (__bridge bloodshot_NativeString *)@"") && pb.changeCount == initialChange &&
                   [[pb stringForType:NSPasteboardTypeString] isEqual:@"Previous clipboard item"],
               @"an empty editor must leave the clipboard alone");
     [self showLoginOffer:YES];
@@ -2050,7 +2032,12 @@ typedef struct {
     [self smokePinLabel];
     [self choose:tools[Spacing]];
     NSData *image = self.png;
-    NSCAssert([image writeToFile:@"build/spacing.png" atomically:YES], @"spacing write failed");
+    NSURL *file = [NSURL fileURLWithPath:@"build/spacing.png"];
+    bloodshot_Session testSave = session;
+    NSCAssert(!bs_save_image(&testSave, (__bridge bloodshot_Encoded *)image, NULL) && !testSave.exported,
+              @"a cancelled save must keep the document dirty");
+    NSCAssert(bs_save_image(&testSave, (__bridge bloodshot_Encoded *)image, (__bridge bloodshot_Destination *)file) &&
+                  testSave.exported && [[NSData dataWithContentsOfURL:file] isEqual:image], @"spacing write failed");
     NSCAssert(self.hasUnsavedChanges && [self writeImage] && !self.hasUnsavedChanges,
               @"copy did not acknowledge edits");
     NSCAssert(pb.pasteboardItems.count == 1 &&
@@ -2079,6 +2066,9 @@ typedef struct {
     [self smokePinStyle];
     bloodshot_Commit invalidCover = {.edit = bloodshot_Edit_Cover, .area = {0, 0, 100, 100}};
     NSCAssert(![self renderRegion:invalidCover], @"a failed cover must discard the unredacted bitmap");
+    invalidCover.area = (bloodshot_Bounds){0, 0, session.doc.width, session.doc.height};
+    invalidCover.mask = (bloodshot_Bounds){session.doc.width, 0, 20, 20};
+    NSCAssert(![self renderRegion:invalidCover], @"a cover outside the photo must fail");
     [self choose:tools[Redact]];
     [self dragFrom:P(20, 150) to:P(320, 270)];
     NSCAssert(self.hasUnsavedChanges, @"the first edit after copy must be protected");
