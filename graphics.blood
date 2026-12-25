@@ -33,6 +33,8 @@ extern service Graphics {
 
     @objc("drawInRect:fromRect:operation:fraction:respectFlipped:hints:")
     fn image(photo: Image, move r: Bounds, move src: Bounds, op: u64, alpha: f64, flipped: bool, hints: u64)
+    @objc_class("NSImage") fn images() -> NativeClass
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(cls: NativeClass, name: NativeString, description: NativeString) -> Image
     @objc("size") fn image_size(photo: Image) -> Point
 
     fn string(text: [u8]) -> NativeString = "BSString"

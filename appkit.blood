@@ -161,11 +161,6 @@ fn dispatch(mut model: Model, peers: [Element], id: u64, key: u32, repeated: boo
     Action {}
 }
 
-@export("bs_route")
-pub fn activate(mut model: Model, peers: [Element], id: u64, key: u32, repeated: bool) -> Action {
-    dispatch(mut model, peers, id, key, repeated)
-}
-
 priv fn elements() -> Vec<Element> {
     let v: Vec<Element> = []
     for i in 0..64 { v.push(Element { bounds: Bounds { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }) }

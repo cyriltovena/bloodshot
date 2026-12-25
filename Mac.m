@@ -269,7 +269,13 @@ static NSStackView *appTitle(EyeView *eye, BOOL compact) {
     return stack;
 }
 
-typedef NS_ENUM(NSInteger, Shortcut) { FullScreen, Area, WindowCapture, ShortcutCount };
+typedef bloodshot_CaptureMode Shortcut;
+enum {
+    FullScreen = bloodshot_CaptureMode_FullScreen,
+    Area = bloodshot_CaptureMode_Area,
+    WindowCapture = bloodshot_CaptureMode_Window,
+    ShortcutCount
+};
 static const bloodshot_Catalog *catalog(void) {
     static bloodshot_Catalog data;
     static dispatch_once_t once;
@@ -421,12 +427,12 @@ static NSString *const pinPlaceholder = @"Add a note…";
 }
 @end
 
-static NSArray *captureArguments(Shortcut mode, NSString *path) {
-    if (mode == FullScreen)
-        return @[ @"-m", @"-x", path ];
-    if (mode == WindowCapture)
-        return @[ @"-i", @"-W", @"-x", path ];
-    return @[ @"-i", @"-x", path ];
+static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
+    NSMutableArray *arguments = [NSMutableArray array];
+    for (size_t i = 0; i < sizeof plan.args / sizeof *plan.args && plan.args[i][0]; i++)
+        [arguments addObject:uiText(plan.args[i])];
+    [arguments addObject:path];
+    return arguments;
 }
 
 // Keep AppKit's button actions, keyboard focus and accessibility, but give
@@ -558,12 +564,9 @@ typedef struct {
 
 @interface Editor : NSView <NSDraggingDestination, NSTextViewDelegate, NSTextFieldDelegate,
                             NSUserInterfaceValidations, NSWindowDelegate> {
-    bloodshot_Document doc;
-    bloodshot_Gesture gesture;
+    bloodshot_Session session;
     NSImage *photo;
     NSPasteboard *clipboard;
-    BOOL exported;
-    BOOL capturing, dotPins;
     NSButton *units, *pinStyle, *captureButton, *undoButton, *copyButton;
     CaptureChoice *launchButtons[ShortcutCount];
     NSView *loginOffer;
@@ -572,7 +575,6 @@ typedef struct {
     bloodshot_Model lastModel;
     Element elements[MaxElements];
     NSUInteger elementCount;
-    BOOL offerLogin;
     NSRect canvas;
     NSTextField *hint, *dimensions;
     NSSegmentedControl *textAlignment;
@@ -593,13 +595,9 @@ typedef struct {
     Mark *pending;
     NSPoint hover;
     BOOL hasHover;
-    Tool tool;
-    bloodshot_Axis axis;
-    int unit;
     NSTrackingArea *tracker;
     PixelLines *pixels;
     NSPanel *previewPanel;
-    NSUInteger recognitionID;
 }
 - (void)capture:(id)sender;
 - (void)captureMode:(Shortcut)mode;
@@ -630,21 +628,6 @@ typedef struct {
     _captureMenu = [NSMenu new];
     return self;
 }
-- (bloodshot_Model)sceneModel {
-    return (bloodshot_Model){.width = NSWidth(self.bounds),
-                             .height = NSHeight(self.bounds),
-                             .image_w = doc.width,
-                             .image_h = doc.height,
-                             .tool = tool,
-                             .axis = axis,
-                             .displaced = doc.offset.x || doc.offset.y,
-                             .points = unit == 2,
-                             .writing = writer != nil,
-                             .dot_pins = dotPins,
-                             .offer_login = offerLogin,
-                             .capturing = capturing,
-                             .can_undo = self.window.undoManager.canUndo};
-}
 - (void)performControl:(SceneButton *)button {
     [self dispatchButton:button key:0 repeated:NO];
 }
@@ -653,8 +636,7 @@ typedef struct {
 }
 - (BOOL)dispatchButton:(SceneButton *)button key:(unichar)key repeated:(BOOL)repeated {
     [self updateScene];
-    bloodshot_Model state = lastModel;
-    bloodshot_Action action = bs_route(&state, elements, elementCount, button.sceneID, key, repeated);
+    bloodshot_Action action = bs_route(&session, &lastModel, elements, elementCount, button.sceneID, key, repeated);
     switch (action.part) {
     case bloodshot_Part_Consume:
         break;
@@ -685,8 +667,8 @@ typedef struct {
         [(App *)NSApp.delegate dismissLoginOffer];
         break;
     case bloodshot_Part_SelectTool:
-        [self selectTool:state];
-        if (key && tool == Spacing)
+        [self selectedToolDidChange];
+        if (key && session.tool == Spacing)
             [self probe:self.rulerPixel flip:NO];
         break;
     case bloodshot_Part_FlipRuler:
@@ -696,11 +678,10 @@ typedef struct {
         [self showModeHint];
         break;
     case bloodshot_Part_Units:
-        [self changeUnits:state.points ? 2 : 1];
+        [self unitsDidChange];
         break;
     case bloodshot_Part_TogglePinStyle:
-        if (gesture.kind == bloodshot_Drag_Idle)
-            [self useDotPins:state.dot_pins];
+        [self showModeHint];
         break;
     case bloodshot_Part_ResetMove:
         [self resetMove];
@@ -873,8 +854,10 @@ typedef struct {
 - (void)updateScene {
     if (!controls)
         return;
-    bloodshot_Model model = self.sceneModel;
-    if (elementCount && !memcmp(&lastModel, &model, sizeof(model)))
+    bloodshot_ViewState state = {.width = NSWidth(self.bounds), .height = NSHeight(self.bounds),
+                                 .writing = writer != nil, .can_undo = self.window.undoManager.canUndo};
+    bloodshot_Model model = lastModel;
+    if (!bs_model(&session, &state, &model) && elementCount)
         return;
     Element next[MaxElements];
     bloodshot_Changes changes = presentScene(model, elements, elementCount, next);
@@ -935,7 +918,6 @@ typedef struct {
     marks = [NSMutableArray array];
     tools = [NSMutableArray array];
     peers = [NSMutableDictionary dictionary];
-    unit = 1;
     controls = [[Controls alloc] initWithFrame:self.bounds];
     controls.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self addSubview:controls];
@@ -958,7 +940,7 @@ typedef struct {
     [self registerForDraggedTypes:@[ NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeTIFF ]];
 }
 - (void)showLoginOffer:(BOOL)show {
-    offerLogin = show;
+    session.offer_login = show;
     [self updateScene];
 }
 
@@ -977,7 +959,7 @@ typedef struct {
         captureButton.toolTip = [button.toolTip stringByAppendingString:@"  (Space selects a window)"];
 }
 - (BOOL)hasUnsavedChanges {
-    return photo && !exported && self.window.undoManager.canUndo;
+    return bs_unsaved(&session, self.window.undoManager.canUndo);
 }
 - (void)show {
     [(App *)NSApp.delegate prepareEditor];
@@ -1013,11 +995,11 @@ typedef struct {
     [pulse removeAnimationForKey:@"capture"];
 }
 - (BOOL)showsOriginal {
-    return bs_original(tool, doc.offset.x || doc.offset.y);
+    return bs_original(&session);
 }
 - (void)message:(NSString *)s {
     [self updateScene];
-    hint.stringValue = s ?: (photo ? uiText(toolInfo(tool)->hint) : @"");
+    hint.stringValue = s ?: (photo ? uiText(toolInfo(session.tool)->hint) : @"");
     self.needsDisplay = YES;
 }
 - (void)resetMove {
@@ -1027,7 +1009,7 @@ typedef struct {
     [self choose:tools.firstObject];
 }
 - (void)reset {
-    doc = (bloodshot_Document){.width = doc.width, .height = doc.height};
+    session.doc = (bloodshot_Document){.width = session.doc.width, .height = session.doc.height};
     [self message:nil];
 }
 - (void)loadImage:(NSImage *)image {
@@ -1054,22 +1036,16 @@ typedef struct {
     [arrival cancel];
     arrival = nil;
     [flow stop];
-    exported = NO;
-
-    gesture.kind = bloodshot_Drag_Idle;
+    bs_load(&session, CGImageGetWidth(ref), CGImageGetHeight(ref));
     hasHover = NO;
-    doc.width = CGImageGetWidth(ref);
-    doc.height = CGImageGetHeight(ref);
-    photo = [[NSImage alloc] initWithCGImage:ref size:NSMakeSize(doc.width, doc.height)];
-    recognitionID++;
+    photo = [[NSImage alloc] initWithCGImage:ref size:NSMakeSize(session.doc.width, session.doc.height)];
     [previewPanel close];
     [self.window.undoManager removeAllActions];
     pixels = nil;
     [marks removeAllObjects];
     pending = nil;
     target.stringValue = @"";
-    [self selectTool:(bloodshot_Model){.tool = Move}];
-    [self reset];
+    [self selectedToolDidChange];
     if (!NSIsEmptyRect(shot)) {
         NSWindow *window = self.window;
         NSScreen *screen = shotScreen(shot);
@@ -1094,14 +1070,14 @@ typedef struct {
     }
 }
 - (NSRect)source {
-    return nativeRect(doc.source);
+    return nativeRect(session.doc.source);
 }
 - (NSRect)imageRect {
     return canvas;
 }
 - (NSString *)offsetLabel {
     uint8_t text[80] = {0};
-    bs_offset(&doc, text, sizeof text);
+    bs_offset(&session.doc, text, sizeof text);
     return uiText(text);
 }
 // The mark objects own the strings. This buffer is read synchronously,
@@ -1133,15 +1109,14 @@ typedef struct {
         return;
     NSData *items = [self annotations:YES];
     bloodshot_Bounds image = bloodRect(self.imageRect);
-    bloodshot_Canvas mode = {.proposal = !self.showsOriginal, .interactive = YES, .tool = tool, .points = unit == 2};
-    BOOL complete = bs_canvas(&doc, (__bridge bloodshot_Image *)photo, &image, &mode,
+    BOOL complete = bs_canvas(&session, (__bridge bloodshot_Image *)photo, &image,
                               items.bytes, items.length / sizeof(bloodshot_Annotation));
     NSCAssert(complete, @"Blood canvas: %s", blood_last_trap_msg());
 }
 - (bloodshot_Point)pixelAt:(NSPoint)location {
     NSPoint p = [self convertPoint:location fromView:nil];
     bloodshot_Bounds image = bloodRect(self.imageRect);
-    return bs_pixel(&doc, &image, p.x, p.y);
+    return bs_pixel(&session.doc, &image, p.x, p.y);
 }
 - (bloodshot_Point)rulerPixel {
     // Flip the ruler where the last pointer event placed it, even if a newer
@@ -1158,23 +1133,14 @@ typedef struct {
     }
     [self performControl:tools[[sender tag]]];
 }
-- (void)selectTool:(bloodshot_Model)state {
+- (void)selectedToolDidChange {
     [self finishCard:YES];
     original = nil;
-    tool = state.tool;
-    dotPins = state.dot_pins;
-    if (tool != Spacing && tool != Color)
+    if (session.tool != Spacing && session.tool != Color)
         pixels = nil;
-    axis = state.axis;
     pending = nil;
-    gesture.kind = bloodshot_Drag_Idle;
-
     [self.window makeFirstResponder:self];
     [self message:nil];
-}
-- (void)useDotPins:(BOOL)dots {
-    dotPins = dots;
-    [self showModeHint];
 }
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
@@ -1190,16 +1156,18 @@ typedef struct {
 - (void)mouseExited:(NSEvent *)e {
     [flow lift];
     hasHover = NO;
-    if (gesture.kind == bloodshot_Drag_Idle) {
+    if (session.gesture.kind == bloodshot_Drag_Idle) {
         pending = nil;
         self.needsDisplay = YES;
     }
 }
-- (void)changeUnits:(int)value {
+- (int)unit {
+    return session.points ? 2 : 1;
+}
+- (void)unitsDidChange {
     for (Mark *m in marks)
         if (m.shape.tool == Spacing)
-            exported = NO;
-    unit = value;
+            session.exported = NO;
     target.stringValue = @"";
     pending = nil;
     [self message:nil];
@@ -1211,17 +1179,15 @@ typedef struct {
     pixels = nil;
     marks = saved.mutableCopy;
     pending = original = nil;
-    gesture.kind = bloodshot_Drag_Idle;
-    doc = geo;
-    recognitionID++;
+    bs_restore(&session, &geo);
     [previewPanel close];
     [self message:nil];
 }
 - (void)checkpoint {
-    exported = NO;
+    session.exported = NO;
     [[self.window.undoManager prepareWithInvocationTarget:self] restore:photo
                                                                   marks:marks.copy
-                                                               geometry:doc];
+                                                               geometry:session.doc];
     [self updateScene];
 }
 - (void)undoEdit {
@@ -1237,14 +1203,14 @@ typedef struct {
 }
 - (void)probe:(bloodshot_Point)p flip:(BOOL)flip {
     self.needsDisplay = YES;
-    bloodshot_Probe result = bs_probe(&doc, &gesture, &p, axis, flip, target.doubleValue * unit);
+    bloodshot_Probe result = bs_probe(&session.doc, &session.gesture, &p, session.axis, flip, target.doubleValue * self.unit);
     if (result.row || result.column) {
         PixelLines *lines = self.pixelData;
         NSBitmapImageRep *row = result.row ? [lines rowAt:result.mark.a.y] : nil;
         PixelColumn column = result.column && lines ? [lines columnAt:result.mark.a.x] : (PixelColumn){0};
-        bs_scan(&result, &doc, row.bitmapData, row.bytesPerRow, column.bytes, column.length, column.stride);
+        bs_scan(&result, &session.doc, row.bitmapData, row.bytesPerRow, column.bytes, column.length, column.stride);
     }
-    axis = result.axis;
+    session.axis = result.axis;
     if (!result.visible) {
         pending = nil;
         return;
@@ -1256,7 +1222,7 @@ typedef struct {
 - (void)mouseMoved:(NSEvent *)e {
     hover = e.locationInWindow;
     hasHover = YES;
-    if (flowEnabled && !writer && !capturing && gesture.kind == bloodshot_Drag_Idle) {
+    if (flowEnabled && !writer && !session.capturing && session.gesture.kind == bloodshot_Drag_Idle) {
         NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
         NSRect image = self.imageRect;
         if (!flow && !NSPointInRect(p, image)) {
@@ -1266,7 +1232,7 @@ typedef struct {
         }
         [flow moveTo:p avoiding:image];
     }
-    if (!photo || writer || tool != Spacing || gesture.kind != bloodshot_Drag_Idle)
+    if (!photo || writer || session.tool != Spacing || session.gesture.kind != bloodshot_Drag_Idle)
         return;
     [self probe:self.rulerPixel flip:NO];
 }
@@ -1274,7 +1240,7 @@ typedef struct {
     if (!writer)
         return;
     NSRect image = self.imageRect;
-    CGFloat z = NSWidth(image) / doc.width;
+    CGFloat z = NSWidth(image) / session.doc.width;
     draft.text = writer.string;
     bloodshot_Card layout = [draft layout:image scale:z editing:YES];
     card.fillColor = rgb(layout.fill);
@@ -1392,24 +1358,23 @@ typedef struct {
         [self.window performWindowDragWithEvent:e];
         return;
     }
-    bloodshot_Point p = [self pixelAt:hover];
-    NSRect image = self.imageRect;
-    CGFloat zoom = NSWidth(image) / doc.width;
-    BOOL editGap = e.clickCount == 2 && marks.count && marks.lastObject.shape.tool == Spacing;
-    bloodshot_Click click = {.zoom = zoom, .dots = dotPins, .edit_gap = editGap};
-    gesture = bs_begin(&doc, tool, &p, &click);
-    switch (gesture.kind) {
+    bloodshot_Bounds image = bloodRect(self.imageRect);
+    bloodshot_Point cursor = bloodPoint(location);
+    NSData *items = [self annotations:NO];
+    bloodshot_Press press = bs_press(&session, &image, &cursor, e.clickCount,
+                                     items.bytes, items.length / sizeof(bloodshot_Annotation));
+    bloodshot_Point p = press.pixel;
+    switch (press.kind) {
     case bloodshot_Drag_Idle:
         return;
     case bloodshot_Drag_Target: {
-        gesture.kind = bloodshot_Drag_Idle;
         Mark *last = marks.lastObject;
         NSAlert *ask = [NSAlert new];
         ask.messageText = @"Set the target gap";
         ask.informativeText = [NSString stringWithFormat:@"Measured %g %@. Leave blank for measurement only.",
-                                                         last.length / unit, unit == 1 ? @"px" : @"pt"];
+                                                         last.length / self.unit, self.unit == 1 ? @"px" : @"pt"];
         NSTextField *f =
-            [NSTextField textFieldWithString:last.shape.target > 0 ? @(last.shape.target / unit).stringValue : @""];
+            [NSTextField textFieldWithString:last.shape.target > 0 ? @(last.shape.target / self.unit).stringValue : @""];
         f.frame = R(0, 0, 210, 26);
         ask.accessoryView = f;
         ask.window.initialFirstResponder = f;
@@ -1419,10 +1384,10 @@ typedef struct {
             [self checkpoint];
             Mark *replacement = last.copy;
             bloodshot_Shape adjusted = last.shape;
-            adjusted.target = f.doubleValue * unit;
+            adjusted.target = f.doubleValue * self.unit;
             replacement.shape = adjusted;
             marks[marks.count - 1] = replacement;
-            [self message:[@"Pinned  " stringByAppendingString:[replacement dimension:unit]]];
+            [self message:[@"Pinned  " stringByAppendingString:[replacement dimension:self.unit]]];
         }
         return;
     }
@@ -1435,7 +1400,6 @@ typedef struct {
         [self probe:p flip:NO];
         return;
     case bloodshot_Drag_Sample: {
-        gesture.kind = bloodshot_Drag_Idle;
         NSColor *c = [[[self.pixelData rowAt:p.y] colorAtX:p.x y:0] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
         if (!c) {
             [self message:@"Cannot sample this color."];
@@ -1450,42 +1414,30 @@ typedef struct {
     default:
         break;
     }
-    if (tool == Text || tool == Pin) {
-        bloodshot_Bounds bounds = bloodRect(image);
-        bloodshot_Point cursor = bloodPoint(location);
-        for (Mark *m in marks.reverseObjectEnumerator) {
-            bloodshot_Shape shape = m.shape;
-            if (shape.tool != tool)
-                continue;
-            bloodshot_Bounds label = bloodRect(m.text.length ? [m card:image scale:zoom] : NSZeroRect);
-            if (!bs_hit(&gesture, &shape, &bounds, &label, &cursor, zoom))
-                continue;
-            if (tool == Text) {
-                gesture.kind = bloodshot_Drag_Idle;
-                [self editCard:m];
-                return;
-            }
-            original = m;
-            break;
+    if (press.index < marks.count) {
+        if (session.tool == Text) {
+            [self editCard:marks[press.index]];
+            return;
         }
+        original = marks[press.index];
     }
     pending = original ? original.copy : [Mark new];
-    pending.shape = gesture.initial;
+    pending.shape = session.gesture.initial;
     [self message:nil];
 }
 - (void)mouseDragged:(NSEvent *)e {
-    if (gesture.kind == bloodshot_Drag_Idle)
+    if (session.gesture.kind == bloodshot_Drag_Idle)
         return;
     hover = e.locationInWindow;
     hasHover = YES;
     bloodshot_Point p = [self pixelAt:hover];
-    if (gesture.kind == bloodshot_Drag_Ruler) {
+    if (session.gesture.kind == bloodshot_Drag_Ruler) {
         [self probe:p flip:NO];
         return;
     }
     bloodshot_Shape shape = pending ? pending.shape : (bloodshot_Shape){0};
-    bs_drag(&doc, &gesture, &p, e.modifierFlags & NSEventModifierFlagShift,
-            NSWidth(self.imageRect) / doc.width, &shape);
+    bs_drag(&session.doc, &session.gesture, &p, e.modifierFlags & NSEventModifierFlagShift,
+            NSWidth(self.imageRect) / session.doc.width, &shape);
     pending.shape = shape;
     [self updateScene];
     self.needsDisplay = YES;
@@ -1495,7 +1447,7 @@ typedef struct {
     NSSize size = NSMakeSize(change.area.w, change.area.h);
     __block BOOL complete = NO;
     NSBitmapImageRep *rep = bitmap(size.width, size.height, ^{
-        complete = bs_render_region(&self->doc, (__bridge bloodshot_Image *)self->photo, &change,
+        complete = bs_render_region(&self->session.doc, (__bridge bloodshot_Image *)self->photo, &change,
                                     items.bytes, items.length / sizeof(bloodshot_Annotation));
     });
     return complete ? [[NSImage alloc] initWithCGImage:rep.CGImage size:size] : nil;
@@ -1516,39 +1468,39 @@ typedef struct {
 }
 - (void)recognize:(NSImage *)image {
     CGImageRef ref = CGImageRetain([image CGImageForProposedRect:NULL context:nil hints:nil]);
-    NSUInteger token = ++recognitionID;
+    NSUInteger token = ++session.recognition;
     NSInteger change = clipboard.changeCount;
     [self message:@"Reading text locally…"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *text = [self recognizedText:ref];
         CGImageRelease(ref);
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (token != self->recognitionID)
+            bloodshot_Readback result = {.token = token, .found = text.length > 0,
+                                         .clipboard_changed = change != self->clipboard.changeCount};
+            switch (bs_readback(&self->session, &result)) {
+            case bloodshot_Recognition_Ignore:
                 return;
-            if (change != self->clipboard.changeCount) {
+            case bloodshot_Recognition_Changed:
                 [self message:@"Clipboard changed. Select the text again."];
-                return;
-            }
-            if (text.length) {
-                [self copyText:text success:@"Copied recognized text."];
-            } else
+                break;
+            case bloodshot_Recognition_Empty:
                 [self message:@"No text found."];
+                break;
+            case bloodshot_Recognition_Copy:
+                [self copyText:text success:@"Copied recognized text."];
+                break;
+            }
         });
     });
 }
 - (void)mouseUp:(NSEvent *)e {
-    if (gesture.kind == bloodshot_Drag_Idle)
+    if (session.gesture.kind == bloodshot_Drag_Idle)
         return;
     self.needsDisplay = YES;
-    if (!pending) {
-        gesture.kind = bloodshot_Drag_Idle;
-        return;
-    }
     Mark *m = pending;
     pending = nil;
-    bloodshot_Shape shape = m.shape;
-    bloodshot_Commit change = bs_release(&doc, &gesture, &shape);
-    gesture.kind = bloodshot_Drag_Idle;
+    bloodshot_Shape shape = m ? m.shape : (bloodshot_Shape){0};
+    bloodshot_Commit change = bs_release(&session, &shape, m != nil);
     if (change.edit == bloodshot_Edit_Ignore)
         return;
     if (change.edit == bloodshot_Edit_Write) {
@@ -1572,14 +1524,14 @@ typedef struct {
             [self recognize:img];
             return;
         }
-        recognitionID++;
+        session.recognition++;
         [previewPanel close];
         [self checkpoint];
         photo = img;
         pixels = nil;
         if (change.edit == bloodshot_Edit_Crop) {
-            doc.width = img.size.width;
-            doc.height = img.size.height;
+            session.doc.width = img.size.width;
+            session.doc.height = img.size.height;
             [marks removeAllObjects];
             [self reset];
         } else
@@ -1592,7 +1544,7 @@ typedef struct {
         [self editCard:m];
     } else if (change.edit == bloodshot_Edit_Measure) {
         target.stringValue = @"";
-        [self message:[@"Pinned  " stringByAppendingString:[m dimension:unit]]];
+        [self message:[@"Pinned  " stringByAppendingString:[m dimension:self.unit]]];
     } else
         [self message:nil];
 }
@@ -1617,7 +1569,7 @@ typedef struct {
 }
 - (void)showModeHint {
     uint8_t text[96] = {0};
-    bs_mode_hint(tool, axis, dotPins, text, sizeof text);
+    bs_mode_hint(session.tool, session.axis, session.dot_pins, text, sizeof text);
     [self message:uiText(text)];
 }
 - (void)keyDown:(NSEvent *)e {
@@ -1639,16 +1591,16 @@ typedef struct {
         bloodshot_ArrowKey key = {.direction = arrows[k - NSUpArrowFunctionKey],
                                   .shift = (e.modifierFlags & NSEventModifierFlagShift) != 0,
                                   .repeated = e.isARepeat};
-        bloodshot_ArrowEdit edit = bs_arrow(&doc, tool, axis, &key);
+        bloodshot_ArrowEdit edit = bs_arrow(&session.doc, session.tool, session.axis, &key);
         switch (edit.command) {
         case bloodshot_Navigation_SetAxis:
-            axis = edit.axis;
+            session.axis = edit.axis;
             [self probe:self.rulerPixel flip:NO];
             [self showModeHint];
             return;
         case bloodshot_Navigation_Nudge:
             [self checkpoint];
-            doc.offset = edit.offset;
+            session.doc.offset = edit.offset;
             [self message:nil];
             return;
         case bloodshot_Navigation_Consume:
@@ -1679,7 +1631,7 @@ typedef struct {
                ![self.window.firstResponder isKindOfClass:NSTextView.class];
     if (action == @selector(capture:) || action == @selector(openFile) || action == @selector(pasteImage) ||
         action == @selector(paste:))
-        return !capturing;
+        return !session.capturing;
     if (action == @selector(undo:))
         return self.window.undoManager.canUndo;
     if (action == @selector(redo:))
@@ -1725,11 +1677,11 @@ typedef struct {
 - (void)setCapturing:(BOOL)active {
     if (active)
         [flow stop];
-    capturing = active;
+    session.capturing = active;
     [self updateScene];
 }
 - (void)captureMode:(Shortcut)mode {
-    if (capturing || self.window.attachedSheet || NSApp.modalWindow)
+    if (mode >= ShortcutCount || session.capturing || self.window.attachedSheet || NSApp.modalWindow)
         return;
     if (![(App *)NSApp.delegate prepareCapture])
         return;
@@ -1748,13 +1700,13 @@ typedef struct {
     NSString *path = [dir stringByAppendingPathComponent:@"capture.png"];
     [self finishCard:YES];
     [self setCapturing:YES];
-    BOOL wasVisible = self.window.isVisible;
-    BOOL wasActive = NSApp.active;
+    bloodshot_Visibility visibility = {.shown = self.window.isVisible, .active = NSApp.active};
+    bloodshot_CapturePlan plan = bs_capture(mode, &visibility);
     [self.window orderOut:nil];
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
-    task.arguments = captureArguments(mode, path);
-    ShotLocation *location = mode == FullScreen ? nil : [ShotLocation new];
+    task.arguments = captureArguments(plan, path);
+    ShotLocation *location = plan.monitor ? [ShotLocation new] : nil;
     [location start];
     void (^finish)(void) = ^{
         [location stop];
@@ -1765,14 +1717,12 @@ typedef struct {
             NSRect source = location ? [location sourceForImage:img] : NSScreen.screens.firstObject.frame;
             [self loadImage:img fromScreenRect:source];
         } else {
-            if (wasVisible && wasActive)
+            if (plan.cancelled == bloodshot_RestoreWindow_Front)
                 [self show];
-            else if (wasVisible)
+            else if (plan.cancelled == bloodshot_RestoreWindow_Behind)
                 [self.window orderBack:nil];
-            else if (mode == FullScreen)
-                [self show];
-            if (mode == FullScreen || wasVisible)
-                [self message:mode == FullScreen ? @"Could not capture the main display." : nil];
+            if (plan.cancelled != bloodshot_RestoreWindow_Hidden)
+                [self message:plan.error[0] ? uiText(plan.error) : nil];
         }
     };
     task.terminationHandler = ^(NSTask *t) {
@@ -1787,14 +1737,14 @@ typedef struct {
 - (NSBitmapImageRep *)renderSheet:(BOOL)comparison {
     if (!photo)
         return nil;
-    bloodshot_Sheet plan = bs_sheet(&doc, comparison);
+    bloodshot_Sheet plan = bs_sheet(&session.doc, comparison);
     if (!plan.count)
         return nil;
     NSData *items = [self annotations:NO];
     __block BOOL complete = NO;
     NSBitmapImageRep *rep = bitmap((int)plan.width, (int)plan.height, ^{
-        complete = bs_render_sheet(&self->doc, (__bridge bloodshot_Image *)self->photo, &plan,
-                                   self->unit == 2, items.bytes, items.length / sizeof(bloodshot_Annotation));
+        complete = bs_render_sheet(&self->session, (__bridge bloodshot_Image *)self->photo, &plan,
+                                   items.bytes, items.length / sizeof(bloodshot_Annotation));
     });
     return complete ? rep : nil;
 }
@@ -1815,7 +1765,7 @@ typedef struct {
     [clipboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
     if (![clipboard setData:image forType:NSPasteboardTypePNG])
         return NO;
-    exported = YES;
+    session.exported = YES;
     return YES;
 }
 - (void)copyImage {
@@ -1884,7 +1834,7 @@ typedef struct {
     NSButton *comparison = [NSButton checkboxWithTitle:@"Include original and proposed images"
                                                 target:nil
                                                 action:nil];
-    if (doc.offset.x || doc.offset.y)
+    if (session.doc.offset.x || session.doc.offset.y)
         panel.accessoryView = comparison;
     if ([panel runModal] != NSModalResponseOK)
         return;
@@ -1893,12 +1843,12 @@ typedef struct {
                       : self.png;
     BOOL saved = [png writeToURL:panel.URL atomically:YES];
     if (saved)
-        exported = YES;
+        session.exported = YES;
     [self message:saved ? @"Saved PNG." : @"Could not save PNG."];
 }
 - (NSEvent *)mouseEvent:(NSEventType)kind atPixel:(NSPoint)p {
     NSRect rect = self.imageRect;
-    CGFloat z = rect.size.width / doc.width;
+    CGFloat z = rect.size.width / session.doc.width;
     NSPoint loc = [self convertPoint:P(rect.origin.x + p.x * z, rect.origin.y + p.y * z) toView:nil];
     return [NSEvent mouseEventWithType:kind
                               location:loc
@@ -1971,7 +1921,7 @@ typedef struct {
                       @"adding a note must keep the original number visible");
 
     NSRect image = self.imageRect;
-    CGFloat z = NSWidth(image) / doc.width;
+    CGFloat z = NSWidth(image) / session.doc.width;
     NSRect label = [marks.lastObject card:image scale:z];
     NSPoint center =
         P(round((NSMidX(label) - NSMinX(image)) / z), round((NSMidY(label) - NSMinY(image)) / z));
@@ -2018,32 +1968,35 @@ typedef struct {
     [self choose:tools[Move]];
     [self keyDown:pressP(NO)];
     [self keyDown:pressP(YES)];
-    NSCAssert(tool == Pin && !dotPins && !pinStyle.hidden && pinStyle.state == NSControlStateValueOn,
+    NSCAssert(session.tool == Pin && !session.dot_pins && !pinStyle.hidden && pinStyle.state == NSControlStateValueOn,
               @"P must start with numbers and ignore key repeat");
     NSData *numbered = self.png;
     [self keyDown:pressP(NO)];
-    NSCAssert(dotPins && pinStyle.state == NSControlStateValueOff && [self.png isEqual:numbered],
+    NSCAssert(session.dot_pins && pinStyle.state == NSControlStateValueOff && [self.png isEqual:numbered],
               @"a second P must switch only future pins to dots");
     [self dragFrom:P(310, 65) to:P(310, 65)];
     [writer keyDown:pressP(NO)];
-    NSCAssert(dotPins && [writer.string isEqual:@"p"] && pinStyle.hidden, @"P in a note must type text");
+    NSCAssert(session.dot_pins && [writer.string isEqual:@"p"] && pinStyle.hidden, @"P in a note must type text");
     [self textView:writer doCommandBySelector:@selector(insertNewline:)];
     NSCAssert(marks.lastObject.shape.number == 0 && [marks.lastObject.text isEqual:@"p"],
               @"a note must not turn a dot into a numbered pin");
     saveSnapshot(self.window, @"build/pin-styles.png");
     NSData *withDot = self.png;
     [pinStyle performClick:nil];
-    NSCAssert(!dotPins && pinStyle.state == NSControlStateValueOn && [self.png isEqual:withDot],
+    NSCAssert(!session.dot_pins && pinStyle.state == NSControlStateValueOn && [self.png isEqual:withDot],
               @"the toolbar must switch back to numbers without changing the image");
     [self dragFrom:P(630, 210) to:P(630, 210)];
     [self finishCard:YES];
     NSCAssert(marks.lastObject.shape.number == 3, @"a dot must not consume a number");
 }
 - (void)smoke {
-    NSCAssert([captureArguments(FullScreen, @"x") containsObject:@"-m"] &&
-                  [captureArguments(WindowCapture, @"x") containsObject:@"-W"] &&
-                  [captureArguments(Area, @"x") containsObject:@"-i"] &&
-                  ![captureArguments(Area, @"x") containsObject:@"-W"],
+    bloodshot_Visibility hidden = {0};
+    NSString *path = @"temporary folder/capture.png";
+    NSArray *full = captureArguments(bs_capture(FullScreen, &hidden), path);
+    NSArray *area = captureArguments(bs_capture(Area, &hidden), path);
+    NSArray *window = captureArguments(bs_capture(WindowCapture, &hidden), path);
+    NSCAssert(([full isEqual:@[ @"-m", @"-x", path ]] && [area isEqual:@[ @"-i", @"-x", path ]] &&
+                  [window isEqual:@[ @"-i", @"-W", @"-x", path ]]),
               @"capture modes");
     NSCAssert([NSImage imageNamed:@"Status"] && [NSBundle.mainBundle imageForResource:@"Bloodshot.icns"],
               @"missing icon resources");
@@ -2100,7 +2053,7 @@ typedef struct {
     [self setCapturing:NO];
     NSCAssert(captureButton.enabled, @"toolbar capture recovery");
     [tools[Spacing] performClick:nil];
-    NSCAssert(tool == Spacing && !target.hidden, @"Blood tool action did not update the toolbar");
+    NSCAssert(session.tool == Spacing && !target.hidden, @"Blood tool action did not update the toolbar");
     NSButton *zoom = [self.window standardWindowButton:NSWindowZoomButton];
     NSRect zoomFrame = [self convertRect:zoom.bounds fromView:zoom];
     NSCAssert(zoom && NSMaxY(zoomFrame) < NSMinY(sidebarTitle.frame) &&
@@ -2141,7 +2094,7 @@ typedef struct {
     [self dragFrom:P(150, 55) to:P(194, 55)];
     NSCAssert([self.offsetLabel isEqual:@"44 px →"], @"wrong offset");
     NSBitmapImageRep *proposal = [NSBitmapImageRep imageRepWithData:self.png];
-    NSCAssert(proposal.pixelsWide == doc.width && proposal.pixelsHigh == doc.height &&
+    NSCAssert(proposal.pixelsWide == session.doc.width && proposal.pixelsHigh == session.doc.height &&
                   [proposal colorAtX:250 y:123].redComponent > .95,
               @"the move must include its distance on one source-size image");
     NSCAssert([self.png writeToFile:@"build/move.png" atomically:YES], @"move write failed");
@@ -2155,12 +2108,12 @@ typedef struct {
     NSCAssert([[result representationUsingType:NSBitmapImageFileTypePNG
                                     properties:@{}] writeToFile:@"build/sheet.png" atomically:YES],
               @"comparison write failed");
-    doc.offset = (bloodshot_Point){-23, -10};
+    session.doc.offset = (bloodshot_Point){-23, -10};
     NSCAssert([self.offsetLabel isEqual:@"23 px ←  10 px ↑"], @"diagonal offset");
     [self reset];
     NSPoint gapPoint = P(120, 65);
     [self mouseMoved:[self mouseEvent:NSEventTypeMouseMoved atPixel:gapPoint]];
-    NSCAssert([self toolShortcut:'s'] && tool == Spacing && pending && !pending.vertical &&
+    NSCAssert([self toolShortcut:'s'] && session.tool == Spacing && pending && !pending.vertical &&
                   pending.length == 21,
               @"S must show the automatic ruler without a mouse move");
     [self.window makeFirstResponder:target];
@@ -2198,7 +2151,7 @@ typedef struct {
     Mark *gap = marks.lastObject;
 
     NSCAssert(gap && !gap.vertical && gap.shape.a.x == 112 && gap.shape.b.x > 130 && gap.shape.b.x < 150, @"bad measured gap");
-    NSCAssert([[gap dimension:unit] isEqual:@"21 → 44 px"], @"missing target");
+    NSCAssert([[gap dimension:self.unit] isEqual:@"21 → 44 px"], @"missing target");
     NSCAssert([self toolShortcut:'s'] && pending.vertical && marks.count == 1 && marks.lastObject == gap &&
                   !gap.vertical,
               @"flipping must preserve a pinned ruler");
@@ -2217,10 +2170,10 @@ typedef struct {
     NSCAssert(marks.count == 2 && marks.lastObject.vertical && marks.lastObject.length == 50,
               @"a drag must pin only the last direction");
     [self choose:tools[Spacing]];
-    NSCAssert(axis == bloodshot_Axis_Auto && !pending && ![dimensions.stringValue containsString:@"↕"],
+    NSCAssert(session.axis == bloodshot_Axis_Auto && !pending && ![dimensions.stringValue containsString:@"↕"],
               @"the Spacing button must restore auto detection");
     [units performClick:nil];
-    NSCAssert([[marks.lastObject dimension:unit] isEqual:@"25 pt"], @"Retina conversion");
+    NSCAssert([[marks.lastObject dimension:self.unit] isEqual:@"25 pt"], @"Retina conversion");
     [units performClick:nil];
     [self choose:tools[Pin]];
     [self dragFrom:P(492, 62) to:P(492, 62)];
@@ -2263,7 +2216,7 @@ typedef struct {
                   NSContainsRect(NSInsetRect(imageScroll.documentVisibleRect, -1, -1),
                                  imageScroll.documentView.bounds),
               @"preview clips the sample image");
-    NSCAssert(fabs(imageScroll.magnification * doc.width - NSWidth(imageScroll.frame)) < 1,
+    NSCAssert(fabs(imageScroll.magnification * session.doc.width - NSWidth(imageScroll.frame)) < 1,
               @"preview left a gap beside a short, wide image");
     [preview close];
     [self choose:tools[Pin]];
@@ -2288,12 +2241,12 @@ typedef struct {
               @"comparison leaked");
     [self choose:tools[Crop]];
     [self dragFrom:P(40, 40) to:P(220, 120)];
-    NSCAssert(doc.width == 180 && doc.height == 80 && marks.count == 0, @"bad crop");
+    NSCAssert(session.doc.width == 180 && session.doc.height == 80 && marks.count == 0, @"bad crop");
     [self undoEdit];
-    NSCAssert(doc.width == 1100, @"undo failed");
+    NSCAssert(session.doc.width == 1100, @"undo failed");
     [self.window.undoManager removeAllActions];
     [self loadImage:[[NSImage alloc] initWithContentsOfFile:@"build/spacing.png"]];
-    NSCAssert(doc.width == 1100 && marks.count == 0 && NSIsEmptyRect(self.source), @"import failed");
+    NSCAssert(session.doc.width == 1100 && marks.count == 0 && NSIsEmptyRect(self.source), @"import failed");
     NSCAssert(!self.window.undoManager.canUndo, @"undo crossed captures");
     [self choose:tools[Highlight]];
     NSColor *beforeHighlight = [self.annotated colorAtX:300 y:100];
@@ -2353,7 +2306,7 @@ typedef struct {
     [self.window.undoManager beginUndoGrouping];
     [self dragFrom:P(1, 1) to:P(1, 1)];
     [self.window.undoManager endUndoGrouping];
-    NSRect edgePin = [draft pinBounds:self.imageRect scale:NSWidth(self.imageRect) / doc.width];
+    NSRect edgePin = [draft pinBounds:self.imageRect scale:NSWidth(self.imageRect) / session.doc.width];
     NSCAssert(marks.lastObject.shape.number == 3 && [self.annotated colorAtX:10 y:16].redComponent > .6 &&
                   NSContainsRect(self.imageRect, card.frame) && !NSIntersectsRect(card.frame, edgePin),
               @"edge pin must stay inside the image");
@@ -2487,16 +2440,6 @@ static OSStatus shortcut(EventHandlerCallRef handler, EventRef event, void *data
     return noErr;
 }
 
-static NSMenuItem *add(NSMenu *menu, NSString *name, id target, SEL action, NSString *key) {
-    NSMenuItem *item = [menu addItemWithTitle:name action:action keyEquivalent:key];
-    item.target = target;
-    return item;
-}
-static NSMenu *submenu(NSMenu *parent, NSString *name) {
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:name];
-    add(parent, name, nil, nil, @"").submenu = menu;
-    return menu;
-}
 static NSEventModifierFlags menuModifiers(UInt32 flags) {
     NSEventModifierFlags mask = NSEventModifierFlagCommand;
     if (flags & shiftKey)
@@ -2937,60 +2880,45 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     keyChoices = choiceNames(catalog()->keys, CountOf(codes));
     modChoices = choiceNames(catalog()->modifiers, CountOf(modifiers));
     NSMenu *menu = [NSMenu new];
-    NSMenu *app = submenu(menu, @"Bloodshot");
-    add(app, @"About Bloodshot", NSApp, @selector(orderFrontStandardAboutPanel:), @"");
-    add(app, @"Settings…", self, @selector(showSettings), @",");
-    [app addItem:NSMenuItem.separatorItem];
-    add(app, @"Hide Bloodshot", NSApp, @selector(hide:), @"h");
-    add(app, @"Quit Bloodshot", NSApp, @selector(terminate:), @"q");
-    fileMenu = submenu(menu, @"File");
     tray = [NSMenu new];
     tray.delegate = self;
-    for (NSMenu *m in @[ tray, fileMenu, editor.captureMenu ]) {
-        for (int i = FullScreen; i <= WindowCapture; i++) {
-            NSMenuItem *item = add(m, shortcutName(i), editor, @selector(capture:), @"");
-            item.tag = i;
-            item.image = captureSymbol(i);
-        }
-        if (m != editor.captureMenu)
-            [m addItem:NSMenuItem.separatorItem];
-    }
-    add(fileMenu, @"Open…", editor, @selector(openFile), @"o");
-    add(fileMenu, @"Save PNG…", editor, @selector(save), @"s");
-    add(fileMenu, @"Preview Image", editor, @selector(preview), @"p");
-    add(fileMenu, @"Close", nil, @selector(performClose:), @"w");
-    NSMenu *edit = submenu(menu, @"Edit");
-    add(edit, @"Undo", nil, @selector(undo:), @"z");
-    add(edit, @"Redo", nil, @selector(redo:), @"Z");
-    [edit addItem:NSMenuItem.separatorItem];
-    add(edit, @"Cut", nil, @selector(cut:), @"x");
-    add(edit, @"Copy", nil, @selector(copy:), @"c");
-    add(edit, @"Paste", nil, @selector(paste:), @"v");
-    add(edit, @"Select All", nil, @selector(selectAll:), @"a");
-    NSMenu *tools = submenu(menu, @"Tools");
-    for (Tool i = 0; i < ToolCount; i++) {
-        NSMenuItem *item = add(tools, uiText(toolInfo(i)->name), editor, @selector(choose:), toolKey(i));
-        item.keyEquivalentModifierMask = 0;
-        item.tag = i;
-    }
-    [tools addItem:NSMenuItem.separatorItem];
-    add(tools, @"Reset Move", editor, @selector(resetMove), @"r");
-    NSMenu *windows = submenu(menu, @"Window");
-    add(windows, @"Minimize", nil, @selector(performMiniaturize:), @"m");
-    add(windows, @"Show Editor", editor, @selector(show), @"1");
-    NSApp.windowsMenu = windows;
+    bloodshot_MenuRoots roots = {.main = (__bridge bloodshot_Menu *)menu,
+                                 .tray = (__bridge bloodshot_Menu *)tray,
+                                 .capture = (__bridge bloodshot_Menu *)editor.captureMenu,
+                                 .app = (__bridge bloodshot_Receiver *)NSApp,
+                                 .owner = (__bridge bloodshot_Receiver *)self,
+                                 .editor = (__bridge bloodshot_Receiver *)editor};
+    bloodshot_MenuLinks links = bs_menus(&roots);
+    NSCAssert(links.file && links.windows && links.login && links.animations,
+              @"Blood menus: %s", blood_last_trap_msg());
+    fileMenu = (__bridge NSMenu *)links.file;
+    trayLogin = (__bridge NSMenuItem *)links.login;
+    trayAnimations = (__bridge NSMenuItem *)links.animations;
+    NSApp.windowsMenu = (__bridge NSMenu *)links.windows;
     NSApp.mainMenu = menu;
-    add(tray, @"Show Editor", editor, @selector(show), @"");
-    add(tray, @"Open Image…", editor, @selector(openFile), @"");
-    add(tray, @"Paste Image", editor, @selector(pasteImage), @"");
-    add(tray, @"Copy Image", editor, @selector(copyImage), @"");
-    [tray addItem:NSMenuItem.separatorItem];
-    trayLogin = add(tray, @"Open at Login", self, @selector(toggleLogin:), @"");
-    trayAnimations = add(tray, @"Animations", self, @selector(changeMotion:), @"");
-    add(tray, @"Settings…", self, @selector(showSettings), @"");
-    add(tray, @"Quit Bloodshot", NSApp, @selector(terminate:), @"");
 }
 - (void)smokeMenus {
+    for (NSMenu *menu in @[ NSApp.mainMenu, tray, editor.captureMenu ]) {
+        for (NSMenuItem *section in menu.itemArray) {
+            NSArray *items = section.submenu ? section.submenu.itemArray : @[ section ];
+            // AppKit inserts its own submenus (for example AutoFill).
+            for (NSMenuItem *item in items)
+                if (item.target == editor || item.target == self || item.target == NSApp)
+                    NSCAssert(item.action && [item.target respondsToSelector:item.action],
+                              @"unknown menu action %@", item);
+        }
+    }
+    NSMenu *edit = [NSApp.mainMenu itemWithTitle:@"Edit"].submenu;
+    NSMenuItem *copy = [edit itemWithTitle:@"Copy"];
+    NSCAssert(!copy.target && copy.action == @selector(copy:) && [copy.keyEquivalent isEqual:@"c"],
+              @"copy must follow the first responder");
+    NSMenu *toolMenu = [NSApp.mainMenu itemWithTitle:@"Tools"].submenu;
+    for (Tool i = 0; i < ToolCount; i++) {
+        NSMenuItem *item = [toolMenu itemAtIndex:i];
+        NSCAssert(item.tag == i && item.target == editor && item.action == @selector(choose:) &&
+                      [item.keyEquivalent isEqual:toolKey(i)] && !item.keyEquivalentModifierMask,
+                  @"tool shortcuts must match the sidebar");
+    }
     __block int requests = 0;
     BOOL (^deny)(void) = ^BOOL {
         requests++;

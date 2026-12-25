@@ -226,7 +226,8 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
                 (__bridge CFDictionaryRef)info[(__bridge NSString *)kCGWindowBounds], &rect) ||
             NSWidth(rect) < 360 || NSHeight(rect) < 240)
             continue;
-        rect.origin.y = NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(rect);
+        bloodshot_Bounds window = bloodRect(rect);
+        rect = nativeRect(bs_screen_rect(&window));
         [self setFrameOrigin:beside(rect, self.frame.size, shotScreen(rect).visibleFrame)];
         return;
     }

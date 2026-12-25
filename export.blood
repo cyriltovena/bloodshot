@@ -17,7 +17,7 @@ pub struct Sheet {
 // can also contain a comparison when the document actually has a move.
 @export("bs_sheet")
 pub fn sheet(doc: Document, comparison: bool) -> Sheet {
-    let both = comparison && (doc.offset.x != 0.0 || doc.offset.y != 0.0)
+    let both = comparison && displaced(doc)
     let plan = Sheet {
         width: doc.width, height: if both { 2 * doc.height + 76 } else { doc.height }
         count: if both { 2 } else { 1 }

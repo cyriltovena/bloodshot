@@ -5,7 +5,7 @@ pub enum Screen { Main, Settings, Guide }
 
 // AppKit owns the windows, their first responders and the image buffers. The
 // scene describes the visible controls and routes activations by stable UI id.
-@repr(C) @derive(Copy)
+@repr(C) @derive(Copy, Eq)
 pub struct Model {
     width: f32, height: f32
     image_w: i64 = 0, image_h: i64 = 0

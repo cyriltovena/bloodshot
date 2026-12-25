@@ -3,17 +3,8 @@
 #import <QuartzCore/QuartzCore.h>
 
 NSScreen *shotScreen(NSRect source) {
-    NSScreen *screen = NSScreen.mainScreen;
-    CGFloat best = 0;
-    for (NSScreen *candidate in NSScreen.screens) {
-        NSRect overlap = NSIntersectionRect(source, candidate.frame);
-        CGFloat area = NSWidth(overlap) * NSHeight(overlap);
-        if (area > best) {
-            screen = candidate;
-            best = area;
-        }
-    }
-    return screen;
+    bloodshot_Bounds bounds = bloodRect(source);
+    return (__bridge NSScreen *)bs_display(&bounds);
 }
 
 NSRect editorFrame(NSSize size, NSRect source, NSRect visible) {
@@ -41,37 +32,29 @@ static NSRect windowAtPoint(NSPoint p) {
     CGRect rect;
     if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &rect))
         return NSZeroRect;
-    // Quartz counts down from the top of the primary display. AppKit counts up.
-    rect.origin.y = NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(rect);
-    return rect;
+    bloodshot_Bounds window = bloodRect(rect);
+    return nativeRect(bs_screen_rect(&window));
 }
 
 @implementation ShotLocation {
     id monitor;
     NSTimer *timer;
-    NSPoint down, up;
-    BOOL pressed, started;
+    bloodshot_Picker picker;
 }
 // The picker may consume mouse events. Sample the pointer only until we get a precise release.
 - (void)sample {
     BOOL held = (NSEvent.pressedMouseButtons & 1) != 0;
-    if (held && !pressed) {
-        down = NSEvent.mouseLocation;
-        started = YES;
-    }
-    if (held || pressed || !started)
-        up = NSEvent.mouseLocation;
-    pressed = held;
+    bloodshot_Point point = bloodPoint(NSEvent.mouseLocation);
+    bs_pointer(&picker, held ? bloodshot_PointerEvent_Held : bloodshot_PointerEvent_Free, &point);
 }
 - (void)record:(NSEvent *)event {
     NSPoint point = event.locationInWindow;
     if (event.window)
         point = [event.window convertPointToScreen:point];
-    if (event.type == NSEventTypeLeftMouseDown) {
-        down = point;
-        started = pressed = YES;
-    } else {
-        up = point;
+    bloodshot_Point location = bloodPoint(point);
+    bs_pointer(&picker, event.type == NSEventTypeLeftMouseDown ? bloodshot_PointerEvent_Down
+                                                              : bloodshot_PointerEvent_Up, &location);
+    if (picker.finished) {
         [timer invalidate];
         timer = nil;
     }
@@ -101,14 +84,14 @@ static NSRect windowAtPoint(NSPoint p) {
     }
 }
 - (NSRect)sourceForImage:(NSImage *)image {
-    bloodshot_Selection s = selection(down, up, started);
+    bloodshot_Selection s = bs_selection(&picker.down, &picker.up, picker.started);
     NSScreen *screen = shotScreen(NSMakeRect(s.focus.x, s.focus.y, 1, 1));
     CGImageRef ref = [image CGImageForProposedRect:NULL context:nil hints:nil];
     if (!ref)
         return NSZeroRect;
     NSSize size = NSMakeSize(CGImageGetWidth(ref) / screen.backingScaleFactor,
                              CGImageGetHeight(ref) / screen.backingScaleFactor);
-    return shotRect(s, size, s.drag ? NSZeroRect : windowAtPoint(up));
+    return shotRect(s, size, s.drag ? NSZeroRect : windowAtPoint(nativePoint(s.up)));
 }
 @end
 

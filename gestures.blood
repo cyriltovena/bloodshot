@@ -25,8 +25,7 @@ pub struct Gesture {
 @repr(C) @derive(Copy)
 pub struct Click { zoom: f64 = 1.0, dots: bool = false, edit_gap: bool = false }
 
-@export("bs_begin")
-pub fn begin(doc: Document, tool: Tool, p: Point, click: Click) -> Gesture {
+fn begin(doc: Document, tool: Tool, p: Point, click: Click) -> Gesture {
     let zoom = click.zoom
     if !contains(extent(doc), p) || zoom <= 0.0 { return Gesture {} }
     let g = Gesture { start: p, initial: Shape { tool, a: p, b: p } }
@@ -51,8 +50,7 @@ pub fn begin(doc: Document, tool: Tool, p: Point, click: Click) -> Gesture {
 
 // AppKit measures native text. Visit candidates from front to back so only
 // the topmost visible pin or note can win. Dots do not consume numbers.
-@export("bs_hit")
-pub fn hit(mut g: Gesture, mark: Shape, image: Bounds, card: Bounds, cursor: Point, zoom: f64) -> bool {
+fn hit(mut g: Gesture, mark: Shape, image: Bounds, card: Bounds, cursor: Point, zoom: f64) -> bool {
     if mark.tool != g.initial.tool { return false }
     if mark.tool == .Text { return contains(card, cursor) }
     if mark.tool != .Pin || zoom <= 0.0 { return false }
@@ -111,8 +109,7 @@ pub struct Commit {
 
 fn same(a: Point, b: Point) -> bool { a.x == b.x && a.y == b.y }
 
-@export("bs_release")
-pub fn release(doc: Document, g: Gesture, mark: Shape) -> Commit {
+fn release(doc: Document, g: Gesture, mark: Shape) -> Commit {
     let result = Commit {}
     if g.kind == .Anchor || g.kind == .Note {
         let changed = !same(mark.a, g.initial.a) || !same(mark.label, g.initial.label)

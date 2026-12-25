@@ -16,7 +16,7 @@ pub fn note_frame(mark: Shape, image: Bounds, zoom: f64, text: NativeString, edi
     provide { Graphics } { measure_card(mark, image, zoom, text, editing) }
 }
 
-priv fn measure_card(mark: Shape, image: Bounds, zoom: f64, text: NativeString, editing: bool) -> Card needs { Graphics } {
+fn measure_card(mark: Shape, image: Bounds, zoom: f64, text: NativeString, editing: bool) -> Card needs { Graphics } {
     let empty = Graphics.length(text) == 0
     let content = if empty { native_label(if mark.tool == .Pin { "Add a note…" } else { "Type here" }) } else { text }
     let type = text_metrics(mark, image, zoom)
@@ -57,10 +57,14 @@ priv fn draw_measurement(text: str, image: Bounds, area: Bounds, vertical: bool)
     centered_text(title, center(badge), Graphics.mono(14.0 * scale, ink))
 }
 
+fn annotation_bounds(item: Annotation, image: Bounds, zoom: f64) -> Bounds needs { Graphics } {
+    if item.editing { return item.card }
+    if (item.shape.tool != .Pin && item.shape.tool != .Text) || Graphics.length(item.text) == 0 { return Bounds {} }
+    measure_card(item.shape, image, zoom, item.text, false).bounds
+}
+
 priv fn draw_annotation(item: Annotation, image: Bounds, zoom: f64, points: bool) needs { Graphics } {
-    let card = if item.editing { item.card }
-        else if Graphics.length(item.text) > 0 { measure_card(item.shape, image, zoom, item.text, false).bounds }
-        else { Bounds {} }
+    let card = annotation_bounds(item, image, zoom)
     let drawing = paint(item.shape, image, zoom, card, item.editing)
     for i in 0..drawing.count {
         let op = drawing.items[i]
@@ -130,9 +134,10 @@ priv fn draw_capture(doc: Document, photo: Image, image: Bounds, mode: Canvas, m
 }
 
 @export("bs_canvas")
-pub fn draw_canvas(doc: Document, photo: Image, image: Bounds, mode: Canvas, marks: [Annotation]) -> bool {
+pub fn draw_canvas(s: Session, photo: Image, image: Bounds, marks: [Annotation]) -> bool {
     provide { Graphics } {
-        draw_capture(doc, photo, image, mode, marks)
+        let mode = Canvas { points: s.points, tool: s.tool, interactive: true, proposal: !show_original(s) }
+        draw_capture(s.doc, photo, image, mode, marks)
         true
     }
 }
@@ -140,7 +145,7 @@ pub fn draw_canvas(doc: Document, photo: Image, image: Bounds, mode: Canvas, mar
 // A failed export returns false to the bitmap owner. It must discard the
 // incomplete surface, especially when the requested edit covers source pixels.
 @export("bs_render_sheet")
-pub fn render_sheet(doc: Document, photo: Image, plan: Sheet, points: bool, marks: [Annotation]) -> bool {
+pub fn render_sheet(s: Session, photo: Image, plan: Sheet, marks: [Annotation]) -> bool {
     provide { Graphics } {
         if plan.count == 2 {
             fill(rounded(rect(0.0, 0.0, plan.width.to_f64(), plan.height.to_f64()), 0.0), rgb(0x202024))
@@ -151,7 +156,7 @@ pub fn render_sheet(doc: Document, photo: Image, plan: Sheet, points: bool, mark
                 let title = native_label(if panel.proposal { "Proposed" } else { "Original" })
                 Graphics.label(title, panel.label, Graphics.medium(15.0, rgb(0xffffff)))
             }
-            draw_capture(doc, photo, panel.image, Canvas { proposal: panel.proposal, points }, marks)
+            draw_capture(s.doc, photo, panel.image, Canvas { proposal: panel.proposal, points: s.points }, marks)
         }
         true
     }

@@ -111,14 +111,14 @@ struct MoveOverlay {
     corners: [Bounds; 4] = [Bounds {}; 4]
 }
 
-@repr(C) @derive(Copy)
-pub struct Canvas { points: bool = false, proposal: bool = true, interactive: bool = false, tool: Tool = .Move }
+@derive(Copy)
+struct Canvas { points: bool = false, proposal: bool = true, interactive: bool = false, tool: Tool = .Move }
 
 // Source and proposal share the same selection. Only the proposal can
 // include the hatched origin and the translated image, never the handles
 // in an exported frame.
 fn overlay(doc: Document, image: Bounds, canvas: Canvas) -> MoveOverlay {
-    let displaced = doc.offset.x != 0.0 || doc.offset.y != 0.0
+    let displaced = displaced(doc)
     let handles = canvas.interactive && canvas.tool == .Move
     if doc.source.w <= 0.0 || doc.source.h <= 0.0 || doc.width <= 0 || (!displaced && !handles) {
         return MoveOverlay {}

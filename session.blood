@@ -1,0 +1,186 @@
+namespace bloodshot
+
+// AppKit keeps the image, text objects, and undo stack. This value owns the
+// live interaction. Only its document geometry belongs in an undo snapshot.
+@repr(C)
+pub struct Session {
+    doc: Document = Document { width: 0, height: 0 }
+    gesture: Gesture = Gesture {}
+    tool: Tool = .Move, axis: Axis = .Auto
+    points: bool = false, dot_pins: bool = false
+    offer_login: bool = false, capturing: bool = false
+    exported: bool = false, recognition: u64 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct ViewState {
+    width: f32, height: f32
+    writing: bool = false, can_undo: bool = false
+}
+
+fn displaced(doc: Document) -> bool { doc.offset.x != 0.0 || doc.offset.y != 0.0 }
+
+fn view_model(s: Session, view: ViewState) -> Model {
+    Model {
+        width: view.width, height: view.height, image_w: s.doc.width, image_h: s.doc.height
+        tool: s.tool, axis: s.axis, points: s.points, dot_pins: s.dot_pins, displaced: displaced(s.doc)
+        writing: view.writing, can_undo: view.can_undo, offer_login: s.offer_login, capturing: s.capturing
+    }
+}
+
+// Compare fields rather than C struct padding before rebuilding the scene.
+@export("bs_model")
+pub fn refresh_model(s: Session, view: ViewState, mut previous: Model) -> bool {
+    let next = view_model(s, view)
+    if previous == next { return false }
+    previous = next
+    true
+}
+
+@export("bs_load")
+pub fn load_image(mut s: Session, width: i64, height: i64) {
+    // The unit preference survives a new image. A drag, a move, a ruler lock
+    // and a pending OCR result all belong to the old image.
+    s = Session {
+        doc: Document { width, height }, points: s.points, offer_login: s.offer_login
+        recognition: s.recognition.wrapping_add(1)
+    }
+}
+
+@export("bs_restore")
+pub fn restore(mut s: Session, doc: Document) {
+    s.doc = doc
+    s.gesture = Gesture {}
+    s.exported = false
+    s.recognition = s.recognition.wrapping_add(1)
+}
+
+@export("bs_unsaved")
+pub fn unsaved(s: Session, can_undo: bool) -> bool {
+    s.doc.width > 0 && !s.exported && can_undo
+}
+
+@export("bs_route")
+pub fn route_input(mut s: Session, model: Model, peers: [Element], id: u64, key: u32, repeated: bool) -> Action {
+    let next = model
+    let action = dispatch(mut next, peers, id, key, repeated)
+    match action.part {
+        .SelectTool => {
+            s.gesture = Gesture {}
+            s.tool = next.tool
+            s.axis = next.axis
+            s.dot_pins = next.dot_pins
+        }
+        .TogglePinStyle => {
+            if s.gesture.kind != .Idle { return Action { part: .Consume } }
+            s.dot_pins = next.dot_pins
+        }
+        .Units => s.points = next.points
+        _ => {}
+    }
+    action
+}
+
+@repr(C) @derive(Copy)
+pub struct Press { kind: Drag, pixel: Point, index: u64 }
+
+// Return the index of the frontmost mark, or the end of the list for a
+// new mark. The same TextKit metrics position the label and test for a hit.
+@export("bs_press")
+pub fn press(mut s: Session, image: Bounds, cursor: Point, clicks: u64, marks: [Annotation]) -> Press {
+    let p = pixel(s.doc, image, cursor.x, cursor.y)
+    let zoom = if s.doc.width > 0 { image.w / s.doc.width.to_f64() } else { 0.0 }
+    let edit_gap = clicks == 2 && marks.len() != 0 && marks[marks.len() - 1].shape.tool == .Spacing
+    s.gesture = begin(s.doc, s.tool, p, Click { zoom, dots: s.dot_pins, edit_gap })
+    let result = Press { kind: s.gesture.kind, pixel: p, index: marks.len() }
+    if result.kind == .Target || result.kind == .Sample { s.gesture.kind = .Idle }
+    if result.kind == .Idle || (s.tool != .Pin && s.tool != .Text) { return result }
+    let i = marks.len()
+    while i != 0 {
+        i -= 1
+        if marks[i].shape.tool != s.tool { continue }
+        let card = provide { Graphics } { annotation_bounds(marks[i], image, zoom) }
+        if hit(mut s.gesture, marks[i].shape, image, card, cursor, zoom) {
+            result.index = i
+            if s.tool == .Text { s.gesture.kind = .Idle }
+            break
+        }
+    }
+    result
+}
+
+@export("bs_release")
+pub fn finish_gesture(mut s: Session, mark: Shape, pending: bool) -> Commit {
+    let result = if pending { release(s.doc, s.gesture, mark) } else { Commit {} }
+    s.gesture.kind = .Idle
+    result
+}
+
+@repr(u32) @derive(Copy, Eq)
+pub enum Recognition { Ignore, Changed, Empty, Copy }
+
+@repr(C) @derive(Copy)
+pub struct Readback { token: u64, clipboard_changed: bool, found: bool }
+
+// Neither a late request nor another app's copy may overwrite the clipboard.
+@export("bs_readback")
+pub fn readback(s: Session, reply: Readback) -> Recognition {
+    if reply.token != s.recognition { .Ignore }
+    else if reply.clipboard_changed { .Changed }
+    else if reply.found { .Copy }
+    else { .Empty }
+}
+
+test "only visible session changes invalidate the native scene" {
+    let s = Session {}
+    let view = ViewState { width: 900.0, height: 600.0 }
+    let previous = view_model(s, view)
+    assert !refresh_model(s, view, mut previous)
+    load_image(mut s, 1440, 900)
+    assert refresh_model(s, view, mut previous)
+    s.gesture.kind = .Select
+    assert !refresh_model(s, view, mut previous)
+    s.doc.offset = pt(10.0, 0.0)
+    assert refresh_model(s, view, mut previous)
+    s.doc.offset.x = 20.0
+    assert !refresh_model(s, view, mut previous)
+    view.writing = true
+    assert refresh_model(s, view, mut previous)
+}
+
+test "loading a photo cancels the gesture and stale OCR but preserves the units" {
+    let s = Session { tool: .Pin, points: true, dot_pins: true, exported: true, gesture: Gesture { kind: .Anchor } }
+    let old = Readback { token: s.recognition, clipboard_changed: false, found: true }
+    load_image(mut s, 1440, 900)
+    assert s.gesture.kind == .Idle && s.tool == .Move && s.points && !s.dot_pins
+    assert !s.exported && !unsaved(s, false) && unsaved(s, true)
+    assert readback(s, old) == .Ignore
+    let reply = Readback { token: s.recognition, clipboard_changed: false, found: false }
+    assert readback(s, reply) == .Empty
+    reply.found = true
+    assert readback(s, reply) == .Copy
+    reply.clipboard_changed = true
+    assert readback(s, reply) == .Changed
+    s.exported = true
+    assert !unsaved(s, true)
+    restore(mut s, Document { width: 1200, height: 800, offset: pt(2.0, 4.0) })
+    let view = view_model(s, ViewState { width: 800.0, height: 640.0 })
+    assert view.displaced && view.image_w == 1200 && readback(s, reply) == .Ignore
+    assert unsaved(s, true)
+}
+
+test "the session ignores a pin style toggle mid drag and resets it on a new tool" {
+    let s = Session { tool: .Pin, gesture: Gesture { kind: .Pin } }
+    let view = ViewState { width: 800.0, height: 640.0 }
+    let model = view_model(s, view)
+    let peers = [
+        Element { bounds: Bounds {}, clickable: true, key: 'p', shortcut: Action { part: .TogglePinStyle } },
+        Element { bounds: Bounds {}, clickable: true, key: 's', shortcut: Action { part: .SelectTool, tool: .Spacing } }
+    ]
+    assert route_input(mut s, model, peers, 0, 'p', false).part == .Consume && !s.dot_pins
+    assert finish_gesture(mut s, Shape {}, false).edit == .Ignore
+    assert route_input(mut s, model, peers, 0, 'p', false).part == .TogglePinStyle && s.dot_pins
+    model = view_model(s, view)
+    assert route_input(mut s, model, peers, 0, 's', false).part == .SelectTool
+    assert s.tool == .Spacing && s.axis == .Auto && !s.dot_pins
+}
