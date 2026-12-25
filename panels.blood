@@ -11,17 +11,17 @@ pub struct PanelControls { items: [PanelControl; 64], count: u64 }
 @export("bs_panel")
 pub fn build_panel(model: Model, owner: Receiver, parent: NativeView, custom: NativeView) -> PanelControls {
     assert model.screen == .Settings || model.screen == .Guide
-    let nodes = scene_buffer()
-    let count = frame(model, mut nodes)
-    assert count > 0 && count <= nodes.len()
+    let nodes = frame(model)
+    let count = nodes.len()
+    assert count > 0 && count <= 64
     let unused = PanelControl { action: Action {}, view: parent }
     let panel = PanelControls { items: [unused; 64], count }
     provide { Controls, Graphics, Menus, Preferences } {
         for i in 0..count {
             let view = if model.screen == .Guide { guide_view(owner, custom, nodes[i]) }
                 else { preference(owner, custom, nodes[i]) }
-            panel_place(parent, view, nodes[i].bounds, model.height.to_f64())
-            panel.items[i] = PanelControl { action: nodes[i].action, view }
+            panel_place(parent, view, nodes[i].element.bounds, model.height.to_f64())
+            panel.items[i] = PanelControl { action: nodes[i].element.action, view }
         }
     }
     panel
@@ -35,63 +35,54 @@ pub fn panel_control(panel: PanelControls, part: Part, index: u32) -> Option<Nat
     .None
 }
 
-@export("bs_panel_login")
-pub fn panel_login(panel: PanelControls, state: Login, view: LoginView) {
-    provide { Controls, Graphics } {
-        for entry in panel.items[0..panel.count] {
-            match entry.action.part {
-                .Login => {
-                    Controls.state(entry.view, if state == .Enabled { 1 } else { 0 })
-                    Controls.hide(entry.view, state == .Review)
-                }
-                .LoginItems => Controls.hide(entry.view, state != .Review)
-                .LoginHint => Controls.value(entry.view, element_text(view.hint))
-                _ => {}
+fn panel_login(panel: PanelControls, state: Login, view: LoginView) needs { Controls, Graphics } {
+    for entry in panel.items[0..panel.count] {
+        match entry.action.part {
+            .Login => {
+                Controls.state(entry.view, if state == .Enabled { 1 } else { 0 })
+                Controls.hide(entry.view, state == .Review)
             }
+            .LoginItems => Controls.hide(entry.view, state != .Review)
+            .LoginHint => Controls.value(entry.view, native_label(view.hint))
+            _ => {}
         }
     }
 }
 
-@export("bs_panel_access")
-pub fn panel_access(panel: PanelControls, info: AccessInfo) {
-    provide { Controls, Graphics } {
-        let colors = Graphics.colors()
-        for entry in panel.items[0..panel.count] {
-            let v = entry.view
-            match entry.action.part {
-                .Reveal => Controls.hide(v, info.allowed)
-                .ScreenHint => {
-                    Controls.ink(v, if info.allowed { Graphics.green(colors) } else { Graphics.secondary(colors) })
-                    Controls.value(v, element_text(info.hint))
-                }
-                .Access => Controls.title(v, element_text(info.action))
-                _ => {}
+fn panel_access(panel: PanelControls, info: AccessInfo) needs { Controls, Graphics } {
+    let colors = Graphics.colors()
+    for entry in panel.items[0..panel.count] {
+        let v = entry.view
+        match entry.action.part {
+            .Reveal => Controls.hide(v, info.allowed)
+            .ScreenHint => {
+                Controls.ink(v, if info.allowed { Graphics.green(colors) } else { Graphics.secondary(colors) })
+                Controls.value(v, native_label(info.hint))
             }
+            .Access => Controls.title(v, native_label(info.action))
+            _ => {}
         }
     }
 }
 
-@export("bs_guide_status")
-pub fn guide_status(panel: PanelControls, info: AccessInfo, checked: NativeString) {
-    provide { Controls, Graphics, Menus } {
-        let colors = Graphics.colors()
-        for entry in panel.items[0..panel.count] {
-            let v = entry.view
-            match entry.action.part {
-                .GuideStatus => {
-                    Controls.ink(v, if info.allowed { Graphics.green(colors) } else { Graphics.orange(colors) })
-                    Controls.value(v, element_text(info.status))
-                }
-                .GuideIntro => Controls.value(v, element_text(info.instruction))
-                .GuideDetail => Controls.value(v, element_text(info.detail))
-                .GuideChecked => Controls.value(v, checked)
-                .Access => {
-                    Controls.title(v, native_label(if info.allowed { "Done" } else { "Open System Settings…" }))
-                    if info.allowed { Controls.action(v, Menus.selector(c"performClose:")) }
-                    else { Controls.action(v, Menus.selector(c"openPrivacySettings")) }
-                }
-                _ => {}
+fn guide_status(panel: PanelControls, info: AccessInfo, checked: NativeString) needs { Controls, Graphics, Menus } {
+    let colors = Graphics.colors()
+    for entry in panel.items[0..panel.count] {
+        let v = entry.view
+        match entry.action.part {
+            .GuideStatus => {
+                Controls.ink(v, if info.allowed { Graphics.green(colors) } else { Graphics.orange(colors) })
+                Controls.value(v, native_label(info.status))
             }
+            .GuideIntro => Controls.value(v, native_label(info.instruction))
+            .GuideDetail => Controls.value(v, native_label(info.detail))
+            .GuideChecked => Controls.value(v, checked)
+            .Access => {
+                Controls.title(v, native_label(if info.allowed { "Done" } else { "Open System Settings…" }))
+                if info.allowed { Controls.action(v, Menus.selector(c"performClose:")) }
+                else { Controls.action(v, Menus.selector(c"openPrivacySettings")) }
+            }
+            _ => {}
         }
     }
 }
@@ -112,24 +103,21 @@ pub fn panel_motion(panel: PanelControls, effect: Motion) {
                     Controls.enable(v, effect.adjustable)
                 }
                 .PreviewMotion => Controls.enable(v, effect.preview)
-                .MotionHint => Controls.value(v, element_text(effect.hint))
+                .MotionHint => Controls.value(v, native_label(motion_hint(effect)))
                 _ => {}
             }
         }
     }
 }
 
-@export("bs_panel_shortcuts")
-pub fn panel_shortcuts(panel: PanelControls, combos: [Combo], labels: ShortcutLabels) {
-    provide { Controls, Graphics } {
-        for entry in panel.items[0..panel.count] {
-            let i = entry.action.index.to_u64()
-            match entry.action.part {
-                .Letter => Controls.choose(entry.view, combos[i].key)
-                .Modifiers => Controls.choose(entry.view, combos[i].modifiers)
-                .Warning => Controls.value(entry.view, element_text(labels.warning))
-                _ => {}
-            }
+fn panel_shortcuts(panel: PanelControls, combos: [Combo], labels: ShortcutLabels) needs { Controls, Graphics } {
+    for entry in panel.items[0..panel.count] {
+        let i = entry.action.index.to_u64()
+        match entry.action.part {
+            .Letter if valid_combo(combos[i]) => Controls.choose(entry.view, combos[i].key)
+            .Modifiers if valid_combo(combos[i]) => Controls.choose(entry.view, combos[i].modifiers)
+            .Warning => Controls.value(entry.view, native_label(labels.warning))
+            _ => {}
         }
     }
 }

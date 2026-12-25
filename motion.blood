@@ -11,8 +11,7 @@ pub struct Trail {
     lifted: bool = false
 }
 
-@export("bs_cursor_tile")
-pub fn cursor_tile(p: Point, image: Bounds, frame: Bounds, view: Bounds) -> Bounds {
+fn cursor_tile(p: Point, image: Bounds, frame: Bounds, view: Bounds) -> Bounds {
     if contains(image, p) { return Bounds {} }
     if image.w <= 0.0 || image.h <= 0.0 { return frame }
     // Move the small Retina surface before the trail can reach its edge.
@@ -23,8 +22,7 @@ pub fn cursor_tile(p: Point, image: Bounds, frame: Bounds, view: Bounds) -> Boun
          std.f64.round(std.num.clamp(p.y - h / 2.0, 0.0, view.h - h)), w, h)
 }
 
-@export("bs_track")
-pub fn track(mut trail: Trail, p: Point, image: Bounds, now: f64) {
+fn track(mut trail: Trail, p: Point, image: Bounds, now: f64) {
     if trail.lifted || now - trail.last_move > 0.15 { trail.liquid.connected = false }
     trail.lifted = false
     trail.point = Pair { x: p.x.to_f32(), y: p.y.to_f32() }
@@ -60,8 +58,7 @@ pub fn tick(mut trail: Trail, view: Bounds, frame: Bounds, now: f64, duration: f
     true
 }
 
-@export("bs_texture")
-pub fn texture(bounds: Bounds, backing_scale: f64) -> Point {
+fn texture(bounds: Bounds, backing_scale: f64) -> Point {
     if bounds.w <= 0.0 || bounds.h <= 0.0 { return Point {} }
     let scale = std.num.min(backing_scale, std.f64.sqrt(2400000.0 / (bounds.w * bounds.h)))
     pt(std.f64.ceil(bounds.w * scale), std.f64.ceil(bounds.h * scale))

@@ -34,11 +34,6 @@ priv fn inside(image: Bounds, rect: Bounds) -> Bounds {
 }
 
 // Drawing, note placement and hit testing use the same visible badge at image edges.
-@export("bs_pin")
-pub fn native_pin(image: Bounds, x: f64, y: f64, dot: bool) -> Bounds {
-    pin_bounds(image, x, y, dot)
-}
-
 fn pin_bounds(image: Bounds, x: f64, y: f64, dot: bool) -> Bounds {
     let size = if dot { 12.0 } else { 30.0 }
     let side = std.num.min(size * mark_scale(image.w), std.num.min(image.w, image.h))
@@ -119,22 +114,18 @@ fn card_layout(mark: Shape, image: Bounds, zoom: f64, measured: MeasuredText) ->
         border: if placeholder { 1.0 } else { 0.0 } }
 }
 
-@repr(C)
-pub struct Note {
-    select_all: bool
-    name: [u8; 64] = [0; 64]
-    hint: [u8; 96] = [0; 96]
-}
+struct Note { select_all: bool, name: str, hint: str }
 
 fn note_style(mark: Shape, filled: bool) -> Note {
-    let note = Note { select_all: mark.tool == .Pin }
-    c_text(mut note.name, if mark.number > 0 { "Optional note for pin ${mark.number}" }
-        else if mark.tool == .Pin { "Optional pin note" } else { "Text" })
-    c_text(mut note.hint, if mark.tool != .Pin {
-        "Shift-Return adds a line. Return applies. Escape cancels."
-    } else if filled { "Return saves the note. Clear the text to remove the note. Escape cancels." }
-    else { "Type a note and press Return. Escape keeps just the pin." })
-    note
+    Note {
+        select_all: mark.tool == .Pin
+        name: if mark.number > 0 { "Optional note for pin ${mark.number}" }
+            else if mark.tool == .Pin { "Optional pin note" } else { "Text" }
+        hint: if mark.tool != .Pin {
+            "Shift-Return adds a line. Return applies. Escape cancels."
+        } else if filled { "Return saves the note. Clear the text to remove the note. Escape cancels." }
+        else { "Type a note and press Return. Escape keeps just the pin." }
+    }
 }
 
 @repr(u32) @derive(Copy, Eq)

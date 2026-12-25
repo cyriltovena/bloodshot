@@ -1,7 +1,7 @@
 namespace bloodshot
 
-// AppKit draws these native peers. No pointer into a Blood arena outlives the
-// call, and no image data, field contents or pasteboard data enter the scene.
+// The editor stores only this copyable layout and input state between frames.
+// Labels belong to the current Blood frame and then to their native controls.
 @repr(C) @derive(Copy)
 pub struct Element {
     id: u64 = 0
@@ -11,11 +11,9 @@ pub struct Element {
     bounds: Bounds
     ink: u32 = 0, background: u32 = 0, radius: f32 = 0.0, size: f32 = 0.0
     selected: bool = false, disabled: bool = false
-    text: [u8; 128] = [0; 128]
-    help: [u8; 160] = [0; 160]
 }
 
-struct Peer { element: Element, msg: Option<u32> }
+struct Peer { element: Element, msg: Option<u32>, text: str, help: str }
 struct AppKit { peers: Vec<Peer> = [], keys: Vec<ui.engine.KeyBind> = [] }
 
 fn packed(color: Option<ui.Color>) -> u32 {
@@ -23,11 +21,9 @@ fn packed(color: Option<ui.Color>) -> u32 {
     (ui.linear_to_srgb_u8(c.r).to_u32() << 16) | (ui.linear_to_srgb_u8(c.g).to_u32() << 8) | ui.linear_to_srgb_u8(c.b).to_u32()
 }
 
-fn label_bytes(mut dest: [u8], bytes: [u8], start: u32, length: u32) {
-    let n = length.to_u64()
-    assert n < dest.len()
-    for i in 0..n { dest[i] = bytes[start.to_u64() + i] }
-    dest[n] = 0
+priv fn scene_text(bytes: [u8], start: u32, length: u32) -> str {
+    let at = start.to_u64()
+    std.text.from_utf8_lossy(bytes[at..at + length.to_u64()])
 }
 
 impl ui.engine.Backend for AppKit {
@@ -55,16 +51,17 @@ impl ui.engine.Backend for AppKit {
                 ink: packed(style.color), background: packed(style.bg), radius: style.radius, size: style.font.size_pt
             }
             if decl.kind[i] is .Surface { slot } { e.action.index = slot / SURFACES.len().to_u32() }
-            label_bytes(mut e.text, decl.bytes, decl.text_at[i], decl.text_len[i])
+            let text = scene_text(decl.bytes, decl.text_at[i], decl.text_len[i])
+            let help = ""
             while mark < decl.marks.len() && decl.marks[mark].node.to_u64() < i { mark += 1 }
             while mark < decl.marks.len() && decl.marks[mark].node.to_u64() == i {
                 let info = decl.marks[mark]
                 e.disabled = e.disabled || (info.flags & ui.DISABLED) != 0
                 e.selected = e.selected || (info.flags & ui.SELECTED) != 0
-                if info.value_len > 0 { label_bytes(mut e.help, decl.bytes, info.value_at, info.value_len) }
+                if info.value_len > 0 { help = scene_text(decl.bytes, info.value_at, info.value_len) }
                 mark += 1
             }
-            sh.peers.push(Peer { element: move e, msg: decl.msg[i] })
+            sh.peers.push(Peer { element: e, msg: decl.msg[i], text: move text, help: move help })
         }
     }
 
@@ -74,44 +71,42 @@ impl ui.engine.Backend for AppKit {
     fn projects_paint() -> bool { false }
 }
 
-fn frame(model: Model, mut out: [Element]) -> u64 {
+fn frame(model: Model) -> Vec<Peer> {
     let scene = ui.Scene.open<Action>(80, model.width, model.height)
     let sh = AppKit {}
     let _ = scene.step_with(State { model }, mut sh, ui.OutlineText {}, draw)
-    if sh.peers.len() > out.len() { return sh.peers.len() }
-    let .Some(block) = scene.routing.displayed.block else { return 0 }
-    let i = 0u64
-    for peer in move sh.peers {
-        out[i] = move peer.element
-        if out[i].action.part == .Canvas {
-            out[i].bounds = fit_image(out[i].bounds, model.image_w, model.image_h)
+    let .Some(block) = scene.routing.displayed.block else { return [] }
+    for peer in mut sh.peers {
+        let e = peer.element
+        if e.action.part == .Canvas {
+            e.bounds = fit_image(e.bounds, model.image_w, model.image_h)
         }
         if peer.msg is .Some(index) {
-            out[i].action = scene.bindings[block].msgs[index.to_u64()]
-            out[i].clickable = true
-            if out[i].action.part == .SelectTool {
+            e.action = scene.bindings[block].msgs[index.to_u64()]
+            e.clickable = true
+            if e.action.part == .SelectTool {
                 for binding in sh.keys {
                     let shortcut = scene.bindings[block].msgs[binding.msg.to_u64()]
-                    if shortcut.tool == out[i].action.tool && binding.key is .Char(ch) {
-                        out[i].key = ch
-                        out[i].shortcut = shortcut
+                    if shortcut.tool == e.action.tool && binding.key is .Char(ch) {
+                        e.key = ch
+                        e.shortcut = shortcut
                         break
                     }
                 }
             }
         }
-        i += 1
+        peer.element = e
     }
-    i
+    move sh.peers
 }
 
 // A key change affects dispatch on the next event, but does not require
-// another AppKit layout. Compare only what the native peer displays.
+// another AppKit layout. The native controls own their current strings.
 priv fn same_view(a: Element, b: Element) -> bool {
     a.bounds.x == b.bounds.x && a.bounds.y == b.bounds.y && a.bounds.w == b.bounds.w &&
         a.bounds.h == b.bounds.h && a.action == b.action && a.selected == b.selected &&
         a.disabled == b.disabled && a.ink == b.ink && a.background == b.background &&
-        a.radius == b.radius && a.size == b.size && a.text == b.text && a.help == b.help
+        a.radius == b.radius && a.size == b.size
 }
 
 // Both masks refer to the caller's 64-slot frame buffers. A control that
@@ -154,25 +149,35 @@ fn dispatch(mut model: Model, peers: [Element], id: u64, key: u32, repeated: boo
     Action {}
 }
 
-fn scene_buffer() -> Vec<Element> {
-    let v: Vec<Element> = []
-    for i in 0..64 { v.push(Element { bounds: Bounds { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }) }
-    move v
+priv fn elements(model: Model) -> Vec<Element> {
+    frame(model).map { peer => peer.element }
 }
 
 priv fn route(mut model: Model, id: u64, key: u32) -> Action {
-    let peers = scene_buffer()
-    let n = frame(model, mut peers)
-    dispatch(mut model, peers[0..n], id, key, false)
+    let peers = elements(model)
+    dispatch(mut model, peers, id, key, false)
+}
+
+test "a Blood UI frame keeps long UTF-8 titles and help intact" {
+    let title = "Move the pin → "
+    for i in 0..16 { title.push("左 ↔ 右   ") }
+    assert title.len() > 160
+    let scene = ui.Scene.open<Action>(8, 320.0, 64.0)
+    let shell = AppKit {}
+    let _ = scene.step_with(title, mut shell, ui.OutlineText {}) { text, mut v =>
+        v.button_box("move", text, .Fill, .Fill, ui.StyleId.none(), Action { part: .ResetMove })
+        v.describe(0, "Help · $text")
+    }
+    assert shell.peers.len() == 1
+    assert shell.peers[0].text == title && shell.peers[0].help == "Help · $title"
 }
 
 test "native peers get their editor messages and geometry from the scene" {
     let m = Model { width: 1020.0, height: 640.0, image_w: 1100, image_h: 300, tool: .Spacing }
-    let peers = scene_buffer()
-    let count = frame(m, mut peers)
+    let peers = elements(m)
     let tools = 0u64
     let copies = 0u64
-    for p in peers[0..count] {
+    for p in peers {
         assert p.bounds.w > 0.0 && p.bounds.h > 0.0
         if p.action.part == .SelectTool {
             tools += 1
@@ -195,10 +200,9 @@ test "a pending redaction blocks every export control until release" {
     let view = ViewState { width: 1020.0, height: 640.0 }
     s.gesture = begin(s.doc, s.tool, pt(20.0, 40.0), Click {})
     let m = view_model(s, view)
-    let peers = scene_buffer()
-    let count = frame(m, mut peers)
+    let peers = elements(m)
     let blocked = 0u64
-    for p in peers[0..count] {
+    for p in peers {
         if p.action.part == .Copy || p.action.part == .Save || p.action.part == .Preview {
             assert p.disabled && route(mut m, p.id, 0).part == .None
             blocked += 1
@@ -206,16 +210,16 @@ test "a pending redaction blocks every export control until release" {
     }
     assert blocked == 3 && !can_export(s)
     assert finish_gesture(mut s, Shape {}, false).edit == .Ignore
-    assert refresh_model(s, view, mut m) && m.can_export
+    let ready = view_model(s, view)
+    assert ready != m && ready.can_export
 }
 
 test "P selects pins then toggles the new pin style like the toolbar" {
     let m = Model { width: 780.0, height: 520.0, image_w: 1100, image_h: 300 }
-    let peers = scene_buffer()
     assert route(mut m, 0, 'p').part == .SelectTool && m.tool == .Pin && !m.dot_pins
     assert route(mut m, 0, 'p').part == .TogglePinStyle && m.dot_pins
-    let n = frame(m, mut peers)
-    for p in peers[0..n] {
+    let peers = elements(m)
+    for p in peers {
         if p.action.part == .TogglePinStyle {
             assert !p.selected
             assert route(mut m, p.id, 0).part == .TogglePinStyle
@@ -228,13 +232,12 @@ test "P selects pins then toggles the new pin style like the toolbar" {
 
 test "settings expose copy and update preferences, three shortcut rows and all effects" {
     let m = settings_model()
-    let peers = scene_buffer()
-    let n = frame(m, mut peers)
+    let peers = elements(m)
     let copies = 0u32
     let updates = 0u32
     let letters = 0u32
     let effects = 0u32
-    for p in peers[0..n] {
+    for p in peers {
         let r = p.bounds
         assert r.x >= 0.0 && r.y >= 0.0 && r.x+r.w <= m.width.to_f64() && r.y+r.h <= m.height.to_f64()
         match p.action.part {
@@ -250,11 +253,10 @@ test "settings expose copy and update preferences, three shortcut rows and all e
 
 test "capture actions and login offer follow the live welcome state" {
     let m = Model { width: 780.0, height: 520.0, offer_login: true }
-    let peers = scene_buffer()
-    let count = frame(m, mut peers)
+    let peers = elements(m)
     let choices = 0u32
     let offer = false
-    for p in peers[0..count] {
+    for p in peers {
         assert p.action.part != .Copy && p.action.part != .Canvas
         if p.action.part == .EnableLogin {
             offer = true
@@ -276,15 +278,14 @@ test "capture actions and login offer follow the live welcome state" {
 
 test "all tool bindings update the editor and only show relevant controls" {
     let m = Model { width: 780.0, height: 520.0, image_w: 300, image_h: 1100 }
-    let peers = scene_buffer()
     for t in TOOLS {
         assert route(mut m, 0, t.key.to_u32()).part == .SelectTool && m.tool == t.tool
-        let n = frame(m, mut peers)
+        let peers = elements(m)
         let canvas = false
         let target = false
         let align = false
         let reset = false
-        for p in peers[0..n] {
+        for p in peers {
             let r = p.bounds
             assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= 780.0 && r.y + r.h <= 520.0
             match p.action.part {
@@ -314,35 +315,31 @@ test "all tool bindings update the editor and only show relevant controls" {
 }
 
 test "scene changes preserve the focused peer and hide only departed controls" {
-    let old = scene_buffer()
-    let current = scene_buffer()
     let m = Model { width: 900.0, height: 600.0, image_w: 320, image_h: 240, tool: .Pin }
-    let n = frame(m, mut old)
-    let next = frame(m, mut current)
-    let same = changes(old[0..n], current[0..next])
+    let old = elements(m)
+    let same = changes(old, elements(m))
     assert same.hide == 0 && same.update == 0
     m.writing = true
-    let count = frame(m, mut current)
-    let delta = changes(old[0..n], current[0..count])
+    let current = elements(m)
+    let delta = changes(old, current)
     assert delta.hide != 0 && delta.update != 0
-    for i in 0..n {
+    for i in 0..old.len() {
         assert ((delta.hide & (1u64 << i)) != 0) == (old[i].action.part == .TogglePinStyle)
     }
-    for i in 0..count {
+    for i in 0..current.len() {
         if current[i].action.part == .Alignment { assert (delta.update & (1u64 << i)) != 0 }
     }
-    assert dispatch(mut m, current[0..count], 0, 'p', false).part == .None
-    assert dispatch(mut m, old[0..n], 0, 'p', true).part == .Consume && !m.dot_pins
-    assert dispatch(mut m, old[0..n], 0, 'p', false).part == .TogglePinStyle
+    assert dispatch(mut m, current, 0, 'p', false).part == .None
+    assert dispatch(mut m, old, 0, 'p', true).part == .Consume && !m.dot_pins
+    assert dispatch(mut m, old, 0, 'p', false).part == .TogglePinStyle
 }
 
 test "access guide keeps the draggable app card clear of its actions" {
     let m = Model { width: 390.0, height: 326.0, screen: .Guide }
-    let peers = scene_buffer()
-    let n = frame(m, mut peers)
+    let peers = elements(m)
     let card = false
     let buttons = 0u64
-    for p in peers[0..n] {
+    for p in peers {
         let r = p.bounds
         assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= 390.0 && r.y + r.h <= 326.0
         if p.action.part == .GuideCard {

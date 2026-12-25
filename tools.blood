@@ -31,12 +31,6 @@ const TOOLS: [ToolSpec; 11] = [
         hint: "Click a pixel to copy its hex color." }
 ]
 
-fn c_text(mut dest: [u8], s: str) {
-    assert s.len() < dest.len()
-    for i in 0..s.len() { dest[i] = s.byte(i) }
-    dest[s.len()] = 0
-}
-
 fn tool_index(tool: Tool) -> u64 {
     for i in 0..TOOLS.len() {
         if TOOLS[i].tool == tool { return i }

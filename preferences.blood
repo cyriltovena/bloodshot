@@ -55,14 +55,11 @@ pub fn close_on_copy() -> bool {
     provide { Preferences, Graphics } { Preferences.flag(defaults(), native_label(CLOSE_KEY)) }
 }
 
-@export("bs_login")
-pub fn login_status(state: Login, menu: MenuItem) -> LoginView {
-    provide { Preferences, Graphics, Menus } {
-        let view = login_view(state, Preferences.flag(defaults(), native_label(LOGIN_KEY)))
-        Menus.state(menu, if state == .Enabled { 1 } else { 0 })
-        Menus.title(menu, element_text(view.title))
-        view
-    }
+fn login_status(state: Login, menu: MenuItem) -> LoginView needs { Preferences, Graphics, Menus } {
+    let view = login_view(state, Preferences.flag(defaults(), native_label(LOGIN_KEY)))
+    Menus.state(menu, if state == .Enabled { 1 } else { 0 })
+    Menus.title(menu, native_label(view.title))
+    view
 }
 
 @export("bs_motion")

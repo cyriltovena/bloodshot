@@ -42,13 +42,12 @@ fn capture_directory() -> Option<NativeString> needs { Screenshot, Preferences, 
 }
 
 @export("bs_capture_arguments")
-pub fn capture_arguments(plan: CapturePlan, path: NativeString) -> Receiver {
+pub fn capture_arguments(mode: CaptureMode, path: NativeString) -> Receiver {
     provide { Cocoa, Graphics, Vision } {
         let args = Cocoa.create(Cocoa.lookup(c"NSMutableArray"))
-        for arg in plan.args {
-            if arg[0] == 0 { break }
-            Vision.add(args, element_text(arg))
-        }
+        Vision.add(args, native_label(if mode == .FullScreen { "-m" } else { "-i" }))
+        if mode == .Window { Vision.add(args, native_label("-W")) }
+        Vision.add(args, native_label("-x"))
         Vision.add(args, path)
         let _ = Cocoa.autorelease(args.raw)
         args
@@ -95,8 +94,7 @@ pub fn capture_done(task: Receiver) {
             .Behind => Screenshot.behind(Responders.window(view), 0)
             .Hidden => return
         }
-        if plan.error[0] != 0 { editor_message(view, .Some(element_text(plan.error))) }
-        else { editor_message(view, .None) }
+        editor_message(view, if plan.interactive { .None } else { .Some(native_label("Could not capture the main display.")) })
     }
 }
 
@@ -123,8 +121,8 @@ pub fn start_capture(view: NativeView, mode: CaptureMode, task: Receiver) {
         if window is .Some(w) { Panels.hide(w, 0) }
         let file = Screenshot.file(Cocoa.lookup(c"NSURL"), native_label("/usr/sbin/screencapture"))
         Screenshot.executable(task, file)
-        Screenshot.arguments(task, capture_arguments(plan, path))
-        if plan.monitor {
+        Screenshot.arguments(task, capture_arguments(mode, path))
+        if plan.interactive {
             let location = keep_new(task.raw, c"bsLocation", c"BSShotLocation")
             Screenshot.start(location)
         }

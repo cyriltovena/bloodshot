@@ -17,8 +17,7 @@ fn clipped(doc: Document, p: Point) -> Point {
     Point { x: std.num.clamp(p.x, 0.0, doc.width.to_f64()), y: std.num.clamp(p.y, 0.0, doc.height.to_f64()) }
 }
 
-@export("bs_pixel")
-pub fn pixel(doc: Document, image: Bounds, x: f64, y: f64) -> Point {
+fn pixel(doc: Document, image: Bounds, x: f64, y: f64) -> Point {
     if image.w <= 0.0 || doc.width <= 0 { return Point { x: -1.0, y: -1.0 } }
     let zoom = image.w / doc.width.to_f64()
     Point { x: std.f64.round((x - image.x) / zoom), y: std.f64.round((y - image.y) / zoom) }
@@ -56,8 +55,7 @@ pub struct ArrowKey { direction: Direction, shift: bool = false, repeated: bool 
 
 // Return the proposed offset so AppKit can checkpoint the original document
 // before applying it. Held arrow keys repeat nudges but never toggle a lock.
-@export("bs_arrow")
-pub fn arrow(s: Session, key: ArrowKey) -> ArrowEdit {
+fn arrow(s: Session, key: ArrowKey) -> ArrowEdit {
     let doc = s.doc
     let tool = s.tool
     if tool == .Spacing {

@@ -35,25 +35,22 @@ pub fn placeholder(size: f64) {
     }
 }
 
-@export("bs_open_note")
-pub fn open_note(card: NativeView, writer: NativeView, item: Annotation) -> Note {
-    provide { Graphics, Controls, TextKit } {
-        let note = note_style(item.shape, Graphics.length(item.text) > 0)
-        TextKit.width(card, 0.0)
-        TextKit.margins(card, Point {})
-        TextKit.radius(card, 6.0)
-        TextKit.border(card, rgb(0xff7185))
-        Controls.name(writer, element_text(note.name))
-        TextKit.rich(writer, false)
-        Controls.background(writer, false)
-        TextKit.padding(TextKit.container(writer), 0.0)
-        let ink = Graphics.white(Graphics.colors())
-        Controls.ink(writer, ink)
-        TextKit.cursor(writer, ink)
-        TextKit.text(writer, item.text)
-        Controls.align(writer, item.alignment)
-        note
-    }
+fn open_note(card: NativeView, writer: NativeView, item: Annotation) -> Note needs { Graphics, Controls, TextKit } {
+    let note = note_style(item.shape, Graphics.length(item.text) > 0)
+    TextKit.width(card, 0.0)
+    TextKit.margins(card, Point {})
+    TextKit.radius(card, 6.0)
+    TextKit.border(card, rgb(0xff7185))
+    Controls.name(writer, native_label(note.name))
+    TextKit.rich(writer, false)
+    Controls.background(writer, false)
+    TextKit.padding(TextKit.container(writer), 0.0)
+    let ink = Graphics.white(Graphics.colors())
+    Controls.ink(writer, ink)
+    TextKit.cursor(writer, ink)
+    TextKit.text(writer, item.text)
+    Controls.align(writer, item.alignment)
+    note
 }
 
 @export("bs_layout_note")

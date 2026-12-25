@@ -110,8 +110,9 @@ fn field(text: NativeString, size: f64, wrap: bool) -> NativeView needs { Contro
     label
 }
 
-fn guide_view(owner: Receiver, card: NativeView, e: Element) -> NativeView needs { Controls, Menus, Graphics } {
-    let title = element_text(e.text)
+fn guide_view(owner: Receiver, card: NativeView, peer: Peer) -> NativeView needs { Controls, Menus, Graphics } {
+    let e = peer.element
+    let title = native_label(peer.text)
     match e.action.part {
         .Caption => {
             let v = Controls.wrap(Controls.fields(), title)
@@ -140,12 +141,6 @@ fn guide_view(owner: Receiver, card: NativeView, e: Element) -> NativeView needs
         }
         _ => { assert false; card }
     }
-}
-
-fn element_text(buf: [u8]) -> NativeString needs { Graphics } {
-    let end = 0u64
-    while end < buf.len() && buf[end] != 0 { end += 1 }
-    native_bytes(buf[0..end])
 }
 
 @export("bs_guide_card")
@@ -180,8 +175,9 @@ priv fn shortcut_picker(owner: Receiver, index: u64, modifier: bool) -> NativeVi
     v
 }
 
-fn preference(owner: Receiver, eye: NativeView, e: Element) -> NativeView needs { Controls, Menus, Graphics, Preferences } {
-    let title = element_text(e.text)
+fn preference(owner: Receiver, eye: NativeView, peer: Peer) -> NativeView needs { Controls, Menus, Graphics, Preferences } {
+    let e = peer.element
+    let title = native_label(peer.text)
     let part = e.action.part
     match part {
         .Caption => {

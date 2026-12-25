@@ -13,6 +13,7 @@ const TAIL: u64 = 4
 const ROUNDED_FIELD: u64 = 1
 
 extern service EditorViews {
+    @objc("stringValue") fn caption(view: NativeView) -> NativeString
     @objc("fittingSize") fn fit(view: NativeView) -> Point
     @objc("frame") fn frame(view: NativeView) -> Bounds
     @objc("configurationWithPointSize:weight:") fn size(cls: NativeClass, size: f64, weight: f64) -> SymbolConfig
@@ -74,10 +75,11 @@ priv fn login_offer(v: NativeView) needs { Layers, Graphics } {
     Layers.border(l, Layers.color(Graphics.alpha(Graphics.white(Graphics.colors()), 0.12)))
 }
 
-priv fn editor_field(owner: Receiver, e: Element, welcome: bool) -> NativeView needs { Controls, Graphics, EditorViews } {
+priv fn editor_field(owner: Receiver, peer: Peer, welcome: bool) -> NativeView needs { Controls, Graphics, EditorViews } {
+    let e = peer.element
     match e.action.part {
         .LoginIcon => {
-            let image = Graphics.symbol(Graphics.images(), element_text(e.text), native_label("Menu Bar"))
+            let image = Graphics.symbol(Graphics.images(), native_label(peer.text), native_label("Menu Bar"))
             let v = EditorViews.icon(EditorViews.icons(), image)
             Controls.tint(v, rgb(e.ink))
             v
@@ -91,7 +93,7 @@ priv fn editor_field(owner: Receiver, e: Element, welcome: bool) -> NativeView n
         }
         _ => {
             assert e.action.part == .Caption || e.action.part == .Hint
-            let v = field(element_text(e.text), if e.size == 0.0 { 12.0 } else { e.size.to_f64() }, false)
+            let v = field(native_label(peer.text), if e.size == 0.0 { 12.0 } else { e.size.to_f64() }, false)
             Controls.ink(v, rgb(if e.ink == 0 { 0xe4c3c6 } else { e.ink }))
             EditorViews.truncate(v, TAIL)
             if welcome { Controls.align(v, native_alignments()[1]) }
@@ -145,11 +147,12 @@ priv fn tool_glyph(index: u64) -> Image needs { Graphics, EditorViews, objc.Bloc
     icon
 }
 
-priv fn editor_button(v: NativeView, e: Element) needs { Controls, Graphics, EditorViews, Layers, objc.BlockRuntime } {
-    let title = element_text(e.text)
-    let help = element_text(e.help)
+priv fn editor_button(v: NativeView, peer: Peer) needs { Controls, Graphics, EditorViews, Layers, objc.BlockRuntime } {
+    let e = peer.element
+    let title = native_label(peer.text)
+    let help = native_label(peer.help)
     Controls.title(v, title)
-    if e.help[0] != 0 { Controls.tooltip(v, help) }
+    if !peer.help.is_empty() { Controls.tooltip(v, help) }
     match e.action.part {
         .CaptureChoice => {
             let mode = MODES[e.action.index.to_u64()]
@@ -213,14 +216,13 @@ priv fn refresh(v: NativeView, e: Element) needs { Controls, Graphics, EditorVie
             Controls.font(v, if e.selected { medium_font(size) } else { Controls.regular(Controls.fonts(), size) })
             EditorViews.selected(v, e.selected)
         }
-        .Units => Controls.title(v, element_text(e.text))
         .TogglePinStyle => Controls.state(v, if e.selected { 1 } else { 0 })
-        .Caption => Controls.value(v, element_text(e.text))
         _ => {}
     }
 }
 
-priv fn create_peer(owner: Receiver, e: Element, welcome: bool) -> NativeView needs { Cocoa, Workspace, Numbers, Buttons, Controls, Graphics, Layers, EditorViews, Windows, objc.BlockRuntime, std.Unsafe } {
+priv fn create_peer(owner: Receiver, peer: Peer, welcome: bool) -> NativeView needs { Cocoa, Workspace, Numbers, Buttons, Controls, Graphics, Layers, EditorViews, Windows, objc.BlockRuntime, std.Unsafe } {
+    let e = peer.element
     let v = match e.action.part {
         .WelcomeTitle | .SidebarTitle => {
             let eye = make_eye()
@@ -233,11 +235,11 @@ priv fn create_peer(owner: Receiver, e: Element, welcome: bool) -> NativeView ne
             login_offer(v)
             v
         }
-        .LoginIcon | .Hint | .Caption | .Target => editor_field(owner, e, welcome)
+        .LoginIcon | .Hint | .Caption | .Target => editor_field(owner, peer, welcome)
         .Alignment => control(NativeView { raw: owner.raw }, c"bsTextAlignment")
         _ => {
             let v = scene_button(owner, e)
-            editor_button(v, e)
+            editor_button(v, peer)
             v
         }
     }
@@ -252,11 +254,13 @@ pub struct Layout { count: u64, canvas: Bounds = Bounds {} }
 // field here would discard its selection and the native field editor.
 @export("bs_present")
 pub fn present_editor(owner: Receiver, model: Model, previous: [Element], mut out: [Element]) -> Layout {
-    let count = frame(model, mut out)
+    let peers = frame(model)
+    let count = peers.len()
     let layout = Layout { count }
     if count > out.len() { return layout }
+    for i in 0..count { out[i] = peers[i].element }
     let delta = changes(previous, out[0..count])
-    provide { Cocoa, Workspace, Numbers, Buttons, Controls, Graphics, Layers, EditorViews, Windows, objc.BlockSys, objc.DarwinBlockRuntime, std.Unsafe } {
+    provide { Cocoa, Workspace, Numbers, Buttons, Controls, Graphics, Layers, EditorViews, Windows, TextKit, objc.BlockSys, objc.DarwinBlockRuntime, std.Unsafe } {
         for i in 0..previous.len() {
             if (delta.hide & (1u64 << i)) == 0 { continue }
             if scene_peer(owner, previous[i].id) is .Some(v) { Controls.hide(v, true) }
@@ -268,12 +272,21 @@ pub fn present_editor(owner: Receiver, model: Model, previous: [Element], mut ou
                 .Backdrop | .Rule => continue
                 _ => {}
             }
-            if (delta.update & (1u64 << i)) == 0 { continue }
+            let changed = (delta.update & (1u64 << i)) != 0
+            // Ruler direction and units can change without moving a control.
+            let caption = e.action.part == .Caption || e.action.part == .Units
+            if !changed && !caption { continue }
             let v = match scene_peer(owner, e.id) {
                 .Some(view) => view
-                .None => create_peer(owner, e, model.image_w == 0)
+                .None => create_peer(owner, peers[i], model.image_w == 0)
             }
-            refresh(v, e)
+            if changed { refresh(v, e) }
+            if caption {
+                let text = native_label(peers[i].text)
+                if e.action.part == .Units {
+                    if !TextKit.equal(Buttons.title(v), text) { Controls.title(v, text) }
+                } else if !TextKit.equal(EditorViews.caption(v), text) { Controls.value(v, text) }
+            }
         }
     }
     layout
