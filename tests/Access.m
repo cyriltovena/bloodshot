@@ -6,7 +6,7 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
     return nativePoint(bs_guide(&prefs, panel.width, panel.height, &visible));
 }
 
-void smokeGuide(AccessPanel *panel) {
+void smokeGuide(bloodshot_Receiver *app, AccessPanel *panel) {
     bloodshot_NativeWindow *win = (__bridge bloodshot_NativeWindow *)panel;
     bloodshot_PanelControls views = bs_guide_views(win);
     bloodshot_NativeView *card = bs_panel_control(&views, bloodshot_Part_GuideCard, 0);
@@ -14,8 +14,6 @@ void smokeGuide(AccessPanel *panel) {
     NSTextField *status = panelControl(&views, bloodshot_Part_GuideStatus, 0);
     NSTextField *detail = panelControl(&views, bloodshot_Part_GuideDetail, 0);
     NSTextField *checked = panelControl(&views, bloodshot_Part_GuideChecked, 0);
-    bloodshot_AccessInfo info = bs_access(AccessWaiting);
-    bs_display_access(win, &info);
     NSDraggingItem *item = (__bridge NSDraggingItem *)bs_drag_item(card, &(bloodshot_Point){90, 40});
     id<NSPasteboardWriting> writer = item.item;
     NSString *url = [writer pasteboardPropertyListForType:NSPasteboardTypeFileURL];
@@ -31,11 +29,9 @@ void smokeGuide(AccessPanel *panel) {
         NSCAssert(NSContainsRect(display, placed) && !NSIntersectsRect(placed, prefs),
                   @"guide must stay beside System Settings");
     }
-    info = bs_access(AccessRestart);
-    bs_display_access(win, &info);
+    bs_screen_status(app, AccessRestart);
     NSCAssert([detail.stringValue containsString:@"reopen"], @"no restart instructions");
-    info = bs_access(AccessReady);
-    bs_display_access(win, &info);
+    bs_screen_status(app, AccessReady);
     NSCAssert(bs_guide_ready(card) && open.action == @selector(performClose:) &&
                   [checked.stringValue containsString:@"Verified"],
               @"missing access confirmation");

@@ -28,11 +28,6 @@ struct VisibleMarks {
     card: Bounds = Bounds {}
 }
 
-@export("bs_card")
-pub fn note_frame(mark: Shape, image: Bounds, zoom: f64, text: NativeString, editing: bool) -> Card {
-    provide { Graphics } { measure_card(mark, image, zoom, text, editing) }
-}
-
 fn measure_card(mark: Shape, image: Bounds, zoom: f64, text: NativeString, editing: bool) -> Card needs { Graphics } {
     let empty = Graphics.length(text) == 0
     let content = if empty { native_label(if mark.tool == .Pin { NOTE_PLACEHOLDER } else { "Type here" }) } else { text }

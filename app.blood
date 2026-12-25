@@ -84,10 +84,7 @@ pub fn build_app_menus(owner: Receiver) {
 pub fn bootstrap(owner: Receiver) {
     register_defaults()
     provide { Cocoa, Graphics, Launch, Bundle, transfusion.Native, std.Unsafe } {
-        let version = match running_version() {
-            .Some(value) => Launch.utf8(value).to_str() ?? ""
-            .None => ""
-        }
+        let version = version_text()
         let state = UpdateState {}
         if !version.is_empty() {
             state.updater = .Some(transfusion.Updater.new(update_config(version)))

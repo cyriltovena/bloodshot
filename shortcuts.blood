@@ -13,18 +13,10 @@ const MODES: [Mode; 3] = [
 const KEYS: [str; 18] = ["Off", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "S", "B", "A", "W", "F", "X", "P"]
 const MODIFIERS: [str; 6] = ["⇧⌘", "⌥⌘", "⌃⌘", "⌃⌥⌘", "⌃⇧⌘", "⌥⇧⌘"]
 
-@export("bs_mode_text")
-pub fn mode_text(index: u64, hint: bool) -> NativeString {
-    provide { Graphics } {
-        let mode = MODES[index]
-        native_label(if hint { mode.hint } else { mode.title })
-    }
-}
-
 @repr(C) @derive(Copy, Eq)
 pub struct Combo { key: i64, modifiers: i64 }
 
-priv fn valid_combo(combo: Combo) -> bool {
+fn valid_combo(combo: Combo) -> bool {
     combo.key >= 0 && combo.key < KEYS.len().to_i64() &&
         combo.modifiers >= 0 && combo.modifiers < MODIFIERS.len().to_i64()
 }
@@ -39,8 +31,7 @@ pub fn preferred(mode: u64, key: i64, modifiers: i64) -> Combo {
 @repr(u32) @derive(Copy, Eq)
 pub enum Binding { Reject, Keep, Replace }
 
-@export("bs_binding")
-pub fn binding(mode: u64, desired: Combo, current: [Combo], registered: [bool]) -> Binding {
+fn binding(mode: u64, desired: Combo, current: [Combo], registered: [bool]) -> Binding {
     if mode >= current.len() || registered.len() != current.len() || !valid_combo(desired) { return .Reject }
     if registered[mode] && desired == current[mode] { return .Keep }
     for i in 0..current.len() {
@@ -49,40 +40,32 @@ pub fn binding(mode: u64, desired: Combo, current: [Combo], registered: [bool]) 
     .Replace
 }
 
-@repr(C) @derive(Copy)
-pub struct ShortcutLabel {
-    title: [u8; 48] = [0; 48]
-    hint: [u8; 16] = [0; 16]
-}
-
-@repr(C)
-pub struct ShortcutLabels {
-    modes: [ShortcutLabel; 3] = [ShortcutLabel {}; 3]
-    warning: [u8; 128] = [0; 128]
-}
+struct ShortcutLabel { title: str, hint: str }
+struct ShortcutLabels { modes: Vec<ShortcutLabel>, warning: str }
 
 fn shortcuts(current: [Combo], registered: [bool]) -> ShortcutLabels {
     assert current.len() == MODES.len() && registered.len() == MODES.len()
-    let labels = ShortcutLabels {}
+    let modes: Vec<ShortcutLabel> = []
     let unavailable = ""
     for i in 0..MODES.len() {
         let title = MODES[i].title
+        let hint = ""
         let combo = current[i]
         if valid_combo(combo) && combo.key != 0 {
             let text = "${MODIFIERS[combo.modifiers.to_u64()]}${KEYS[combo.key.to_u64()]}"
-            if registered[i] { c_text(mut labels.modes[i].hint, text) }
+            if registered[i] { hint = move text }
             else {
-                if unavailable.len() != 0 { unavailable.push(", ") }
+                if !unavailable.is_empty() { unavailable.push(", ") }
                 unavailable.push(text)
                 title = "$title (unavailable)"
             }
         }
-        c_text(mut labels.modes[i].title, title)
+        modes.push(ShortcutLabel { title: move title, hint: move hint })
     }
-    c_text(mut labels.warning, if unavailable.len() == 0 {
+    let warning = if unavailable.is_empty() {
         "Choose Off to disable a shortcut. Changes apply immediately."
-    } else { "Unavailable: $unavailable. Choose another shortcut." })
-    labels
+    } else { "Unavailable: $unavailable. Choose another shortcut." }
+    ShortcutLabels { modes: move modes, warning: move warning }
 }
 
 // Read existing [key, modifiers] preferences. Treat each stored item as
@@ -123,29 +106,30 @@ pub fn save_combo(mode: u64, combo: Combo) {
     }
 }
 
-@repr(C) @derive(Copy)
-pub struct CaptureMenus { tray: Menu, file: Menu, editor: Menu }
-
+// All three menus, the welcome buttons and Settings share one registration result.
 @export("bs_shortcuts")
-pub fn refresh_shortcuts(menus: CaptureMenus, current: [Combo], registered: [bool], masks: [u64]) -> ShortcutLabels {
-    assert masks.len() == MODIFIERS.len()
+pub fn refresh_shortcuts(owner: Receiver, current: [Combo], registered: [bool]) {
     let labels = shortcuts(current, registered)
-    provide { Menus, Graphics, Bindings } {
+    provide { Cocoa, Menus, Graphics, Controls, Bindings, Workspace, Buttons, std.Unsafe } {
+        let view = app_editor(owner)
+        let menus = [Menu { raw: held_object(owner.raw, c"bsTray") },
+            Menu { raw: held_object(owner.raw, c"bsFileMenu") }, editor_menu(view)]
         for i in 0..MODES.len() {
             let combo = current[i]
             let active = registered[i] && valid_combo(combo) && combo.key != 0
             let key = if active { Bindings.lower(native_label(KEYS[combo.key.to_u64()])) } else { native_label("") }
-            let title = element_text(labels.modes[i].title)
-            let mask = if active { masks[combo.modifiers.to_u64()] } else { 0u64 }
-            for menu in [menus.tray, menus.file, menus.editor] {
+            let mask = if active { menu_modifiers(KEY_MODIFIERS[combo.modifiers.to_u64()]) } else { 0u64 }
+            let title = native_label(labels.modes[i].title)
+            for menu in menus {
                 let item = Menus.at(menu, i.to_i64())
                 Menus.title(item, title)
                 Menus.key(item, key)
                 Menus.modifiers(item, mask)
             }
+            shortcut_hint(view, labels.modes[i].hint, i)
         }
+        if app_settings(owner) is .Some(panel) { panel_shortcuts(panel, current, labels) }
     }
-    labels
 }
 
 test "defaults, disabled shortcuts, conflicts and rejected registrations stay distinct" {
@@ -157,6 +141,10 @@ test "defaults, disabled shortcuts, conflicts and rejected registrations stay di
     assert binding(0, keys[1], keys, on) == .Replace
     assert binding(1, Combo { key: 4, modifiers: -1 }, keys, on) == .Reject
     let labels = shortcuts(keys, on)
-    assert labels.modes[0].hint[0] != 0 && labels.modes[1].hint[0] == 0 && labels.modes[2].hint[0] == 0
-    assert labels.warning[0] == 'U'
+    assert labels.modes[0].hint == "⇧⌘1" && labels.modes[1].hint.is_empty() && labels.modes[2].hint.is_empty()
+    assert labels.warning == "Unavailable: ⇧⌘2. Choose another shortcut."
+    assert labels.modes[1].title == "Capture Area (unavailable)" && labels.modes[2].title == "Capture Window"
+    let three = [Combo { key: 11, modifiers: 3 }, Combo { key: 3, modifiers: 5 }, Combo { key: 2, modifiers: 4 }]
+    let blocked = shortcuts(three, [false; 3])
+    assert blocked.warning == "Unavailable: ⌃⌥⌘S, ⌥⇧⌘3, ⌃⇧⌘2. Choose another shortcut."
 }

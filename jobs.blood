@@ -36,3 +36,8 @@ fn app_bundle() -> Receiver needs { Bundle } { Bundle.main(Bundle.bundles()) }
 fn running_version() -> Option<NativeString> needs { Bundle, Graphics } {
     Bundle.value(app_bundle(), native_label("CFBundleShortVersionString"))
 }
+
+fn version_text() -> str needs { Bundle, Graphics, Launch } {
+    let .Some(value) = running_version() else { return "" }
+    Launch.utf8(value).to_str() ?? ""
+}

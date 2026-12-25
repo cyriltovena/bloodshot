@@ -35,7 +35,7 @@ fn login_state(status: i64) -> Login {
 
 @export("bs_display_login")
 pub fn display_login(owner: Receiver, status: i64) {
-    provide { Cocoa, std.Unsafe } {
+    provide { Cocoa, Preferences, Graphics, Menus, Controls, std.Unsafe } {
         let state = login_state(status)
         let item = MenuItem { raw: held_object(owner.raw, c"bsTrayLogin") }
         let view = login_status(state, item)

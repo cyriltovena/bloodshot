@@ -22,9 +22,12 @@ pub fn stop_access_checks(owner: Receiver) {
 @export("bs_screen_status")
 pub fn screen_status(owner: Receiver, access: ScreenAccess) {
     let info = access_info(access)
-    provide { Cocoa, std.Unsafe } {
+    provide { Cocoa, Guide, Graphics, Buttons, Controls, Menus, std.Unsafe } {
         if app_settings(owner) is .Some(panel) { panel_access(panel, info) }
-        if app_window(owner, c"bsCaptureHelp") is .Some(guide) { display_access(guide, info) }
+        if app_window(owner, c"bsCaptureHelp") is .Some(guide) {
+            let views = guide_views(guide)
+            if panel_control(views, .GuideCard, 0) is .Some(card) { display_access(guide, views, card, info) }
+        }
         if info.allowed { stop_access_checks(owner) }
     }
 }

@@ -5,8 +5,7 @@ namespace bloodshot
 @repr(C) @derive(Copy)
 pub struct Selection { drag: bool, down: Point, up: Point, focus: Point }
 
-@export("bs_selection")
-pub fn selection(down: Point, up: Point, started: bool) -> Selection {
+fn selection(down: Point, up: Point, started: bool) -> Selection {
     let drag = started && std.f64.hypot(up.x-down.x, up.y-down.y) > 3.0
     let focus = if drag { center(between(down, up)) } else { up }
     Selection { drag, down, up, focus }
@@ -18,8 +17,7 @@ fn centered(at: Point, w: f64, h: f64) -> Bounds {
 
 // Space can change the capture type while the system picker is open.
 // Use the actual image size and the last precise cursor position.
-@export("bs_shot")
-pub fn shot(s: Selection, w: f64, h: f64, window: Bounds) -> Bounds {
+fn shot(s: Selection, w: f64, h: f64, window: Bounds) -> Bounds {
     if s.drag {
         return Bounds {
             x: if s.up.x < s.down.x { s.up.x } else { s.up.x - w }
@@ -68,8 +66,7 @@ fn ease(phase: f64, a: f64, b: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-@export("bs_arrival")
-pub fn arrival(source: Bounds, target: Bounds, phase: f64) -> Arrival {
+fn arrival(source: Bounds, target: Bounds, phase: f64) -> Arrival {
     let t = ease(phase, 0.0, 0.65)
     let tile = Bounds {
         x: source.x + (target.x - source.x)*t, y: source.y + (target.y - source.y)*t
@@ -91,10 +88,13 @@ test "selection uses the cursor release, preserves shadows and stays on a second
     let backwards = selection(down, up, true)
     assert backwards.drag
     let r = shot(backwards, 400.0, 180.0, Bounds {})
-    assert r.x == up.x && r.y == up.y
+    assert r == rect(-1300.0, 130.0, 400.0, 180.0)
+    let forwards = selection(pt(-1297.0, 134.0), pt(-900.0, 310.0), true)
+    assert shot(forwards, 400.0, 180.0, Bounds {}) == r
     let visible = Bounds { x: -1440.0, y: 35.0, w: 1440.0, h: 860.0 }
     let w = editor_window(1020.0, 640.0, r, visible)
-    assert w.x == -1428.0 && w.y == 47.0
+    assert w == rect(-1428.0, 47.0, 1020.0, 640.0)
+    assert editor_window(2500.0, 1200.0, r, visible) == visible
     let click = selection(up, down, false)
     let shadow = shot(click, 440.0, 210.0, r)
     assert !click.drag && shadow.x == r.x - 20.0 && shadow.y == r.y - 15.0
@@ -106,9 +106,10 @@ test "arrival lands on the canvas before the edge and glow vanish" {
     let src = Bounds { x: -810.0, y: 45.0, w: 400.0, h: 180.0 }
     let dst = Bounds { x: -650.0, y: 199.0, w: 600.0, h: 270.0 }
     let from = arrival(src, dst, 0.0)
-    assert from.tile.x == src.x && from.editor_opacity == 0.0 && from.tile_opacity == 1.0
+    assert from.tile == src && from.editor_opacity == 0.0 && from.tile_opacity == 1.0
     let hit = arrival(src, dst, 0.65)
-    assert hit.tile.x == dst.x && hit.tile.w == dst.w && hit.beat > 0.0
+    assert hit.tile == dst && hit.beat > 0.0
     let end = arrival(src, dst, 1.0)
+    assert end.tile == dst
     assert end.edge_opacity == 0.0 && end.editor_opacity == 1.0 && end.beat == 0.0 && end.tile_opacity == 0.0
 }

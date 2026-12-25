@@ -28,8 +28,7 @@ pub struct Lines {
     row: i64 = -1, first: i64 = -1, top: i64 = 0, bottom: i64 = 0
 }
 
-@export("bs_lines")
-pub fn lines(width: i64, height: i64) -> Lines {
+fn lines(width: i64, height: i64) -> Lines {
     Lines { width, height, stripe: std.num.min(16, width) }
 }
 

@@ -11,4 +11,4 @@ enum {
 @interface AccessPanel : NSPanel
 - (void)openPrivacySettings;
 @end
-void smokeGuide(AccessPanel *panel);
+void smokeGuide(bloodshot_Receiver *app, AccessPanel *panel);

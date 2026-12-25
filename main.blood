@@ -2,7 +2,6 @@ namespace bloodshot
 
 extern service Launch {
     @objc("UTF8String") fn utf8(text: NativeString) -> std.ffi.CStr
-    fn puts(text: std.ffi.CStr) -> i32 = "puts"
     @objc("pasteboardWithUniqueName") fn private_board(cls: NativeClass) -> Pasteboard
     @objc("releaseGlobally") fn release(board: Pasteboard)
 }
@@ -51,9 +50,9 @@ pub fn main() -> u8 {
             return if Permission.preflight() { 0 } else { 1 }
         }
         if args.len() == 1 && args[0] == "--version" {
-            let .Some(version) = running_version() else { return 1 }
-            let _ = Launch.puts(Launch.utf8(Graphics.append_text(native_label("Bloodshot "), version)))
-            return 0
+            let version = version_text()
+            if version.is_empty() { return 1 }
+            return if (try std.sys.Stdio.write_out("Bloodshot $version\n")).is_ok() { 0 } else { 1 }
         }
         let test_run = args.len() == 1 && args[0] == "--smoke"
         let app = application()
@@ -65,8 +64,7 @@ pub fn main() -> u8 {
         Desktop.delegate(app, owner)
         if test_run {
             if !smoke(owner) { std.sys.Stdio.eprintln("Bloodshot smoke test failed"); return 1 }
-            let _ = Launch.puts(c"Bloodshot private clipboard round trip OK")
-            return 0
+            return if (try std.sys.Stdio.write_out("Bloodshot private clipboard round trip OK\n")).is_ok() { 0 } else { 1 }
         }
         Desktop.run(app)
         0

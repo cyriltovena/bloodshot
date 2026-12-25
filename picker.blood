@@ -11,8 +11,7 @@ pub struct Picker {
 @repr(u32) @derive(Copy, Eq)
 pub enum PointerEvent { Down, Up, Held, Free }
 
-@export("bs_pointer")
-pub fn pointer(mut picker: Picker, event: PointerEvent, at: Point) {
+fn pointer(mut picker: Picker, event: PointerEvent, at: Point) {
     let held = event == .Down || event == .Held
     if picker.finished && !held { return }
     if event == .Down || (held && !picker.pressed) {
@@ -33,30 +32,16 @@ pub enum RestoreWindow { Hidden, Behind, Front }
 @repr(C) @derive(Copy)
 pub struct Visibility { shown: bool = false, active: bool = false }
 
-@repr(C) @derive(Copy)
-pub struct CapturePlan {
-    monitor: bool
-    cancelled: RestoreWindow
-    args: [[u8; 3]; 3] = [[0; 3]; 3]
-    error: [u8; 64] = [0; 64]
-}
+// Only the cancellation policy and the picker state outlive the launch.
+@derive(Copy)
+struct CapturePlan { interactive: bool, cancelled: RestoreWindow }
 
-// Only the fixed flags go through the policy. AppKit appends the private
-// destination path as one argument to screencapture, without a shell.
-@export("bs_capture")
-pub fn capture_plan(mode: CaptureMode, window: Visibility) -> CapturePlan {
-    let full = mode == .FullScreen
+fn capture_plan(mode: CaptureMode, window: Visibility) -> CapturePlan {
+    let interactive = mode != .FullScreen
     let cancelled: RestoreWindow = if window.shown {
         if window.active { .Front } else { .Behind }
-    } else if full { .Front } else { .Hidden }
-    let plan = CapturePlan { monitor: !full, cancelled }
-    c_text(mut plan.args[0], if full { "-m" } else { "-i" })
-    if mode == .Window {
-        c_text(mut plan.args[1], "-W")
-        c_text(mut plan.args[2], "-x")
-    } else { c_text(mut plan.args[1], "-x") }
-    if full { c_text(mut plan.error, "Could not capture the main display.") }
-    plan
+    } else if interactive { .Hidden } else { .Front }
+    CapturePlan { interactive, cancelled }
 }
 
 @repr(transparent) @derive(Copy) pub struct Display { priv raw: u64 }
@@ -136,11 +121,10 @@ test "a new selection supersedes an earlier release but cursor drift does not" {
 
 test "cancel a menu capture without stealing focus or opening the editor" {
     let window = capture_plan(.Window, Visibility {})
-    assert window.monitor && window.cancelled == .Hidden && window.args[1][1] == 'W'
-    assert window.args[2][1] == 'x' && window.error[0] == 0
+    assert window.interactive && window.cancelled == .Hidden
     let area = capture_plan(.Area, Visibility { shown: true })
-    assert area.cancelled == .Behind && area.args[0][1] == 'i' && area.args[1][1] == 'x'
+    assert area.interactive && area.cancelled == .Behind
     let full = capture_plan(.FullScreen, Visibility {})
-    assert !full.monitor && full.cancelled == .Front && full.error[0] != 0 && full.args[0][1] == 'm'
+    assert !full.interactive && full.cancelled == .Front
     assert capture_plan(.Area, Visibility { shown: true, active: true }).cancelled == .Front
 }
