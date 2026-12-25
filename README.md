@@ -21,7 +21,7 @@
 ![Bloodshot measuring a 21 px gap with a 44 px target, a 50 px vertical ruler and a note attached to a corner](docs/bloodshot.png)
 
 <p align="center">
-  <sub>Native macOS app · Apple silicon · macOS 15 or later · Built with <a href="https://github.com/anomalyco/blood">Blood</a> and AppKit</sub>
+  <sub>Native macOS app · Apple silicon · macOS 15 or later · Written with <a href="https://github.com/anomalyco/blood">Blood</a> and AppKit</sub>
 </p>
 
 ## Install
