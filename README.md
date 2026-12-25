@@ -125,12 +125,12 @@ While you edit a label, <kbd>⌘C</kbd> copies the selected text. If you have no
 
 ## Build from source
 
-Use an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood). The project pins Blood **0.0.22**. The first build fetches the UI packages in [package.lock](package.lock).
+Use an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood). The project pins Blood **0.0.23**. The first build fetches the UI packages in [package.lock](package.lock).
 
 ```sh
 git clone https://github.com/cyriltovena/bloodshot.git
 cd bloodshot
-~/.blood/bin/blood toolchain install 0.0.22
+~/.blood/bin/blood toolchain install 0.0.23
 make test
 make run
 ```
