@@ -164,6 +164,11 @@ pub fn capture_queued(request: Receiver) {
     provide { Cocoa, std.Unsafe } {
         defer Cocoa.release(request.raw)
         let view = NativeView { raw: held_object(request.raw, c"bsEditor") }
+        defer {
+            if held_object(view.raw, c"bsQueuedCapture") == request.raw {
+                keep_object(view.raw, c"bsQueuedCapture", 0)
+            }
+        }
         capture_mode(view, slot<u64>(request.raw, c"_mode").read())
     }
 }
@@ -174,6 +179,7 @@ pub fn queue_capture(view: NativeView, index: u64) {
     provide { Cocoa, Screenshot, Jobs, std.Unsafe } {
         let request = Cocoa.create(Cocoa.lookup(c"BSCaptureRequest"))
         defer Cocoa.release(request.raw)
+        keep_object(view.raw, c"bsQueuedCapture", request.raw)
         keep_object(request.raw, c"bsEditor", view.raw)
         slot<u64>(request.raw, c"_mode").write(index)
         schedule(request.raw, Screenshot.queued(), true)

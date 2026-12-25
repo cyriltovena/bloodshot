@@ -7,6 +7,7 @@ namespace bloodshot
 @repr(transparent) @derive(Copy) pub struct Destination { priv raw: u64 }
 
 extern service Transfer {
+    @objc("changeCount") fn change(board: Pasteboard) -> i64
     @objc("prepareForNewContentsWithOptions:") fn prepare(board: Pasteboard, options: u64) -> i64
     @objc("length") fn size(data: Encoded) -> u64
     @objc("setData:forType:") fn data(board: Pasteboard, data: Encoded, kind: NativeString) -> bool
@@ -22,8 +23,10 @@ pub fn copy_image(mut s: Session, clipboard: Option<Pasteboard>, image: Option<E
     provide { Graphics, Transfer } {
         if Transfer.size(png) == 0 { return false }
         let kind = native_label("public.png")
-        let _ = Transfer.prepare(board, 1) // NSPasteboardContentsCurrentHostOnly
+        // Use the revision we own. A later changeCount could belong to another app.
+        let revision = Transfer.prepare(board, 1) // NSPasteboardContentsCurrentHostOnly
         if !Transfer.data(board, png, kind) { return false }
+        if !s.exported || s.copied_at != 0 { s.copied_at = revision }
     }
     s.exported = true
     true
@@ -49,6 +52,7 @@ pub fn save_image(mut s: Session, image: Option<Encoded>, destination: Option<De
     provide { Graphics, Transfer } {
         if Transfer.size(png) == 0 || !Transfer.write(png, url, true) { return false }
     }
+    s.copied_at = 0
     s.exported = true
     true
 }

@@ -1,0 +1,125 @@
+namespace bloodshot
+
+@derive(Copy, Eq)
+enum UpdateButton { Retry, Install, Restart, None }
+
+struct UpdateText {
+    title: str
+    notes: str = ""
+    url: Option<str> = .None
+    detail: str = ""
+    button: UpdateButton = .Retry
+    enabled: bool = true
+    checking: bool = false
+}
+
+fn update_failure(error: transfusion.Error, http: u64) -> str {
+    match error {
+        .Network => "Check your internet connection and try again."
+        .RateLimit => "GitHub reached its request limit. Try again later."
+        .Http => "GitHub returned HTTP $http. Try again later."
+        .Response => "GitHub returned invalid release data."
+        .Configuration => "The app cannot read its update configuration."
+        .Provider => "The update service could not verify this installation."
+        .Upgrade => "The update failed. Check the release and try again."
+        .Signature => "The update signature could not be verified."
+        .Relaunch => "Bloodshot could not restart. Quit and reopen it manually."
+        .Unsupported => "This installation requires a manual update."
+    }
+}
+
+// Use the provider's action for the offer. A known source alone never
+// authorizes installation, and a release link never starts an upgrade.
+fn update_text(snapshot: transfusion.Snapshot, busy: bool) -> UpdateText {
+    let v = UpdateText { title: "Bloodshot updates" }
+    let version = ""
+    if snapshot.release is .Some(release) {
+        v.notes = if release.notes.is_empty() { "No release notes." } else { release.notes.clone() }
+        v.url = transfusion.release_url(RELEASE_REPO, release.tag)
+        version = release.version.clone()
+    }
+    let wait = "Finish your shot and copy or save it first."
+    match snapshot.status {
+        .Idle => v.notes = "Check GitHub for the latest stable release."
+        .Checking => {
+            v.title = "Checking for updates…"
+            v.notes = "Looking for the latest stable release on GitHub."
+            v.checking = true
+            v.button = .None
+        }
+        .Cancelled => v.title = "Update check cancelled"
+        .Current => {
+            v.title = "Bloodshot is up to date"
+            if v.notes.is_empty() { v.notes = "No newer stable release." }
+        }
+        .Available => {
+            v.title = "Bloodshot $version is available"
+            match snapshot.action {
+                .ShowRelease => {
+                    v.detail = match snapshot.installation {
+                        .Homebrew(.Pinned) => "Homebrew has pinned this version."
+                        .Homebrew(_) => "Homebrew does not offer this version yet."
+                        _ => "View the release to update this copy manually."
+                    }
+                }
+                .Defer | .UpgradeFormula | .AskSparkle => {
+                    v.button = .Install
+                    v.enabled = !busy && !(snapshot.action is .Defer)
+                    v.detail = if !v.enabled { wait }
+                        else if snapshot.action is .UpgradeFormula { "Homebrew will install this update." }
+                        else { "Sparkle will verify and install this update." }
+                }
+            }
+        }
+        .Installing => {
+            v.title = "Installing Bloodshot $version"
+            v.button = .None
+            v.detail = match snapshot.progress {
+                .Some(percent) => "Update in progress · $percent%"
+                .None => "You can close this window during the update."
+            }
+        }
+        .RestartRequired => {
+            v.title = "Ready to restart"
+            v.button = .Restart
+            v.enabled = !busy
+            v.detail = if busy { wait } else { "Restart Bloodshot to use version $version." }
+        }
+        .Restarting => {
+            v.title = "Restarting Bloodshot…"
+            v.detail = if busy { wait } else { "If Bloodshot stays open, quit and reopen it." }
+            v.button = .None
+        }
+        .Failed(error) => {
+            v.title = if v.url.is_some() { "Could not finish the update" } else { "Could not check for updates" }
+            let message = update_failure(error, snapshot.http_status)
+            if v.notes.is_empty() { v.notes = message.clone() } else { v.detail = message.clone() }
+        }
+    }
+    v
+}
+
+fn install_ready(snapshot: transfusion.Snapshot) -> bool {
+    snapshot.status is .Available && (snapshot.action is .UpgradeFormula || snapshot.action is .AskSparkle)
+}
+
+fn update_menu_title(status: transfusion.Status) -> str {
+    match status {
+        .Installing => "Update in Progress…"
+        .RestartRequired => "Restart to Update…"
+        .Restarting => "Restarting Bloodshot…"
+        _ => "Check for Updates…"
+    }
+}
+
+fn next_update_poll(snapshot: transfusion.Snapshot, policy: transfusion.Policy, showing: bool) -> f64 {
+    match snapshot.status {
+        .Checking => 0.25
+        .Installing => 1.0
+        .Restarting => if showing { 5.0 } else { 0.0 }
+        .RestartRequired => if showing { 1.0 } else { 0.0 }
+        .Available if showing && !(snapshot.action is .ShowRelease) => 1.0
+        .Available if policy.automatic && snapshot.action is .Defer => 5.0
+        _ => if policy.automatic { 3600.0 } else { 0.0 }
+    }
+}

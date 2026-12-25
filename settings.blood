@@ -23,6 +23,8 @@ fn setting(mut v: ui.View<Action>, title: str, part: Part) {
     }
 }
 
+fn settings_model() -> Model { Model { width: 460.0, height: 692.0, screen: .Settings } }
+
 fn settings(mut v: ui.View<Action>) {
     v.col("settings", ui.Box { h: .Fill, pad: ui.Insets { left: 24.0, right: 24.0, top: 36.0 } }) { mut v =>
         setting(mut v, "Open at Login", .Login)
@@ -31,6 +33,9 @@ fn settings(mut v: ui.View<Action>) {
         setting(mut v, "Close Editor After Copy", .CloseOnCopy)
         v.text_box("copyHint", "Choose Show Editor in the menu bar to return to the image.", .Fill, .Fixed(18.0), caption(mut v))
         v.spacer("copyGap", .Fill, .Fixed(9.0))
+        setting(mut v, "Install Updates Automatically", .AutomaticUpdates)
+        v.text_box("updatesHint", UPDATE_HINT, .Fill, .Fixed(18.0), caption(mut v))
+        v.spacer("updatesGap", .Fill, .Fixed(9.0))
         v.row("access", ui.Box { h: .Fixed(28.0), align: .Center, gap: 9.0 }) { mut v =>
             heading(mut v, "Screen Recording")
             v.button_box("reveal", "Show App", .Fixed(94.0), .Fill, ui.StyleId.none(), Action { part: .Reveal })

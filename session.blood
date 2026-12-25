@@ -12,6 +12,9 @@ pub struct Session {
     points: bool = false, dot_pins: bool = false
     offer_login: bool = false, capturing: bool = false
     exported: bool = false, recognition: u64 = 0
+    // A copy is recoverable after restart only while the board still holds it.
+    // A saved PNG does not depend on the clipboard.
+    copied_at: i64 = 0
 }
 
 @repr(C) @derive(Copy)

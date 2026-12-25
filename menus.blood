@@ -36,7 +36,10 @@ pub struct MenuRoots {
 }
 
 @repr(C) @derive(Copy)
-pub struct MenuLinks { file: Menu, windows: Menu, login: MenuItem, animations: MenuItem }
+pub struct MenuLinks {
+    file: Menu, windows: Menu, login: MenuItem, animations: MenuItem
+    updates: MenuItem, tray_updates: MenuItem
+}
 
 priv fn submenu(parent: Menu, name: str) -> Menu needs { Menus, Graphics } {
     let title = native_label(name)
@@ -64,7 +67,7 @@ priv fn item(menu: Menu, title: str, target: Receiver, action: std.ffi.CStr, key
 priv fn build_menus(root: MenuRoots) -> MenuLinks needs { Menus, Graphics } {
     let app = submenu(root.main, "Bloodshot")
     let _ = item(app, "About Bloodshot", root.app, c"orderFrontStandardAboutPanel:", "")
-    let _ = item(app, "Check for Updates…", root.owner, c"checkForUpdates:", "")
+    let updates = item(app, "Check for Updates…", root.owner, c"checkForUpdates:", "")
     let _ = item(app, "Settings…", root.owner, c"showSettings", ",")
     separator(app)
     let _ = item(app, "Hide Bloodshot", root.app, c"hide:", "h")
@@ -117,9 +120,9 @@ priv fn build_menus(root: MenuRoots) -> MenuLinks needs { Menus, Graphics } {
     let login = item(root.tray, "Open at Login", root.owner, c"toggleLogin:", "")
     let animations = item(root.tray, "Animations", root.owner, c"changeMotion:", "")
     let _ = item(root.tray, "Settings…", root.owner, c"showSettings", "")
-    let _ = item(root.tray, "Check for Updates…", root.owner, c"checkForUpdates:", "")
+    let tray_updates = item(root.tray, "Check for Updates…", root.owner, c"checkForUpdates:", "")
     let _ = item(root.tray, "Quit Bloodshot", root.app, c"terminate:", "")
-    MenuLinks { file, windows, login, animations }
+    MenuLinks { file, windows, login, animations, updates, tray_updates }
 }
 
 @export("bs_menus")

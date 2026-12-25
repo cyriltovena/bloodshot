@@ -1,116 +1,194 @@
 namespace bloodshot
 
-// Only an explicit menu action may start a request. This read-only session
-// cannot install an update, invoke Homebrew or restart an active editor.
 const RELEASE_REPO: str = "cyriltovena/bloodshot"
 
 fn update_config(version: str) -> transfusion.Config {
     transfusion.Config {
         repo: RELEASE_REPO, current: version.clone(), formula: "cyriltovena/tap/bloodshot"
-        bundle_id: "dev.cyriltovena.bloodshot", probe_formula: false
+        bundle_id: "dev.cyriltovena.bloodshot", probe_formula: true, install_ui: false
     }
 }
 
-struct UpdateText {
-    title: str
-    notes: str
-    url: Option<str> = .None
+fn automatic_updates() -> bool needs { Preferences, Graphics } {
+    Preferences.flag(defaults(), native_label(AUTO_UPDATE_KEY))
 }
 
-fn update_text(snapshot: transfusion.Snapshot) -> UpdateText {
-    if snapshot.status is .Current || snapshot.status is .Available {
-        if snapshot.release is .Some(release) {
-            let version = release.version
-            let title = if release.available { "Bloodshot $version is available" } else { "Bloodshot is up to date" }
-            let notes = if release.notes.is_empty() { "No release notes." } else { release.notes.clone() }
-            return UpdateText { title, notes, url: transfusion.release_url(RELEASE_REPO, release.tag) }
-        }
-        if snapshot.status is .Current {
-            return UpdateText { title: "Bloodshot is up to date", notes: "No newer stable release." }
-        }
-    }
-    let status = snapshot.http_status
-    let notes = match snapshot.status {
-        .Failed(.Network) => "Check your internet connection and try again."
-        .Failed(.RateLimit) => "GitHub reached its request limit. Try again later."
-        .Failed(.Http) => "GitHub returned HTTP $status. Try again later."
-        .Failed(.Response) => "GitHub returned invalid release data."
-        .Cancelled => "The request was cancelled."
-        _ => "Try again later."
-    }
-    UpdateText { title: "Could not check for updates", notes }
+@repr(u32) @derive(Copy, Eq)
+pub enum UpdateEvent { Open, Poll, Preference, Close, Install, Restart, Quit }
+
+@derive(Copy)
+struct UpdateState {
+    updater: Option<transfusion.Updater> = .None
+    status: transfusion.Status = .Idle
+    showing: bool = false
+    background: bool = false
+}
+
+// A manual check may show the changelog with an unsaved shot, but must
+// not take focus from a text card, drag, capture or system dialog.
+fn editing_or_capturing(owner: Receiver, view: NativeView, s: Session) -> bool
+    needs { Cocoa, Application, Screenshot, std.Unsafe } {
+    s.capturing || s.gesture.kind != .Idle || held_object(view.raw, c"bsWriter") != 0 ||
+        held_object(view.raw, c"bsQueuedCapture") != 0 ||
+        slot<Consent>(owner.raw, c"_consent").read() == .Asking ||
+        Application.modal(application()) is .Some(_) ||
+        (app_window(owner, c"bsWindow") is .Some(window) && Screenshot.sheet(window) != 0)
 }
 
 @export("bs_update_busy")
 pub fn update_busy(owner: Receiver) -> bool {
-    provide { Cocoa, Application, Screenshot, std.Unsafe } {
+    provide { Cocoa, Application, Screenshot, Transfer, std.Unsafe } {
         let view = app_editor(owner)
         let s = session(view).read()
-        s.capturing || s.gesture.kind != .Idle || held_object(view.raw, c"bsWriter") != 0 ||
-            has_changes(view) || Application.modal(application()) is .Some(_) ||
-            (app_window(owner, c"bsWindow") is .Some(window) && Screenshot.sheet(window) != 0)
+        // Unlike normal Quit, a restart must also protect a first, unedited shot.
+        if s.doc.width > 0 {
+            if !s.exported { return true }
+            if s.copied_at != 0 {
+                let .Some(board) = clipboard(view) else { return true }
+                if Transfer.change(board) != s.copied_at { return true }
+            }
+        }
+        editing_or_capturing(owner, view, s) || held_object(view.raw, c"bsRecognition") != 0
     }
 }
 
-// Never read the slot before a successful start. Compare the timer first so a
-// delayed callback cannot poll or cancel a subsequent request.
-@export("bs_stop_update_check")
-pub fn stop_update_check(owner: Receiver) {
-    provide { Cocoa, Events, transfusion.Native, std.Unsafe } {
-        let timer = held_object(owner.raw, c"bsUpdateTimer")
-        if timer == 0 { return }
+fn set_update_timer(owner: Receiver, delay: f64) needs { Cocoa, Events, Permission } {
+    let timer = held_object(owner.raw, c"bsUpdateTimer")
+    if timer != 0 {
         Events.cancel(Receiver { raw: timer })
         keep_object(owner.raw, c"bsUpdateTimer", 0)
-        let _ = slot<transfusion.Session>(owner.raw, c"_updateSession").read().cancel()
     }
+    if delay == 0.0 { return }
+    let next = Events.timer(Events.timers(), delay, owner, Cocoa.sel(c"pollUpdates:"), 0, false)
+    if delay >= 5.0 { Permission.tolerance(next, delay * 0.1) }
+    keep_object(owner.raw, c"bsUpdateTimer", next.raw)
 }
 
-fn watch_release(owner: Receiver, check: transfusion.Session) needs { Cocoa, Events, std.Unsafe } {
-    slot<transfusion.Session>(owner.raw, c"_updateSession").write(check)
-    let timer = Events.timer(Events.timers(), 0.2, owner, Cocoa.sel(c"pollUpdates:"), 0, true)
-    keep_object(owner.raw, c"bsUpdateTimer", timer.raw)
+priv fn show_update_result(owner: Receiver, snapshot: transfusion.Snapshot, policy: transfusion.Policy)
+    needs { Cocoa, Controls, Graphics, Guide, TextKit, ReleaseNotes, Responders, Menus, Events, Permission, std.Unsafe } {
+    let field = slot<UpdateState>(owner.raw, c"_updateState")
+    let state = field.read()
+    state.status = snapshot.status
+    field.write(state)
+    let title = native_label(update_menu_title(snapshot.status))
+    for name in [c"bsUpdateItem", c"bsTrayUpdateItem"] {
+        let item = held_object(owner.raw, name)
+        if item != 0 { Menus.title(MenuItem { raw: item }, title) }
+    }
+    if state.showing { display_update(owner, update_text(snapshot, policy.busy)) }
+    set_update_timer(owner, next_update_poll(snapshot, policy, state.showing))
+}
+
+// Only an explicit Restart button can authorize a handoff. The return value
+// belongs to Transfusion. True asks AppKit to quit for the Homebrew helper.
+// A direct install requests its own quit and can still be vetoed by the app.
+fn advance_update(owner: Receiver, event: UpdateEvent, policy: transfusion.Policy) -> bool
+    needs { Cocoa, Controls, Graphics, Guide, TextKit, ReleaseNotes, Responders, Menus,
+            Events, Permission, transfusion.Native, std.Unsafe } {
+    let field = slot<UpdateState>(owner.raw, c"_updateState")
+    let state = field.read()
+    let .Some(updater) = state.updater else {
+        if event == .Open {
+            display_update(owner, UpdateText { title: "Unknown version", notes: "The app bundle has no readable version." })
+        }
+        return false
+    }
+    let busy = policy.busy
+    if (event == .Install || event == .Restart) && !state.showing { return false }
+    if event == .Quit {
+        set_update_timer(owner, 0.0)
+        let _ = updater.cancel()
+        return false
+    }
+    if event == .Open {
+        if state.showing && state.status is .Checking { return false }
+        state.showing = true
+        if !(state.status is .Checking || state.status is .Installing ||
+             state.status is .RestartRequired || state.status is .Restarting) {
+            if !updater.check() {
+                field.write(state)
+                display_update(owner, UpdateText { title: "Could not start the check", notes: "Try again later." })
+                return false
+            }
+            state.background = false
+        }
+    }
+    if event == .Close { state.showing = false }
+    if state.status is .Checking && (event == .Close ||
+        (event == .Preference && !policy.automatic && state.background)) {
+        let _ = updater.cancel()
+    }
+    field.write(state)
+    let snapshot = updater.poll(policy)
+    if snapshot.status is .Checking && !(state.status is .Checking) && event != .Open {
+        state.background = true
+        field.write(state)
+    }
+    let quit = false
+    if event == .Install && state.status is .Available && install_ready(snapshot) && !busy {
+        let _ = updater.install(busy)
+        snapshot = updater.poll(policy)
+    }
+    if event == .Restart && state.status is .RestartRequired && snapshot.status is .RestartRequired && !busy {
+        state.status = .Restarting
+        field.write(state)
+        quit = updater.restart(busy)
+        snapshot = updater.poll(policy)
+    }
+    show_update_result(owner, snapshot, policy)
+    quit
+}
+
+@export("bs_update_event")
+pub fn update_event(owner: Receiver, event: UpdateEvent) {
+    provide { Cocoa, Preferences, Controls, Graphics, Guide, TextKit, ReleaseNotes, Responders, Menus,
+              Events, Permission, Application, transfusion.Native, std.Unsafe } {
+        let policy = transfusion.Policy { automatic: automatic_updates(), busy: update_busy(owner) }
+        if advance_update(owner, event, policy) && !update_busy(owner) {
+            Application.quit(application(), 0)
+        }
+    }
 }
 
 @c_fn("bs_check_updates")
 pub fn check_updates(owner: Receiver, cmd: Selector, sender: u64) {
-    provide { Cocoa, Bundle, Launch, Graphics, Application, Documents,
-              Events, Controls, Guide, TextKit, ReleaseNotes, transfusion.Native, std.Unsafe } {
-        if session(app_editor(owner)).read().capturing { return }
-        let busy = update_busy(owner)
-        let installed = running_version()
-        let panel = updates_window(owner, installed ?? native_label("Unknown"))
+    provide { Cocoa, Bundle, Graphics, Application, Documents, Screenshot, std.Unsafe } {
+        let view = app_editor(owner)
+        if editing_or_capturing(owner, view, session(view).read()) { return }
+        let panel = updates_window(owner, running_version() ?? native_label("Unknown"))
         if held_object(owner.raw, c"bsStatusItem") != 0 {
             activate_editor()
             Documents.show(panel, 0)
         }
-        if held_object(owner.raw, c"bsUpdateTimer") != 0 { return }
-        if busy { defer_updates(owner); return }
-        let decoded: Option<str> = match installed {
-            .Some(value) => try Launch.utf8(value).to_str()
-            .None => .None
-        }
-        let .Some(version) = decoded else {
-            display_update(owner, UpdateText { title: "Unknown version", notes: "The app bundle has no readable version." }, false)
-            return
-        }
-        let config = update_config(version)
-        let .Some(check) = transfusion.Session.check(config) else {
-            display_update(owner, UpdateText { title: "Could not start the check", notes: "Try again later." }, false)
-            return
-        }
-        watch_release(owner, check)
-        display_update(owner, UpdateText { title: "Checking for updates…", notes: "Looking for the latest stable release on GitHub." }, true)
+        update_event(owner, .Open)
     }
 }
 
 @c_fn("bs_poll_updates")
 pub fn poll_updates(owner: Receiver, cmd: Selector, timer: u64) {
-    provide { Cocoa, Controls, Graphics, Guide, TextKit, ReleaseNotes, transfusion.Native, std.Unsafe } {
-        if timer == 0 || timer != held_object(owner.raw, c"bsUpdateTimer") { return }
-        let result = slot<transfusion.Session>(owner.raw, c"_updateSession").read().poll()
-        if result.status is .Checking { return }
-        stop_update_check(owner)
-        display_update(owner, update_text(result), false)
+    provide { Cocoa } {
+        if timer != 0 && timer == held_object(owner.raw, c"bsUpdateTimer") { update_event(owner, .Poll) }
+    }
+}
+
+@c_fn("bs_install_update")
+pub fn install_update(owner: Receiver, cmd: Selector, sender: u64) { update_event(owner, .Install) }
+
+@c_fn("bs_restart_update")
+pub fn restart_update(owner: Receiver, cmd: Selector, sender: u64) { update_event(owner, .Restart) }
+
+@c_fn("bs_toggle_updates")
+pub fn toggle_updates(owner: Receiver, cmd: Selector, sender: NativeView) {
+    provide { Cocoa, Controls, std.Unsafe } {
+        let state = Controls.checked(sender)
+        change_setting(.AutomaticUpdates, 0, state)
+        if app_settings(owner) is .Some(panel) && panel_control(panel, .AutomaticUpdates, 0) is .Some(toggle) {
+            Controls.state(toggle, state)
+        }
+        if held_object(owner.raw, c"bsUpdates") != 0 {
+            Controls.state(slot<UpdateControls>(owner.raw, c"_updates").read().automatic, state)
+        }
+        update_event(owner, .Preference)
     }
 }
 
@@ -123,62 +201,8 @@ pub fn close_updates(owner: Receiver, cmd: Selector, sender: u64) {
 
 @c_fn("bs_view_release")
 pub fn view_release(owner: Receiver, cmd: Selector, sender: u64) {
-    provide { Cocoa, Guide, Animations, Controls, Graphics, TextKit, ReleaseNotes, std.Unsafe } {
+    provide { Cocoa, Guide, Animations } {
         let url = held_object(owner.raw, c"bsReleaseURL")
-        if url == 0 { return }
-        if update_busy(owner) { defer_updates(owner); return }
-        let _ = Guide.show(Animations.shared(Animations.workspaces()), Destination { raw: url })
-    }
-}
-
-test "manual updates keep notes as text and accept only the canonical release URL" {
-    provide { transfusion.Native } {
-        let config = update_config("1.2.3")
-        assert !config.probe_formula && !config.install_ui
-        let body = r#"{"tag_name":"v1.2.3","draft":false,"prerelease":false,"body":"<b>notes</b>","html_url":"file:///tmp/other"}"#
-        let .Some(s) = transfusion.Session.fixture(config, 200, body) else { assert false; return }
-        let info = update_text(s.poll())
-        assert info.title == "Bloodshot is up to date" && info.notes == "<b>notes</b>"
-        assert info.url is .Some(url) && url == "https://github.com/cyriltovena/bloodshot/releases/tag/v1.2.3"
-        let .Some(bad) = transfusion.Session.fixture(config, 200, "{") else { assert false; return }
-        let error = update_text(bad.poll())
-        assert error.notes.contains("invalid") && error.url is .None
-        let .Some(limit) = transfusion.Session.fixture(config, 429, "") else { assert false; return }
-        let retry = update_text(limit.poll())
-        assert retry.notes.contains("limit") && retry.url is .None
-    }
-}
-
-test "manual updates ignore a stale timer after cancel and retry" {
-    provide { Cocoa, Application, Jobs, Events, Graphics, TextKit, Responders, Workspace, transfusion.Native, std.Unsafe } {
-        let pool = Jobs.pool()
-        defer Jobs.drain(pool)
-        let _ = application()
-        register_app()
-        let owner = Cocoa.create(Cocoa.lookup(c"BSApp"))
-        defer Cocoa.release(owner.raw)
-        let panel = updates_window(owner, native_label("1.0.0"))
-        let config = update_config("1.0.0")
-        let body = r#"{"tag_name":"v1.2.3","draft":false,"prerelease":false,"body":"<b>notes</b>"}"#
-        let .Some(first) = transfusion.Session.fixture(config, 200, body) else { assert false; return }
-        watch_release(owner, first)
-        let prior = Cocoa.retain(held_object(owner.raw, c"bsUpdateTimer"))
-        defer Cocoa.release(prior)
-        stop_update_check(owner)
-        assert first.poll().status is .Cancelled
-        let .Some(second) = transfusion.Session.fixture(config, 200, body) else { assert false; return }
-        watch_release(owner, second)
-        let current = held_object(owner.raw, c"bsUpdateTimer")
-        let action = Cocoa.sel(c"pollUpdates:")
-        poll_updates(owner, action, prior)
-        assert !first.cancel() && held_object(owner.raw, c"bsUpdateTimer") == current
-        poll_updates(owner, action, current)
-        assert held_object(owner.raw, c"bsUpdateTimer") == 0
-        assert held_object(owner.raw, c"bsReleaseURL") != 0
-        let v = slot<UpdateControls>(owner.raw, c"_updates").read()
-        assert TextKit.equal(Responders.text(v.notes), native_label("<b>notes</b>"))
-        let info = update_text(second.poll())
-        assert info.title == "Bloodshot 1.2.3 is available"
-        Workspace.close(panel)
+        if url != 0 { let _ = Guide.show(Animations.shared(Animations.workspaces()), Destination { raw: url }) }
     }
 }

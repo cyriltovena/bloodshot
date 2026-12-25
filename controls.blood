@@ -197,6 +197,7 @@ fn preference(owner: Receiver, eye: NativeView, e: Element) -> NativeView needs 
             }
             v
         }
+        .AutomaticUpdates => update_switch(owner, title)
         .Login | .CloseOnCopy | .Animations => {
             let v = Controls.temporary(Controls.create(Controls.switches()))
             Controls.name(v, title)

@@ -9,6 +9,7 @@ extern service Application {
     @objc("activationPolicy") fn policy(app: Receiver) -> i64
     @objc("setActivationPolicy:") fn change(app: Receiver, policy: i64) -> bool
     @objc("activateIgnoringOtherApps:") fn activate(app: Receiver, force: bool)
+    @objc("terminate:") fn quit(app: Receiver, sender: u64)
 }
 
 fn application() -> Receiver needs { Application } { Application.shared(Application.applications()) }
@@ -70,6 +71,8 @@ pub fn build_app_menus(owner: Receiver) {
         keep_object(owner.raw, c"bsFileMenu", links.file.raw)
         keep_object(owner.raw, c"bsTrayLogin", links.login.raw)
         keep_object(owner.raw, c"bsTrayAnimations", links.animations.raw)
+        keep_object(owner.raw, c"bsUpdateItem", links.updates.raw)
+        keep_object(owner.raw, c"bsTrayUpdateItem", links.tray_updates.raw)
         Desktop.window_menu(roots.app, links.windows)
         Desktop.main_menu(roots.app, roots.main)
     }
@@ -80,7 +83,16 @@ pub fn build_app_menus(owner: Receiver) {
 @export("bs_bootstrap")
 pub fn bootstrap(owner: Receiver) {
     register_defaults()
-    provide { Cocoa } {
+    provide { Cocoa, Graphics, Launch, Bundle, transfusion.Native, std.Unsafe } {
+        let version = match running_version() {
+            .Some(value) => Launch.utf8(value).to_str() ?? ""
+            .None => ""
+        }
+        let state = UpdateState {}
+        if !version.is_empty() {
+            state.updater = .Some(transfusion.Updater.new(update_config(version)))
+        }
+        slot<UpdateState>(owner.raw, c"_updateState").write(state)
         let editor = new_editor(Bounds { w: 1020.0, h: 640.0 })
         keep_object(owner.raw, c"bsEditor", editor.raw)
         build_app_menus(owner)
@@ -127,12 +139,13 @@ pub fn install_tray(owner: Receiver) {
 
 @c_fn("bs_app_launch")
 pub fn app_launch(owner: Receiver, cmd: Selector, note: u64) {
-    provide { LoginItems, Cocoa } {
+    provide { LoginItems, Cocoa, Preferences, Graphics } {
         let event = LoginItems.current(LoginItems.shared(LoginItems.events()))
         let at_login = login_launch(event)
         bootstrap(owner)
         install_tray(owner)
         if !at_login { show_editor(app_editor(owner)) }
+        if automatic_updates() { update_event(owner, .Poll) }
     }
 }
 
@@ -162,7 +175,7 @@ pub fn window_closed(owner: Receiver, cmd: Selector, note: Receiver) {
             }
         }
         let updates = closed == held_object(owner.raw, c"bsUpdates")
-        if updates { stop_update_check(owner) }
+        if updates { update_event(owner, .Close) }
         if editor { suspend_editor(app_editor(owner)) }
         let guide = closed == held_object(owner.raw, c"bsCaptureHelp") || !is_visible(owner, c"bsCaptureHelp")
         if guide && (settings || !is_visible(owner, c"bsSettings")) {
@@ -176,11 +189,16 @@ pub fn window_closed(owner: Receiver, cmd: Selector, note: Receiver) {
 
 @c_fn("bs_app_terminate")
 pub fn app_terminate(owner: Receiver, cmd: Selector, app: Receiver) -> u64 {
-    provide { Cocoa } {
+    provide { Cocoa, std.Unsafe } {
+        let status = slot<UpdateState>(owner.raw, c"_updateState").read().status
+        // A provider can request termination after a user starts another shot.
+        // In that case do not finish a draft or ask the user to discard it.
+        if status is .Installing { return 0 }
+        if (status is .Restarting || status is .RestartRequired) && update_busy(owner) { return 0 }
         let view = app_editor(owner)
         finish_card(view, true)
         if !confirm_discard(view, true) { return 0 }
-        stop_update_check(owner)
+        update_event(owner, .Quit)
         1
     }
 }

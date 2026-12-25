@@ -26,7 +26,7 @@ pub enum Part {
     Target, Units, ResetMove, Alignment, TogglePinStyle, Backdrop, Canvas, Hint, Copy
     Login, LoginItems, LoginHint, CloseOnCopy, ScreenHint, Reveal, Access
     Modifiers, Letter, Warning, Animations, Effect, Speed, PreviewEye, MotionHint, PreviewMotion
-    GuideStatus, GuideIntro, GuideCard, GuideDetail, GuideChecked
+    GuideStatus, GuideIntro, GuideCard, GuideDetail, GuideChecked, AutomaticUpdates
 }
 
 @repr(C) @derive(Copy, Eq)

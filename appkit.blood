@@ -226,11 +226,12 @@ test "P selects pins then toggles the new pin style like the toolbar" {
     assert route(mut m, 0, 'p').part == .None && !m.dot_pins
 }
 
-test "settings expose the copy preference, three shortcut rows and all effects" {
-    let m = Model { width: 460.0, height: 637.0, screen: .Settings }
+test "settings expose copy and update preferences, three shortcut rows and all effects" {
+    let m = settings_model()
     let peers = scene_buffer()
     let n = frame(m, mut peers)
     let copies = 0u32
+    let updates = 0u32
     let letters = 0u32
     let effects = 0u32
     for p in peers[0..n] {
@@ -238,12 +239,13 @@ test "settings expose the copy preference, three shortcut rows and all effects" 
         assert r.x >= 0.0 && r.y >= 0.0 && r.x+r.w <= m.width.to_f64() && r.y+r.h <= m.height.to_f64()
         match p.action.part {
             .CloseOnCopy => { copies += 1 }
+            .AutomaticUpdates => { updates += 1 }
             .Letter => { assert p.action.index == letters; letters += 1 }
             .Effect => { assert p.action.index == effects; effects += 1 }
             _ => ()
         }
     }
-    assert copies == 1 && letters == 3 && effects == 5
+    assert copies == 1 && updates == 1 && letters == 3 && effects == 5
 }
 
 test "capture actions and login offer follow the live welcome state" {
