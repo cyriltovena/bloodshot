@@ -95,3 +95,16 @@ NSPasteboardType BSPreparePasteboard(NSPasteboard *board, BOOL png) {
     [board prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
     return png ? NSPasteboardTypePNG : NSPasteboardTypeString;
 }
+
+NSAppearance *BSDarkAppearance(void) {
+    return [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+}
+
+NSTextField *BSWordmark(NSFont *font, CGFloat spacing, NSColor *text, NSColor *accent) {
+    NSMutableAttributedString *title = [[NSMutableAttributedString alloc]
+        initWithString:@"Bloodshot"
+            attributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: text,
+                         NSKernAttributeName: @(spacing)}];
+    [title addAttribute:NSForegroundColorAttributeName value:accent range:[title.string rangeOfString:@"Blood"]];
+    return [NSTextField labelWithAttributedString:title];
+}

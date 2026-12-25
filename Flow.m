@@ -55,24 +55,9 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
     return self;
 }
 - (id<MTLCommandBuffer>)render:(Scene)scene into:(id<MTLTexture>)texture {
-    bloodshot_Bounds clip = bs_scissor(&scene, texture.width, texture.height);
-    BOOL editor = scene.image.z > 0;
-    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = texture;
-    pass.colorAttachments[0].loadAction = editor ? MTLLoadActionClear : MTLLoadActionDontCare;
-    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
-    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-    id<MTLCommandBuffer> commands = [queue commandBuffer];
-    id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
-    [encoder setRenderPipelineState:pipeline];
-    [encoder setFragmentBytes:&scene length:sizeof scene atIndex:0];
-    if (clip.w > 0 && clip.h > 0) {
-        if (editor)
-            [encoder setScissorRect:(MTLScissorRect){clip.x, clip.y, clip.w, clip.h}];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-    }
-    [encoder endEncoding];
-    return commands;
+    return (__bridge id<MTLCommandBuffer>)bs_encode(&scene, (__bridge bloodshot_Texture *)texture,
+                                                   (__bridge bloodshot_Queue *)queue,
+                                                   (__bridge bloodshot_Pipeline *)pipeline);
 }
 @end
 
@@ -188,6 +173,10 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
     if (!drawable)
         return;
     id<MTLCommandBuffer> commands = [renderer render:trail.liquid.scene into:drawable.texture];
+    if (!commands) {
+        [self stop];
+        return;
+    }
     [commands presentDrawable:drawable];
     [commands commit];
 }

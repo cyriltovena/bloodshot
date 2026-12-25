@@ -1,0 +1,134 @@
+namespace bloodshot
+
+// AppKit owns each window and its delegate. Share the styling of the four
+// panels and the accessible menu bar icon with the rest of the Blood scene.
+@repr(transparent) @derive(Copy) pub struct NativeWindow { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Appearance { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Views { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Anchor { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Constraint { priv raw: u64 }
+
+@repr(u32) @derive(Copy, Eq)
+pub enum WindowKind { Editor, Settings, Preview, Guide }
+
+extern service Windows {
+    fn dark() -> Appearance = "BSDarkAppearance"
+    @objc("setAppearance:") fn appearance(window: NativeWindow, style: Appearance)
+    @objc("setTitle:") fn title(window: NativeWindow, title: NativeString)
+    @objc("setTitlebarAppearsTransparent:") fn transparent(window: NativeWindow, clear: bool)
+    @objc("setTitlebarSeparatorStyle:") fn separator(window: NativeWindow, style: i64)
+    @objc("setTitleVisibility:") fn visibility(window: NativeWindow, style: i64)
+    @objc("setBackgroundColor:") fn paint(window: NativeWindow, ink: Color)
+    @objc("setReleasedWhenClosed:") fn dispose(window: NativeWindow, release: bool)
+    @objc("imageNamed:") fn asset(cls: NativeClass, name: NativeString) -> Image
+    @objc("setTemplate:") fn template(image: Image, template: bool)
+
+    fn wordmark(font: Font, spacing: f64, text: Color, accent: Color) -> NativeView = "BSWordmark"
+    @objc("widthAnchor") fn width(view: NativeView) -> Anchor
+    @objc("heightAnchor") fn height(view: NativeView) -> Anchor
+    @objc("constraintEqualToConstant:") fn equal(anchor: Anchor, size: f64) -> Constraint
+    @objc("setActive:") fn enable(constraint: Constraint, active: bool)
+    @objc("setAccessibilityElement:") fn accessible(view: NativeView, visible: bool)
+    @objc_class("NSStackView") fn stacks() -> NativeClass
+    @objc("arrayWithObjects:count:") fn views(cls: NativeClass, @ptr items: [NativeView], count: u64) -> Views
+    @objc("stackViewWithViews:") fn stack(cls: NativeClass, views: Views) -> NativeView
+    @objc("setOrientation:") fn orient(view: NativeView, orientation: i64)
+    @objc("setSpacing:") fn gap(view: NativeView, size: f64)
+}
+
+@export("bs_window_style")
+pub fn window_style(window: NativeWindow, kind: WindowKind) {
+    provide { Windows, Graphics } {
+        let title = match kind {
+            .Editor => "Bloodshot"
+            .Preview => "Preview"
+            .Settings => "Bloodshot Settings"
+            .Guide => "Bloodshot Screen Recording"
+        }
+        Windows.title(window, native_label(title))
+        Windows.dispose(window, false)
+        Windows.transparent(window, true)
+        if kind != .Guide { Windows.separator(window, 1) } // NSTitlebarSeparatorStyleNone
+        if kind == .Editor || kind == .Guide { Windows.visibility(window, 1) } // NSWindowTitleHidden
+        Windows.appearance(window, Windows.dark())
+        let color = if kind == .Guide { Graphics.srgb(Graphics.colors(), 0.13, 0.045, 0.075, 1.0) } else { rgb(0x210910) }
+        Windows.paint(window, color)
+    }
+}
+
+@export("bs_status_button")
+pub fn status_button(button: NativeView) {
+    provide { Windows, Graphics, Controls } {
+        let eye = Windows.asset(Graphics.images(), native_label("Status"))
+        Windows.template(eye, true)
+        Controls.image(button, eye)
+        let name = native_label("Bloodshot")
+        Controls.tooltip(button, name)
+        Controls.name(button, name)
+    }
+}
+
+@export("bs_app_title")
+pub fn app_title(eye: NativeView, compact: bool) -> NativeView {
+    provide { Windows, Controls, Graphics } {
+        let size: f64 = if compact { 36.0 } else { 116.0 }
+        Windows.enable(Windows.equal(Windows.width(eye), size), true)
+        Windows.enable(Windows.equal(Windows.height(eye), size), true)
+        Windows.accessible(eye, false)
+        let font = Controls.bold(Controls.fonts(), if compact { 16.0 } else { 34.0 })
+        let label = Windows.wordmark(font, if compact { -0.45 } else { -1.0 }, rgb(0xfff3ef), rgb(0xff5869))
+        let items = Windows.views(Graphics.arrays(), [eye, label], 2)
+        let stack = Windows.stack(Windows.stacks(), items)
+        // NSStackView centers the cross axis when switching orientation.
+        Windows.orient(stack, if compact { 0 } else { 1 })
+        Windows.gap(stack, if compact { 4.0 } else { 0.0 })
+        stack
+    }
+}
+
+extern service Scrolling {
+    @objc_class("NSScrollView") fn scrolls() -> NativeClass
+    @objc("alloc") fn alloc(cls: NativeClass) -> NativeView
+    @objc("initWithFrame:") fn init(move v: NativeView, move r: Bounds) -> NativeView
+    @objc("release") fn release(move v: NativeView)
+    @objc("setAutoresizingMask:") fn resize(v: NativeView, mask: u64)
+    @objc("setAutohidesScrollers:") fn hide(v: NativeView, value: bool)
+    @objc("setHasVerticalScroller:") fn vertical(v: NativeView, value: bool)
+    @objc("setHasHorizontalScroller:") fn horizontal(v: NativeView, value: bool)
+    @objc("setDocumentView:") fn document(v: NativeView, content: NativeView)
+    @objc("setAllowsMagnification:") fn magnify(v: NativeView, enabled: bool)
+    @objc("setMinMagnification:") fn minimum(v: NativeView, scale: f64)
+    @objc("setMaxMagnification:") fn maximum(v: NativeView, scale: f64)
+    @objc("setMagnification:") fn zoom(v: NativeView, scale: f64)
+    @objc("tile") fn tile(v: NativeView)
+    @objc("contentSize") fn content(v: NativeView) -> Point
+    @objc("scrollPoint:") fn scroll(v: NativeView, move origin: Point)
+}
+
+@export("bs_preview_content")
+pub fn preview_content(parent: NativeView, image: Image, layout: Preview) {
+    provide { Controls, EditorViews, Scrolling } {
+        let scroll = Scrolling.init(Scrolling.alloc(Scrolling.scrolls()), layout.viewport)
+        defer Scrolling.release(move scroll)
+        Controls.background(scroll, false)
+        Scrolling.resize(scroll, 2 | 16) // NSViewWidthSizable | NSViewHeightSizable
+        Scrolling.hide(scroll, true)
+        Scrolling.vertical(scroll, true)
+        Scrolling.horizontal(scroll, true)
+        let view = Scrolling.init(Scrolling.alloc(EditorViews.icons()), layout.page)
+        defer Scrolling.release(move view)
+        Controls.image(view, image)
+        Scrolling.document(scroll, view)
+        Controls.add(parent, scroll)
+        Scrolling.magnify(scroll, true)
+        Scrolling.minimum(scroll, layout.minimum)
+        Scrolling.maximum(scroll, 3.0)
+        // Fit before measuring the space taken by a non-overlay vertical scroller.
+        Scrolling.zoom(scroll, layout.zoom)
+        Scrolling.tile(scroll)
+        if layout.zoom * layout.page.h > layout.viewport.h {
+            Scrolling.zoom(scroll, std.num.min(layout.zoom, Scrolling.content(scroll).x / layout.page.w))
+        }
+        Scrolling.scroll(view, pt(0.0, layout.page.h))
+    }
+}

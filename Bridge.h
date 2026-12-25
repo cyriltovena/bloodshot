@@ -25,3 +25,8 @@ static inline bloodshot_Changes presentScene(bloodshot_Model model, const Elemen
         changes.count = 0;
     return changes;
 }
+
+// The content view retains the controls for as long as the panel exists.
+static inline id panelControl(const bloodshot_PanelControls *panel, bloodshot_Part part, uint32_t index) {
+    return (__bridge id)bs_panel_control(panel, part, index);
+}

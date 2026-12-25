@@ -43,8 +43,8 @@ fn dimension(mark: Shape, points: bool) -> str needs { Graphics } {
 }
 
 @export("bs_dimension")
-pub fn gap_label(mark: Shape, points: bool, mut out: [u8]) {
-    provide { Graphics } { c_text(mut out, dimension(mark, points)) }
+pub fn gap_label(mark: Shape, points: bool) -> NativeString {
+    provide { Graphics } { native_label(dimension(mark, points)) }
 }
 
 priv fn draw_measurement(text: str, image: Bounds, area: Bounds, vertical: bool) needs { Graphics } {

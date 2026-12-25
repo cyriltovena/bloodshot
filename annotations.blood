@@ -2,7 +2,7 @@ namespace bloodshot
 
 // Preserve fractional points through hit testing and rendering. At export
 // the same layout runs in source pixels, without a second rounding step.
-@repr(C) @derive(Copy)
+@repr(C) @derive(Copy, Eq)
 pub struct Bounds { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0 }
 
 @repr(C) @derive(Copy)

@@ -69,8 +69,7 @@ pub fn texture(bounds: Bounds, backing_scale: f64) -> Point {
 
 // Metal's scissor rect uses whole texture pixels. Enclose all three beads
 // and their halos, round outwards and clip to the actual drawable size.
-@export("bs_scissor")
-pub fn scissor(mut scene: FlowScene, width: u64, height: u64) -> Bounds {
+fn scissor(mut scene: FlowScene, width: u64, height: u64) -> Bounds {
     let v = scene.viewport
     if width == 0 || height == 0 || v.z <= 0.0 || v.w <= 0.0 { return Bounds {} }
     scene.pixel = Pair { x: v.z / width.to_f32(), y: v.w / height.to_f32() }

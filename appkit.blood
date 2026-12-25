@@ -161,21 +161,21 @@ fn dispatch(mut model: Model, peers: [Element], id: u64, key: u32, repeated: boo
     Action {}
 }
 
-priv fn elements() -> Vec<Element> {
+fn scene_buffer() -> Vec<Element> {
     let v: Vec<Element> = []
     for i in 0..64 { v.push(Element { bounds: Bounds { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }) }
     move v
 }
 
 priv fn route(mut model: Model, id: u64, key: u32) -> Action {
-    let peers = elements()
+    let peers = scene_buffer()
     let n = frame(model, mut peers)
     dispatch(mut model, peers[0..n], id, key, false)
 }
 
 test "native peers get their editor messages and geometry from the scene" {
     let m = Model { width: 1020.0, height: 640.0, image_w: 1100, image_h: 300, tool: .Spacing }
-    let peers = elements()
+    let peers = scene_buffer()
     let count = frame(m, mut peers)
     let tools = 0u64
     let copies = 0u64
@@ -199,7 +199,7 @@ test "native peers get their editor messages and geometry from the scene" {
 
 test "P selects pins then toggles the new pin style like the toolbar" {
     let m = Model { width: 780.0, height: 520.0, image_w: 1100, image_h: 300 }
-    let peers = elements()
+    let peers = scene_buffer()
     assert route(mut m, 0, 'p').part == .SelectTool && m.tool == .Pin && !m.dot_pins
     assert route(mut m, 0, 'p').part == .TogglePinStyle && m.dot_pins
     let n = frame(m, mut peers)
@@ -216,7 +216,7 @@ test "P selects pins then toggles the new pin style like the toolbar" {
 
 test "settings expose the copy preference, three shortcut rows and all effects" {
     let m = Model { width: 460.0, height: 637.0, screen: .Settings }
-    let peers = elements()
+    let peers = scene_buffer()
     let n = frame(m, mut peers)
     let copies = 0u32
     let letters = 0u32
@@ -236,7 +236,7 @@ test "settings expose the copy preference, three shortcut rows and all effects" 
 
 test "capture actions and login offer follow the live welcome state" {
     let m = Model { width: 780.0, height: 520.0, offer_login: true }
-    let peers = elements()
+    let peers = scene_buffer()
     let count = frame(m, mut peers)
     let choices = 0u32
     let offer = false
@@ -262,7 +262,7 @@ test "capture actions and login offer follow the live welcome state" {
 
 test "all tool bindings update the editor and only show relevant controls" {
     let m = Model { width: 780.0, height: 520.0, image_w: 300, image_h: 1100 }
-    let peers = elements()
+    let peers = scene_buffer()
     for t in TOOLS {
         assert route(mut m, 0, t.key.to_u32()).part == .SelectTool && m.tool == t.tool
         let n = frame(m, mut peers)
@@ -300,8 +300,8 @@ test "all tool bindings update the editor and only show relevant controls" {
 }
 
 test "scene changes preserve the focused peer and hide only departed controls" {
-    let old = elements()
-    let current = elements()
+    let old = scene_buffer()
+    let current = scene_buffer()
     let m = Model { width: 900.0, height: 600.0, image_w: 320, image_h: 240, tool: .Pin }
     let n = frame(m, mut old)
     let next = frame(m, mut current)
@@ -324,7 +324,7 @@ test "scene changes preserve the focused peer and hide only departed controls" {
 
 test "access guide keeps the draggable app card clear of its actions" {
     let m = Model { width: 390.0, height: 326.0, screen: .Guide }
-    let peers = elements()
+    let peers = scene_buffer()
     let n = frame(m, mut peers)
     let card = false
     let buttons = 0u64

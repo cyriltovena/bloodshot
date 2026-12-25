@@ -69,8 +69,7 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
 
 @implementation AccessPanel {
     BundleCard *card;
-    NSTextField *status, *instruction, *detail, *checked;
-    NSButton *open;
+    bloodshot_PanelControls views;
 }
 - (instancetype)init {
     self = [super initWithContentRect:NSMakeRect(0, 0, 390, 326)
@@ -80,13 +79,8 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
                                 defer:NO];
     if (!self)
         return nil;
-    self.title = @"Bloodshot Screen Recording";
-    self.titleVisibility = NSWindowTitleHidden;
-    self.titlebarAppearsTransparent = YES;
+    bs_window_style((__bridge bloodshot_NativeWindow *)self, bloodshot_WindowKind_Guide);
     self.movableByWindowBackground = YES;
-    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    self.backgroundColor = [NSColor colorWithSRGBRed:.13 green:.045 blue:.075 alpha:1];
-    self.releasedWhenClosed = NO;
     self.hidesOnDeactivate = NO;
     self.floatingPanel = YES;
     self.level = NSFloatingWindowLevel;
@@ -94,41 +88,22 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
         NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
     bloodshot_Model state = {.width = NSWidth(self.contentView.bounds), .height = NSHeight(self.contentView.bounds),
                              .screen = bloodshot_Screen_Guide};
-    Element nodes[MaxElements];
-    NSUInteger count = presentScene(state, NULL, 0, nodes).count;
     card = [[BundleCard alloc] initWithFrame:NSZeroRect];
-    for (NSUInteger i = 0; i < count; i++) {
-        const Element *e = &nodes[i];
-        bloodshot_NativeView *view = bs_guide_view((__bridge bloodshot_Receiver *)self,
-                                                    (__bridge bloodshot_NativeView *)self.contentView,
-                                                    (__bridge bloodshot_NativeView *)card, e, state.height);
-        NSCAssert(view, @"Missing guide control: %s", blood_last_trap_msg());
-        switch (e->action.part) {
-        case bloodshot_Part_GuideStatus: status = (__bridge NSTextField *)view; break;
-        case bloodshot_Part_GuideIntro: instruction = (__bridge NSTextField *)view; break;
-        case bloodshot_Part_GuideDetail: detail = (__bridge NSTextField *)view; break;
-        case bloodshot_Part_GuideChecked: checked = (__bridge NSTextField *)view; break;
-        case bloodshot_Part_Access: open = (__bridge NSButton *)view; break;
-        default: break;
-        }
-    }
+    views = bs_panel(&state, (__bridge bloodshot_Receiver *)self,
+                     (__bridge bloodshot_NativeView *)self.contentView, (__bridge bloodshot_NativeView *)card);
+    NSCAssert(views.count, @"Blood access guide: %s", blood_last_trap_msg());
     [self center];
     return self;
 }
 - (void)displayAccess:(const bloodshot_AccessInfo *)info {
     BOOL ready = info->allowed;
     card.ready = ready;
-    status.textColor = ready ? NSColor.systemGreenColor : NSColor.systemOrangeColor;
-    status.stringValue = uiText(info->status);
-    instruction.stringValue = uiText(info->instruction);
-    detail.stringValue = uiText(info->detail);
-    open.title = ready ? @"Done" : @"Open System Settings…";
-    open.action = ready ? @selector(performClose:) : @selector(openPrivacySettings);
     NSString *time = [NSDateFormatter localizedStringFromDate:NSDate.date
                                                     dateStyle:NSDateFormatterNoStyle
                                                     timeStyle:NSDateFormatterMediumStyle];
-    checked.stringValue = [NSString
+    NSString *checked = [NSString
         stringWithFormat:ready ? @"Verified at %@" : @"Checked at %@   ·   Updates every 2 seconds", time];
+    bs_guide_status(&views, info, (__bridge bloodshot_NativeString *)checked);
 }
 - (void)reveal {
     [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ NSBundle.mainBundle.bundleURL ]];
@@ -137,6 +112,7 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
     NSURL *url = [NSURL
         URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
     if (![NSWorkspace.sharedWorkspace openURL:url]) {
+        NSTextField *detail = panelControl(&views, bloodshot_Part_GuideDetail, 0);
         detail.stringValue =
             @"In System Settings, open Privacy & Security, then Screen & System Audio Recording.";
         return;
@@ -169,6 +145,10 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
     }
 }
 - (void)smoke {
+    NSButton *open = panelControl(&views, bloodshot_Part_Access, 0);
+    NSTextField *status = panelControl(&views, bloodshot_Part_GuideStatus, 0);
+    NSTextField *detail = panelControl(&views, bloodshot_Part_GuideDetail, 0);
+    NSTextField *checked = panelControl(&views, bloodshot_Part_GuideChecked, 0);
     bloodshot_AccessInfo info = bs_access(AccessWaiting);
     [self displayAccess:&info];
     NSDraggingItem *item = [card itemAtPoint:NSMakePoint(90, 40)];

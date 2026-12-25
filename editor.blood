@@ -77,8 +77,8 @@ pub fn arrow(doc: Document, tool: Tool, axis: Axis, key: ArrowKey) -> ArrowEdit 
 }
 
 @export("bs_offset")
-pub fn offset_text(doc: Document, mut out: [u8]) {
-    c_text(mut out, offset_label(doc))
+pub fn offset_text(doc: Document) -> NativeString {
+    provide { Graphics } { native_label(offset_label(doc)) }
 }
 
 fn offset_label(doc: Document) -> str {

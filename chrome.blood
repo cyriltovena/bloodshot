@@ -28,14 +28,9 @@ priv fn draw_tool(e: Element) needs { Graphics } {
         shade(pill, rgb(e.background), rgb(0xb00022), 90.0)
     }
     // Key dispatch pauses during text input, but the key cap remains visible.
-    for spec in TOOLS {
-        if spec.tool == e.action.tool {
-            let letter = Graphics.string([std.text.ascii_upper(spec.key)])
-            let ink = rgb(if e.selected { 0xffe6e9 } else { 0xb38892 })
-            centered_text(letter, pt(r.x + r.w - 8.0, center(r).y), Graphics.mono(10.0, ink))
-            break
-        }
-    }
+    let letter = Graphics.string([std.text.ascii_upper(TOOLS[tool_index(e.action.tool)].key)])
+    let ink = rgb(if e.selected { 0xffe6e9 } else { 0xb38892 })
+    centered_text(letter, pt(r.x + r.w - 8.0, center(r).y), Graphics.mono(10.0, ink))
 }
 
 @export("bs_backdrop")

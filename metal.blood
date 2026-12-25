@@ -1,0 +1,73 @@
+namespace bloodshot
+
+// The MTKView owns the drawable. The renderer owns the shared pipeline and
+// queue. Only the command buffer escapes this frame, in the caller's pool.
+@repr(transparent) @derive(Copy) pub struct Pipeline { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Queue { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Texture { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Commands { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Pass { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Targets { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Target { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Encoder { priv raw: u64 }
+
+@repr(C)
+struct Scissor { x: u64, y: u64, width: u64, height: u64 }
+
+@repr(C)
+struct ClearColor { red: f64 = 0.0, green: f64 = 0.0, blue: f64 = 0.0, alpha: f64 = 0.0 }
+
+extern service Metal {
+    @objc("width") fn width(t: Texture) -> u64
+    @objc("height") fn height(t: Texture) -> u64
+    @objc_class("MTLRenderPassDescriptor") fn passes() -> NativeClass
+    @objc("renderPassDescriptor") fn pass(cls: NativeClass) -> Pass
+    @objc("colorAttachments") fn colors(p: Pass) -> Targets
+    @objc("objectAtIndexedSubscript:") fn target(colors: Targets, index: u64) -> Target
+    @objc("setTexture:") fn attach(t: Target, texture: Texture)
+    @objc("setLoadAction:") fn load(t: Target, action: u64)
+    @objc("setClearColor:") fn clear(t: Target, move color: ClearColor)
+    @objc("setStoreAction:") fn store(t: Target, action: u64)
+    @objc("commandBuffer") fn commands(queue: Queue) -> Option<Commands>
+    @objc("renderCommandEncoderWithDescriptor:") fn begin(commands: Commands, pass: Pass) -> Option<Encoder>
+    @objc("setRenderPipelineState:") fn pipeline(encoder: Encoder, state: Pipeline)
+    @objc("setFragmentBytes:length:atIndex:") fn fragment(encoder: Encoder, scene: FlowScene, length: u64, index: u64)
+    @objc("setScissorRect:") fn clip(encoder: Encoder, move r: Scissor)
+    @objc("drawPrimitives:vertexStart:vertexCount:") fn draw(encoder: Encoder, kind: u64, start: u64, count: u64)
+    @objc("endEncoding") fn end(encoder: Encoder)
+}
+
+const LOAD_CLEAR: u64 = 2
+const LOAD_DONT_CARE: u64 = 0
+const STORE: u64 = 1
+const TRIANGLE: u64 = 3
+
+@export("bs_encode")
+pub fn encode(mut scene: FlowScene, texture: Texture, queue: Queue, pipeline: Pipeline) -> Option<Commands> {
+    provide { Metal } {
+        let clip = scissor(mut scene, Metal.width(texture), Metal.height(texture))
+        let editor = scene.image.z > 0.0
+        let pass = Metal.pass(Metal.passes())
+        let target = Metal.target(Metal.colors(pass), 0)
+        Metal.attach(target, texture)
+        Metal.load(target, if editor { LOAD_CLEAR } else { LOAD_DONT_CARE })
+        Metal.clear(target, ClearColor {})
+        Metal.store(target, STORE)
+        let .Some(commands) = Metal.commands(queue) else { return .None }
+        let .Some(encoder) = Metal.begin(commands, pass) else { return .None }
+        Metal.pipeline(encoder, pipeline)
+        // setFragmentBytes copies the scene synchronously. Flow.m checks the
+        // size and offsets against the shader at compile time.
+        Metal.fragment(encoder, scene, 272, 0)
+        if clip.w > 0.0 && clip.h > 0.0 {
+            if editor {
+                Metal.clip(encoder, Scissor {
+                    x: clip.x.to_u64(), y: clip.y.to_u64(), width: clip.w.to_u64(), height: clip.h.to_u64()
+                })
+            }
+            Metal.draw(encoder, TRIANGLE, 0, 3)
+        }
+        Metal.end(encoder)
+        .Some(commands)
+    }
+}

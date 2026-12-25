@@ -31,27 +31,23 @@ const TOOLS: [ToolSpec; 11] = [
         hint: "Click a pixel to copy its hex color." }
 ]
 
-@repr(C)
-pub struct ToolInfo {
-    tool: Tool
-    key: u8
-    hint: [u8; 160] = [0; 160]
-}
-
 fn c_text(mut dest: [u8], s: str) {
     assert s.len() < dest.len()
     for i in 0..s.len() { dest[i] = s.byte(i) }
     dest[s.len()] = 0
 }
 
-@export("bs_tools")
-pub fn tool_info(mut tools: [ToolInfo]) -> u64 {
-    for i in 0..std.num.min(tools.len(), TOOLS.len()) {
-        let t = TOOLS[i]
-        tools[i] = ToolInfo { tool: t.tool, key: t.key }
-        c_text(mut tools[i].hint, t.hint)
+fn tool_index(tool: Tool) -> u64 {
+    for i in 0..TOOLS.len() {
+        if TOOLS[i].tool == tool { return i }
     }
-    TOOLS.len()
+    assert false
+    0
+}
+
+@export("bs_tool_key")
+pub fn tool_key(tool: Tool) -> NativeString {
+    provide { Graphics } { Graphics.string([TOOLS[tool_index(tool)].key]) }
 }
 
 // Pixel operations read the source. Pins and markup go on the proposal.
@@ -66,28 +62,28 @@ fn original(tool: Tool, displaced: bool) -> bool {
 }
 
 @export("bs_mode_hint")
-pub fn mode_hint(tool: Tool, axis: Axis, dots: bool, mut out: [u8]) {
-    let text = if tool == .Pin {
-        if dots { "New pins use dots. Press P to number new pins." }
+pub fn mode_hint(s: Session, explain: bool) -> NativeString {
+    let text = if !explain { TOOLS[tool_index(s.tool)].hint }
+    else if s.tool == .Pin {
+        if s.dot_pins { "New pins use dots. Press P to number new pins." }
         else { "New pins use numbers. Press P for dots." }
     } else {
-        match axis {
+        match s.axis {
             .Auto => "Automatic axis · S flips the ruler"
             .Horizontal => "Horizontal · S flips the ruler · ← returns to auto"
             .Vertical => "Vertical · S flips the ruler · ↑ returns to auto"
         }
     }
-    c_text(mut out, text)
+    provide { Graphics } { native_label(text) }
 }
 
 test "tool palette has one shortcut per tool and fits the native menu" {
-    let list: Vec<ToolInfo> = []
-    for i in 0..TOOLS.len() { list.push(ToolInfo { tool: .Move, key: 0 }) }
-    assert tool_info(mut list) == list.len()
-    for i in 0..list.len() {
+    for i in 0..TOOLS.len() {
+        let t = TOOLS[i]
+        assert tool_index(t.tool) == i
         for j in 0..i {
-            assert list[i].key != list[j].key
-            assert list[i].tool != list[j].tool
+            assert t.key != TOOLS[j].key
+            assert t.tool != TOOLS[j].tool
         }
     }
     assert original(.Spacing, true) && !original(.Spacing, false) && !original(.Pin, true)

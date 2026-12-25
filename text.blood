@@ -14,7 +14,6 @@ extern service TextKit {
     @objc("setBorderWidth:") fn width(box: NativeView, width: f64)
     @objc("setFillColor:") fn fill(box: NativeView, color: Color)
     @objc("setRichText:") fn rich(view: NativeView, styled: bool)
-    @objc("setDrawsBackground:") fn background(view: NativeView, draws: bool)
     @objc("textContainer") fn container(view: NativeView) -> TextContainer
     @objc("setLineFragmentPadding:") fn padding(container: TextContainer, value: f64)
     @objc("setContainerSize:") fn size(container: TextContainer, move size: Point)
@@ -46,7 +45,7 @@ pub fn open_note(card: NativeView, writer: NativeView, item: Annotation) -> Note
         TextKit.border(card, rgb(0xff7185))
         Controls.name(writer, element_text(note.name))
         TextKit.rich(writer, false)
-        TextKit.background(writer, false)
+        Controls.background(writer, false)
         TextKit.padding(TextKit.container(writer), 0.0)
         let ink = Graphics.white(Graphics.colors())
         Controls.ink(writer, ink)

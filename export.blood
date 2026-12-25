@@ -36,7 +36,7 @@ pub fn sheet(doc: Document, comparison: bool) -> Sheet {
 
 @repr(C)
 pub struct Preview {
-    window: Bounds, viewport: Bounds, zoom: f64, minimum: f64
+    window: Bounds, viewport: Bounds, page: Bounds, zoom: f64, minimum: f64
 }
 
 @export("bs_preview")
@@ -46,7 +46,7 @@ pub fn preview(width: f64, height: f64) -> Preview {
     Preview {
         window: Bounds { w: 850.0, h }
         viewport: Bounds { x: 10.0, y: 10.0, w: 830.0, h: h - 46.0 }
-        zoom, minimum: std.num.min(0.1, zoom * 0.9)
+        page: Bounds { w: width, h: height }, zoom, minimum: std.num.min(0.1, zoom * 0.9)
     }
 }
 

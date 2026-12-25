@@ -13,6 +13,8 @@ const TAIL: u64 = 4
 const ROUNDED_FIELD: u64 = 1
 
 extern service EditorViews {
+    @objc("fittingSize") fn fit(view: NativeView) -> Point
+    @objc("frame") fn frame(view: NativeView) -> Bounds
     fn glyph(image: Image) -> Image = "BSToolSymbol"
     fn size(size: f64, semibold: bool) -> SymbolConfig = "BSSymbolSize"
     @objc("configurationByApplyingConfiguration:") fn apply(base: SymbolConfig, ink: SymbolConfig) -> SymbolConfig
@@ -152,17 +154,13 @@ pub fn editor_button(v: NativeView, e: Element) {
             .SelectTool => {
                 EditorViews.bordered(v, false)
                 Controls.align(v, 0)
-                for i in 0..TOOLS.len() {
-                    let t = TOOLS[i]
-                    if t.tool == e.action.tool {
-                        Controls.tag(v, i.to_i64())
-                        Controls.image(v, EditorViews.glyph(symbol(t.icon, t.name)))
-                        Controls.position(v, IMAGE_LEADING)
-                        let key = std.text.from_utf8_lossy([std.text.ascii_upper(t.key)])
-                        Controls.tooltip(v, native_label("${t.hint}  ($key)"))
-                        break
-                    }
-                }
+                let i = tool_index(e.action.tool)
+                let t = TOOLS[i]
+                Controls.tag(v, i.to_i64())
+                Controls.image(v, EditorViews.glyph(symbol(t.icon, t.name)))
+                Controls.position(v, IMAGE_LEADING)
+                let key = std.text.from_utf8_lossy([std.text.ascii_upper(t.key)])
+                Controls.tooltip(v, native_label("${t.hint}  ($key)"))
             }
             .Copy => {
                 EditorViews.bordered(v, false)
@@ -187,6 +185,14 @@ pub fn editor_button(v: NativeView, e: Element) {
 @export("bs_refresh")
 pub fn refresh(v: NativeView, e: Element) {
     provide { Controls, Graphics, EditorViews } {
+        Controls.hide(v, false)
+        let bounds = e.bounds
+        if e.action.part == .WelcomeTitle || e.action.part == .SidebarTitle {
+            let fit = EditorViews.fit(v)
+            let mid = center(bounds)
+            bounds = rect(std.f64.round(mid.x - fit.x / 2.0), std.f64.round(mid.y - fit.y / 2.0), fit.x, fit.y)
+        }
+        if EditorViews.frame(v) != bounds { Controls.place(v, bounds) }
         if e.clickable { Controls.enable(v, !e.disabled) }
         match e.action.part {
             .SelectTool => {

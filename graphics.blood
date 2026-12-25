@@ -80,6 +80,7 @@ extern service Graphics {
     @objc("colorWithSRGBRed:green:blue:alpha:") fn srgb(cls: NativeClass, r: f64, g: f64, b: f64, a: f64) -> Color
     @objc("labelColor") fn text_color(cls: NativeClass) -> Color
     @objc("secondaryLabelColor") fn secondary(cls: NativeClass) -> Color
+    @objc("systemOrangeColor") fn orange(cls: NativeClass) -> Color
     @objc("systemGreenColor") fn green(cls: NativeClass) -> Color
     @objc("whiteColor") fn white(cls: NativeClass) -> Color
     @objc("blackColor") fn black(cls: NativeClass) -> Color
