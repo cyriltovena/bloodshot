@@ -18,7 +18,7 @@
   <a href="#build-from-source">Build from source</a>
 </p>
 
-![Bloodshot measuring a 21 px gap with a 44 px target, a 50 px vertical ruler and a note attached to a corner](docs/bloodshot.png)
+![Bloodshot measuring a 21 px gap with a 44 px target, a 50 px ruler and a note attached to pin 2](docs/bloodshot.png)
 
 <p align="center">
   <sub>Native macOS app · Apple silicon · macOS 15 or later · Written with <a href="https://github.com/anomalyco/blood">Blood</a> and AppKit</sub>
@@ -77,7 +77,9 @@ open -R "$(brew --prefix cyriltovena/tap/bloodshot)/libexec/Bloodshot.app"
 
 **Measure a gap.** Press <kbd>S</kbd> and point at a gap. Tap <kbd>S</kbd> again to flip the ruler between horizontal and vertical. Click to pin the measurement. Double-click to add a target such as **21 → 44 px**. Drag for a manual ruler. For a Retina capture, switch from pixels to points.
 
-**Attach a note.** Press <kbd>P</kbd> and click to drop a numbered pin. Click its number to replace it with text. Drag the label away from the detail it covers. The line stays attached. Drag the dot to move both. Clear the label to restore the number.
+**Attach a note.** Press <kbd>P</kbd> and click to drop a numbered pin. Type a note and press <kbd>Return</kbd>, or press <kbd>Esc</kbd> for the pin alone. The number stays visible in the editor and the exported image. Drag the note to reposition it. Drag the pin to move both. Click either to edit the note. Clear the text and press <kbd>Return</kbd> to remove just the note.
+
+**Use dots instead.** With Pin active, press <kbd>P</kbd> again or turn off **Number pins** in the toolbar. This changes only new pins. Dots do not count toward the next number. Press <kbd>P</kbd> again to resume numbering. While you edit a note, <kbd>P</kbd> types a letter.
 
 **Copy and paste.** Press <kbd>⌘C</kbd> on the canvas. Bloodshot copies one annotated PNG and closes the editor. Press <kbd>⌘V</kbd> in a chat or issue. Type your message there. Bloodshot never sends a message or replaces the clipboard on a timer.
 
@@ -102,7 +104,7 @@ Change or disable each global shortcut in **Settings** (<kbd>⌘,</kbd>). If mac
 | --- | --- | --- |
 | <kbd>M</kbd> | Move | Show one proposed move per image. **Reset Move** clears it. Save a comparison with **Save PNG**. |
 | <kbd>S</kbd> | Spacing | Use ← or ↑ to lock an axis. Press the same arrow again for automatic detection. Click **Spacing** to reset the axis. |
-| <kbd>P</kbd> | Pin | Click a label to edit it. Return applies the change. Escape cancels it. |
+| <kbd>P</kbd> | Pin | Press again to switch between numbers and dots. Click a pin or note to edit the note. |
 | <kbd>T</kbd> | Text | Add a label with left, center or right alignment. Shift-Return adds a line. |
 | <kbd>A</kbd> · <kbd>B</kbd> · <kbd>H</kbd> | Arrow · Box · Highlight | Drag to mark a detail. |
 | <kbd>R</kbd> | Redact | Cover source pixels with opaque black. Check your labels before you share. |
@@ -110,7 +112,7 @@ Change or disable each global shortcut in **Settings** (<kbd>⌘,</kbd>). If mac
 | <kbd>O</kbd> | OCR | Copy text from a region with Apple Vision. |
 | <kbd>I</kbd> | Color | Copy a pixel’s hex value. |
 
-While you edit a label, <kbd>⌘C</kbd> copies the selected text. Text and color copies keep the editor open. A failed image copy also leaves it open.
+While you edit a label, <kbd>⌘C</kbd> copies the selected text. If you have no text selected in a pin note, <kbd>⌘C</kbd> copies the annotated image. Text and color copies keep the editor open. A failed image copy also leaves it open.
 
 </details>
 

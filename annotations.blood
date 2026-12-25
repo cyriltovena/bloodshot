@@ -20,28 +20,40 @@ priv fn inside(image: Bounds, rect: Bounds) -> Bounds {
     }
 }
 
+// Drawing, note placement and hit testing use the same visible badge at image edges.
+@export("bs_pin")
+pub fn pin_bounds(image: Bounds, x: f64, y: f64, dot: bool) -> Bounds {
+    let size = if dot { 12.0 } else { 30.0 }
+    let side = std.num.min(size * mark_scale(image.w), std.num.min(image.w, image.h))
+    inside(image, Bounds { x: image.x + x - side / 2.0, y: image.y + y - side / 2.0, w: side, h: side })
+}
+
 // AppKit measures the text with the current system font. The offset is
-// relative to the pin so moving the pin carries its label with it.
+// relative to the visible pin so moving the pin carries its label with it.
 @repr(C)
 pub struct Label {
     x: f64, y: f64, dx: f64, dy: f64
     text_w: f64, text_h: f64, size: f64, limit: f64, pin: bool
+    editing: bool = false, dot: bool = false
 }
 
 @export("bs_label")
 pub fn place_label(image: Bounds, label: Label) -> Bounds {
     let size = label.size
-    let min_w = size * (if label.pin { 2.0 } else { 5.0 })
+    // Keep room for the placeholder and caret as the first letters arrive.
+    let min_w = size * (if !label.pin { 5.0 } else if label.editing { 7.5 } else { 2.0 })
     let w = std.num.min(label.limit, std.num.max(min_w, std.f64.ceil(label.text_w) + size))
     let h = std.num.min(image.h, std.f64.ceil(label.text_h) + size / 2.0)
-    let x = image.x + label.x
-    let y = image.y + label.y
-    if !label.pin { return inside(image, Bounds { x, y, w, h }) }
+    if !label.pin { return inside(image, Bounds { x: image.x + label.x, y: image.y + label.y, w, h }) }
 
+    let badge = pin_bounds(image, label.x, label.y, label.dot)
+    let radius = badge.w / 2.0
+    let x = badge.x + radius
+    let y = badge.y + radius
     let r = inside(image, Bounds { x: x + label.dx - w / 2.0, y: y + label.dy - h / 2.0, w, h })
-    // Keep the anchor exposed when a longer replacement runs into an edge.
-    if x >= r.x - size && x < r.x + w + size && y >= r.y - size && y < r.y + h + size {
-        let gap = size * 1.65
+    // A longer replacement or a smaller canvas can push the note over the number.
+    if r.x < badge.x + badge.w && r.x + w > badge.x && r.y < badge.y + badge.h && r.y + h > badge.y {
+        let gap = radius + size / 2.0
         if x + gap + w <= image.x + image.w { r.x = x + gap }
         else if x - gap - w >= image.x { r.x = x - gap - w }
         else if y + gap + h <= image.y + image.h { r.y = y + gap }
@@ -75,15 +87,41 @@ pub fn measurement(image: Bounds, mark: Bounds, text_width: f64, vertical: bool)
 test "pin labels keep the anchor visible and follow a manual offset" {
     let image = Bounds { x: 45.0, y: 70.0, w: 400.0, h: 150.0 }
     let label = Label { x: 395.0, y: 144.0, dx: 0.0, dy: 0.0, text_w: 80.0, text_h: 17.0, size: 14.0, limit: 322.0, pin: true }
+    let pin = pin_bounds(image, label.x, label.y, label.dot)
+    assert pin.x + pin.w == 445.0 && pin.y + pin.h == 220.0
     let auto = place_label(image, label)
-    assert auto.x + auto.w < 440.0 && auto.y + auto.h <= 220.0
+    assert auto.x + auto.w < pin.x && auto.y + auto.h <= 220.0
     label.dx = -130.0
     label.dy = -50.0
     let moved = place_label(image, label)
-    assert moved.x + moved.w / 2.0 == 310.0 && moved.y + moved.h / 2.0 == 164.0
+    assert moved.x + moved.w / 2.0 == pin.x + pin.w / 2.0 + label.dx
+    assert moved.y + moved.h / 2.0 == pin.y + pin.h / 2.0 + label.dy
     label.pin = false
     let plain = place_label(image, label)
     assert plain.x + plain.w == 445.0 && plain.y + plain.h == 220.0
+}
+
+test "a small font and manual offset cannot hide a scaled pin number" {
+    let image = Bounds { x: 10.0, y: 20.0, w: 2200.0, h: 720.0 }
+    let label = Label { x: 150.0, y: 200.0, dx: 40.0, dy: 0.0, text_w: 32.0, text_h: 12.0, size: 10.0, limit: 230.0, pin: true }
+    let pin = pin_bounds(image, label.x, label.y, label.dot)
+    let note = place_label(image, label)
+    assert pin.w == 60.0 && note.x > pin.x + pin.w
+    label.dot = true
+    let dot = pin_bounds(image, label.x, label.y, label.dot)
+    assert dot.w == 24.0 && place_label(image, label).x > dot.x + dot.w
+}
+
+test "a pin note keeps its width for the first keystroke and shrinks on export" {
+    let image = Bounds { x: 16.0, y: 30.0, w: 360.0, h: 150.0 }
+    let label = Label { x: 345.0, y: 15.0, dx: 0.0, dy: 0.0, text_w: 80.0, text_h: 17.0, size: 14.0, limit: 322.0, pin: true, editing: true }
+    let empty = place_label(image, label)
+    label.text_w = 8.0
+    let typing = place_label(image, label)
+    assert empty.x == typing.x && empty.w == typing.w
+    assert typing.x >= image.x && typing.x + typing.w < image.x + label.x - 15.0
+    label.editing = false
+    assert place_label(image, label).w < typing.w
 }
 
 test "ruler badges flip at the edges and fit narrow images" {

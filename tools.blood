@@ -12,7 +12,7 @@ const TOOLS: [ToolSpec; 11] = [
     ToolSpec { tool: .Spacing, name: "Spacing", key: 's', icon: "ruler",
         hint: "S flips the ruler. Click to pin. Double-click for a target. Drag to measure." }
     ToolSpec { tool: .Pin, name: "Pin", key: 'p', icon: "pin",
-        hint: "Click to add a pin. Click it again to edit the label. Drag the pin or its label to move it." }
+        hint: "P switches new pins between numbers and dots. Click to pin. Type an optional note." }
     ToolSpec { tool: .Arrow, name: "Arrow", key: 'a', icon: "arrow.up.right",
         hint: "Drag from the tail to the arrowhead." }
     ToolSpec { tool: .Frame, name: "Box", key: 'b', icon: "rectangle",

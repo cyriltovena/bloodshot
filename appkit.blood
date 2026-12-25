@@ -133,6 +133,23 @@ test "native peers get their editor messages and geometry from the scene" {
     assert tools == 11 && copies == 1
 }
 
+test "P selects pins then toggles the new pin style like the toolbar" {
+    let m = Model { width: 780.0, height: 520.0, image_w: 1100, image_h: 300 }
+    let peers = elements()
+    assert route(mut m, 0, 'p').part == .SelectTool && m.tool == .Pin && !m.dot_pins
+    assert route(mut m, 0, 'p').part == .TogglePinStyle && m.dot_pins
+    let n = frame(m, mut peers)
+    for p in peers[0..n] {
+        if p.action.part == .TogglePinStyle {
+            assert !p.selected
+            assert route(mut m, p.id, 0).part == .TogglePinStyle
+        }
+    }
+    assert !m.dot_pins && m.tool == .Pin
+    m.writing = true
+    assert route(mut m, 0, 'p').part == .None && !m.dot_pins
+}
+
 test "settings expose the copy preference, three shortcut rows and all effects" {
     let m = Model { width: 460.0, height: 637.0, settings: true }
     let peers = elements()

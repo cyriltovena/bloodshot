@@ -365,9 +365,29 @@ static void drawMeasurement(NSString *text, NSRect image, NSRect region, BOOL ve
     fill(badge, 6 * scale, 0xff715d);
     centeredLabel(text, P(NSMidX(badge), NSMidY(badge)), mono(14 * scale), 0x210606);
 }
-static CGFloat pinRadius(NSRect image) {
-    return MIN(15 * bs_mark_scale(NSWidth(image)), MIN(NSWidth(image), NSHeight(image)) / 2);
+
+static NSString *const pinPlaceholder = @"Add a note…";
+
+@interface PinNoteView : NSTextView
+@end
+@implementation PinNoteView
+- (void)drawRect:(NSRect)dirty {
+    [super drawRect:dirty];
+    if (!self.string.length)
+        label(pinPlaceholder, 2, 0, self.font, 0xffc9d0);
 }
+// A freshly placed pin has keyboard focus. Keep the image copy shortcut
+// available unless the user has selected text to copy.
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    return item.action == @selector(copy:) || [super validateMenuItem:item];
+}
+- (void)copy:(id)sender {
+    if (self.selectedRange.length)
+        [super copy:sender];
+    else
+        [self.nextResponder tryToPerform:_cmd with:sender];
+}
+@end
 
 @interface Mark : NSObject <NSCopying>
 @property Tool tool;
@@ -375,7 +395,7 @@ static CGFloat pinRadius(NSRect image) {
 // A manual label offset is relative to the pin in source pixels. Zero uses automatic placement.
 @property NSPoint labelOffset;
 @property(copy) NSString *text;
-@property NSInteger number;
+@property NSInteger number; // Zero denotes an unnumbered dot.
 @property CGFloat target, textSize;
 @property NSTextAlignment alignment;
 - (NSRect)card:(NSRect)image scale:(CGFloat)z;
@@ -395,10 +415,9 @@ static CGFloat pinRadius(NSRect image) {
     mark.alignment = _alignment;
     return mark;
 }
-- (NSPoint)pinCenter:(NSRect)image scale:(CGFloat)z {
-    CGFloat radius = _text.length ? 0 : pinRadius(image);
-    return P(NSMinX(image) + MAX(radius, MIN(NSWidth(image) - radius, _a.x * z)),
-             NSMinY(image) + MAX(radius, MIN(NSHeight(image) - radius, _a.y * z)));
+- (NSRect)pinBounds:(NSRect)image scale:(CGFloat)z {
+    bloodshot_Bounds bounds = bloodRect(image);
+    return nativeRect(bs_pin(&bounds, _a.x * z, _a.y * z, _number == 0));
 }
 - (BOOL)vertical {
     return _a.x == _b.x;
@@ -413,10 +432,13 @@ static CGFloat pinRadius(NSRect image) {
     return [measure stringByAppendingString:units == 1 ? @" px" : @" pt"];
 }
 - (NSRect)card:(NSRect)image scale:(CGFloat)z {
+    return [self card:image scale:z editing:NO];
+}
+- (NSRect)card:(NSRect)image scale:(CGFloat)z editing:(BOOL)editing {
     CGFloat size = self.textSize * z;
     CGFloat inset = size / 2;
     CGFloat width = MIN(NSWidth(image), 23 * size);
-    NSString *content = _text.length ? _text : @"Type here";
+    NSString *content = _text.length ? _text : (_tool == Pin ? pinPlaceholder : @"Type here");
     if ([content hasSuffix:@"\n"])
         content = [content stringByAppendingString:@" "];
     NSSize text =
@@ -433,20 +455,26 @@ static CGFloat pinRadius(NSRect image) {
                              .text_h = text.height,
                              .size = size,
                              .limit = width,
-                             .pin = _tool == Pin};
+                             .pin = _tool == Pin,
+                             .editing = editing,
+                             .dot = _number == 0};
     return nativeRect(bs_label(&bounds, &label));
 }
-- (void)drawPinLeader:(NSRect)image scale:(CGFloat)z {
-    NSRect label = [self card:image scale:z];
-    NSPoint a = P(NSMinX(image) + _a.x * z, NSMinY(image) + _a.y * z);
-    NSPoint b = P(NSMidX(label), NSMidY(label));
-    CGFloat scale = self.textSize * z / 14;
-    line(a, b, 3.5 * scale, 0xfff0df);
-    line(a, b, 2 * scale, 0xd81735);
-    CGFloat radius = 5 * scale;
-    NSRect dot = R(a.x - radius, a.y - radius, 2 * radius, 2 * radius);
-    fill(dot, radius, 0xfff0df);
-    fill(NSInsetRect(dot, 1.5 * scale, 1.5 * scale), radius, 0xd81735);
+- (void)drawPin:(NSRect)image scale:(CGFloat)z note:(NSRect)note {
+    NSRect pin = [self pinBounds:image scale:z];
+    NSPoint center = P(NSMidX(pin), NSMidY(pin));
+    CGFloat radius = NSWidth(pin) / 2;
+    if (!NSIsEmptyRect(note)) {
+        NSPoint end = P(NSMidX(note), NSMidY(note));
+        CGFloat scale = self.textSize * z / 14;
+        line(center, end, 3.5 * scale, 0xfff0df);
+        line(center, end, 2 * scale, 0xd81735);
+    }
+    fill(pin, radius, 0xfff0df);
+    CGFloat inset = _number ? radius * 2 / 15 : radius / 4;
+    fill(NSInsetRect(pin, inset, inset), radius, 0xcc1020);
+    if (_number)
+        centeredLabel(@(_number).stringValue, center, mono(_number < 100 ? radius : radius * .73), 0xffffff);
 }
 - (void)draw:(NSRect)r scale:(CGFloat)z units:(int)units {
     NSPoint a = P(r.origin.x + z * _a.x, r.origin.y + z * _a.y),
@@ -466,22 +494,17 @@ static CGFloat pinRadius(NSRect image) {
             }
         }
         drawMeasurement([self dimension:units], r, between(a, b), v);
-    } else if (_tool == Pin && !_text.length) {
-        a = [self pinCenter:r scale:z];
-        CGFloat radius = pinRadius(r);
-        NSRect pin = R(a.x - radius, a.y - radius, 2 * radius, 2 * radius);
-        fill(pin, radius, 0xfff0df);
-        fill(NSInsetRect(pin, radius * 2 / 15, radius * 2 / 15), radius, 0xcc1020);
-        centeredLabel(@(_number).stringValue, a, mono(_number < 100 ? radius : radius * .73), 0xffffff);
     } else if (_tool == Arrow) {
         double dir = atan2(b.y - a.y, b.x - a.x);
         line(a, b, 4, red);
         for (int i = -1; i <= 1; i += 2)
             line(b, P(b.x - 17 * cos(dir + i * .52), b.y - 17 * sin(dir + i * .52)), 4, red);
     } else if (_tool == Text || _tool == Pin) {
+        NSRect card = _text.length ? [self card:r scale:z] : NSZeroRect;
         if (_tool == Pin)
-            [self drawPinLeader:r scale:z];
-        NSRect card = [self card:r scale:z];
+            [self drawPin:r scale:z note:card];
+        if (!_text.length)
+            return;
         CGFloat size = self.textSize * z;
         fill(card, size * .36, 0xb5082b);
         NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
@@ -610,8 +633,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSPasteboard *clipboard;
     BOOL exported;
     NSPoint start, offset;
-    BOOL moving, capturing, draggingLabel;
-    NSButton *units, *captureButton, *undoButton, *copyButton;
+    BOOL moving, capturing, draggingLabel, dotPins;
+    NSButton *units, *pinStyle, *captureButton, *undoButton, *copyButton;
     CaptureChoice *launchButtons[ShortcutCount];
     NSView *loginOffer;
     NSButton *settingsButton;
@@ -685,6 +708,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                              .displaced = box[6] || box[7],
                              .points = unit == 2,
                              .writing = writer != nil,
+                             .dot_pins = dotPins,
                              .offer_login = offerLogin,
                              .capturing = capturing,
                              .can_undo = self.window.undoManager.canUndo};
@@ -724,6 +748,9 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         break;
     case bloodshot_Part_Units:
         [self changeUnits:state.points ? 2 : 1];
+        break;
+    case bloodshot_Part_TogglePinStyle:
+        [self useDotPins:state.dot_pins];
         break;
     case bloodshot_Part_ResetMove:
         [self resetMove];
@@ -803,6 +830,11 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         break;
     case bloodshot_Part_Units:
         units = b;
+        break;
+    case bloodshot_Part_TogglePinStyle:
+        pinStyle = b;
+        [b setButtonType:NSButtonTypeSwitch];
+        b.refusesFirstResponder = YES;
         break;
     case bloodshot_Part_ResetMove:
         break;
@@ -934,6 +966,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                 b.accessibilitySelected = e->selected;
             } else if (b == units) {
                 b.title = uiText(e->text);
+            } else if (b == pinStyle) {
+                b.state = e->selected ? NSControlStateValueOn : NSControlStateValueOff;
             }
         } else if (view == dimensions) {
             dimensions.stringValue = uiText(e->text);
@@ -1243,6 +1277,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [self finishCard:YES];
     original = nil;
     tool = selection;
+    dotPins = NO;
     if (tool != Spacing && tool != Color)
         pixels = nil;
     axis = 0;
@@ -1251,6 +1286,11 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 
     [self.window makeFirstResponder:self];
     [self message:nil];
+}
+- (void)useDotPins:(BOOL)dots {
+    dotPins = dots;
+    [self message:dots ? @"New pins use dots. Press P to number new pins."
+                       : @"New pins use numbers. Press P for dots."];
 }
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
@@ -1314,7 +1354,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         if (!interactive || m != original)
             [m draw:r scale:r.size.width / box[0] units:unit];
     if (interactive && draft.tool == Pin)
-        [draft drawPinLeader:r scale:r.size.width / box[0]];
+        [draft drawPin:r scale:r.size.width / box[0] note:card.frame];
     if (interactive && pending.tool != Text)
         [pending draw:r scale:r.size.width / box[0] units:unit];
     [NSGraphicsContext restoreGraphicsState];
@@ -1380,7 +1420,10 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     CGFloat z = NSWidth(image) / box[0];
     draft.text = writer.string;
     CGFloat size = draft.textSize * z;
-    card.frame = [draft card:image scale:z];
+    BOOL emptyPin = draft.tool == Pin && !draft.text.length;
+    card.fillColor = rgb(emptyPin ? 0x3e101f : 0xb5082b);
+    card.borderWidth = emptyPin ? 1 : 0;
+    card.frame = [draft card:image scale:z editing:YES];
     if (writer.font.pointSize != size)
         writer.font = font(size);
     NSRect inner = NSInsetRect(card.contentView.bounds, size / 2, size / 4);
@@ -1415,15 +1458,18 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     card.borderWidth = 0;
     card.contentViewMargins = NSZeroSize;
     card.cornerRadius = 6;
-    card.fillColor = rgb(0xb5082b);
+    card.borderColor = rgb(0xff7185);
     [self addSubview:card];
-    writer = [[NSTextView alloc] initWithFrame:R(0, 0, 100, 24)];
+    writer = [(pin ? [PinNoteView alloc] : [NSTextView alloc]) initWithFrame:R(0, 0, 100, 24)];
+    writer.accessibilityLabel = pin ? @"Optional pin note" : @"Text";
+    if (mark.number)
+        writer.accessibilityLabel = [NSString stringWithFormat:@"Optional note for pin %ld", (long)mark.number];
     writer.richText = NO;
     writer.drawsBackground = NO;
     writer.textContainer.lineFragmentPadding = 0;
     writer.textColor = NSColor.whiteColor;
     writer.insertionPointColor = writer.textColor;
-    writer.string = mark.text ?: (pin ? @(mark.number).stringValue : @"");
+    writer.string = mark.text ?: @"";
     writer.alignment = draft.alignment;
     writer.delegate = self;
     [card.contentView addSubview:writer];
@@ -1431,8 +1477,12 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [self.window makeFirstResponder:writer];
     [writer
         setSelectedRange:pin ? NSMakeRange(0, writer.string.length) : NSMakeRange(writer.string.length, 0)];
-    [self message:pin ? @"Type a label or clear it to restore the number. Return applies. Escape cancels."
-                      : @"Shift-Return adds a line. Return applies. Escape cancels."];
+    if (pin)
+        [self message:mark.text.length
+                          ? @"Return saves the note. Clear the text to remove the note. Escape cancels."
+                          : @"Type a note and press Return. Escape keeps just the pin."];
+    else
+        [self message:@"Shift-Return adds a line. Return applies. Escape cancels."];
 }
 - (void)textDidChange:(NSNotification *)n {
     [self layoutCard];
@@ -1464,7 +1514,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     BOOL pin = draft.tool == Pin;
     NSString *trimmed =
         [draft.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (pin && (!trimmed.length || [trimmed isEqual:@(draft.number).stringValue])) {
+    if (pin && !trimmed.length) {
         draft.text = nil;
         draft.labelOffset = NSZeroPoint;
     }
@@ -1549,22 +1599,23 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         if (tool == Pin) {
             NSRect image = self.imageRect;
             CGFloat z = NSWidth(image) / box[0];
-            pending.number = 1;
+            pending.number = dotPins ? 0 : 1;
             for (Mark *m in marks.reverseObjectEnumerator) {
                 if (m.tool != Pin)
                     continue;
-                NSPoint center = [m pinCenter:image scale:z];
-                CGFloat radius = m.text.length ? MAX(8, m.textSize * z / 2) : pinRadius(image);
+                NSRect pin = [m pinBounds:image scale:z];
                 NSRect label = m.text.length ? [m card:image scale:z] : NSZeroRect;
                 draggingLabel = NSPointInRect(location, label);
-                if (draggingLabel || hypot(location.x - center.x, location.y - center.y) <= radius) {
+                NSRect hit = m.number ? pin : NSInsetRect(pin, -4, -4);
+                if (draggingLabel || NSPointInRect(location, hit)) {
                     original = m;
                     pending = m.copy;
                     if (draggingLabel)
-                        offset = P((NSMidX(label) - center.x) / z, (NSMidY(label) - center.y) / z);
+                        offset = P((NSMidX(label) - NSMidX(pin)) / z, (NSMidY(label) - NSMidY(pin)) / z);
                     break;
                 }
-                pending.number++;
+                if (!dotPins && m.number)
+                    pending.number++;
             }
             self.needsDisplay = YES;
         }
@@ -1715,7 +1766,9 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     }
     [self checkpoint];
     [marks addObject:m];
-    if (tool == Spacing) {
+    if (tool == Pin) {
+        [self editCard:m];
+    } else if (tool == Spacing) {
         target.stringValue = @"";
         [self message:[@"Pinned  " stringByAppendingString:[m dimension:unit]]];
     } else
@@ -1730,6 +1783,11 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 - (BOOL)toolShortcut:(unichar)key {
     bloodshot_Model state = self.sceneModel;
     bloodshot_Action action = bs_route(&state, 0, key);
+    if (action.part == bloodshot_Part_TogglePinStyle) {
+        if (!dragging)
+            [self useDotPins:state.dot_pins];
+        return YES;
+    }
     if (action.part == bloodshot_Part_FlipRuler) {
         if (!dragging) {
             [self probe:self.rulerPixel flip:YES];
@@ -1748,7 +1806,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     if (photo && !(e.modifierFlags &
                    (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))) {
         NSString *key = e.charactersIgnoringModifiers.lowercaseString;
-        if (e.isARepeat && tool == Spacing && [key isEqual:toolKey(Spacing)])
+        if (e.isARepeat && (tool == Spacing || tool == Pin) && [key isEqual:toolKey(tool)])
             return;
         if (key.length == 1 && [self toolShortcut:[key characterAtIndex:0]])
             return;
@@ -2046,14 +2104,22 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSPoint anchor = P(850, 150);
     [self dragFrom:anchor to:anchor];
     NSData *numbered = self.png;
-    [self dragFrom:anchor to:anchor];
-    NSCAssert(writer && [writer.string isEqual:@"2"] && writer.selectedRange.length == 1,
-              @"clicking the same pin should select its number");
+    NSCAssert(writer && !writer.string.length && self.window.firstResponder == writer &&
+                  marks.lastObject.number == 2,
+              @"a new pin must be ready for an optional note");
     [writer insertText:@"Round this" replacementRange:writer.selectedRange];
-    [self finishCard:YES];
-    NSCAssert(marks.count == 4 && [marks.lastObject.text isEqual:@"Round this"] &&
-                  ![self.png isEqual:numbered],
+    [self textView:writer doCommandBySelector:@selector(insertNewline:)];
+    NSData *noted = self.png;
+    NSCAssert(!writer && !card && marks.count == 4 && [marks.lastObject.text isEqual:@"Round this"] &&
+                  ![noted isEqual:numbered],
               @"pin label did not reach the image");
+    // Compare the numeral inside the ring, away from the line to the note.
+    NSBitmapImageRep *before = [NSBitmapImageRep imageRepWithData:numbered];
+    NSBitmapImageRep *after = [NSBitmapImageRep imageRepWithData:noted];
+    for (NSInteger y = anchor.y - 8; y < anchor.y + 8; y++)
+        for (NSInteger x = anchor.x - 8; x < anchor.x + 8; x++)
+            NSCAssert([[before colorAtX:x y:y] isEqual:[after colorAtX:x y:y]],
+                      @"adding a note must keep the original number visible");
 
     NSRect image = self.imageRect;
     CGFloat z = NSWidth(image) / box[0];
@@ -2077,7 +2143,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
               @"replacement changed the pin identity");
     [self dragFrom:anchor to:P(1098, 2)];
     label = [marks.lastObject card:image scale:z];
-    NSCAssert(NSContainsRect(image, label) && NSMaxX(label) < NSMaxX(image) - 5 &&
+    NSCAssert(NSContainsRect(image, label) && NSMaxX(label) < NSMinX([marks.lastObject pinBounds:image scale:z]) &&
                   [marks.lastObject.text isEqual:pin.text],
               @"edge pin must keep the label on the image");
     [self dragFrom:P(1098, 2) to:anchor];
@@ -2086,6 +2152,43 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [self finishCard:NO];
     NSCAssert([marks.lastObject.text isEqual:pin.text] && NSEqualPoints(marks.lastObject.a, anchor),
               @"cancel changed the pin");
+}
+- (void)smokePinStyle {
+    NSEvent *(^pressP)(BOOL) = ^(BOOL repeat) {
+        return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                location:NSZeroPoint
+                           modifierFlags:0
+                               timestamp:0
+                            windowNumber:self.window.windowNumber
+                                 context:nil
+                              characters:@"p"
+             charactersIgnoringModifiers:@"p"
+                               isARepeat:repeat
+                                 keyCode:kVK_ANSI_P];
+    };
+    [self choose:tools[Move]];
+    [self keyDown:pressP(NO)];
+    [self keyDown:pressP(YES)];
+    NSCAssert(tool == Pin && !dotPins && !pinStyle.hidden && pinStyle.state == NSControlStateValueOn,
+              @"P must start with numbers and ignore key repeat");
+    NSData *numbered = self.png;
+    [self keyDown:pressP(NO)];
+    NSCAssert(dotPins && pinStyle.state == NSControlStateValueOff && [self.png isEqual:numbered],
+              @"a second P must switch only future pins to dots");
+    [self dragFrom:P(310, 65) to:P(310, 65)];
+    [writer keyDown:pressP(NO)];
+    NSCAssert(dotPins && [writer.string isEqual:@"p"] && pinStyle.hidden, @"P in a note must type text");
+    [self textView:writer doCommandBySelector:@selector(insertNewline:)];
+    NSCAssert(marks.lastObject.number == 0 && [marks.lastObject.text isEqual:@"p"],
+              @"a note must not turn a dot into a numbered pin");
+    saveSnapshot(self.window, @"build/pin-styles.png");
+    NSData *withDot = self.png;
+    [pinStyle performClick:nil];
+    NSCAssert(!dotPins && pinStyle.state == NSControlStateValueOn && [self.png isEqual:withDot],
+              @"the toolbar must switch back to numbers without changing the image");
+    [self dragFrom:P(630, 210) to:P(630, 210)];
+    [self finishCard:YES];
+    NSCAssert(marks.lastObject.number == 3, @"a dot must not consume a number");
 }
 - (void)smoke {
     NSCAssert([captureArguments(FullScreen, @"x") containsObject:@"-m"] &&
@@ -2232,9 +2335,25 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [units performClick:nil];
     [self choose:tools[Pin]];
     [self dragFrom:P(492, 62) to:P(492, 62)];
-    NSCAssert(marks.count == 3 && marks.lastObject.number == 1 && !writer && !card &&
-                  self.window.firstResponder == self,
-              @"one click must add a numbered pin");
+    NSCAssert(marks.count == 3 && marks.lastObject.number == 1 && !marks.lastObject.text && writer &&
+                  !writer.string.length && self.window.firstResponder == writer &&
+                  NSContainsRect(self.imageRect, card.frame),
+              @"one click must open a blank note beside the pin");
+    saveSnapshot(self.window, @"build/pin.png");
+    NSData *pinOnly = self.png;
+    NSRect emptyNote = card.frame;
+    [writer insertText:@"S" replacementRange:writer.selectedRange];
+    NSCAssert([draft.text isEqual:@"S"] && NSEqualRects(emptyNote, card.frame),
+              @"the first letter must not move the note");
+    [self textView:writer doCommandBySelector:@selector(cancelOperation:)];
+    NSCAssert(!writer && !card && self.window.firstResponder == self && [pinOnly isEqual:self.png],
+              @"Escape must leave only the numbered pin");
+    [self dragFrom:P(492, 62) to:P(492, 62)];
+    NSCAssert(writer && !writer.string.length, @"an existing numbered pin should reopen with an empty note");
+    [writer insertText:@"  \n " replacementRange:writer.selectedRange];
+    [self textView:writer doCommandBySelector:@selector(insertNewline:)];
+    NSCAssert(!writer && marks.count == 3 && [pinOnly isEqual:self.png],
+              @"blank notes must not enter the PNG");
     [self smokePinLabel];
     [self choose:tools[Spacing]];
     NSData *image = self.png;
@@ -2263,7 +2382,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     writer.string = @"";
     [self finishCard:YES];
     NSCAssert(marks.lastObject.number == 2 && !marks.lastObject.text && self.hasUnsavedChanges,
-              @"clearing the label must restore the number");
+              @"clearing the note must leave the number");
+    [self smokePinStyle];
     [self choose:tools[Redact]];
     [self dragFrom:P(20, 150) to:P(320, 270)];
     NSCAssert(self.hasUnsavedChanges, @"the first edit after copy must be protected");
@@ -2321,10 +2441,11 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [self choose:tools[Pin]];
     [self dragFrom:P(800, 60) to:P(800, 60)];
     [self dragFrom:P(920, 60) to:P(920, 60)];
-    NSCAssert(marks.lastObject.number == 2 && !writer, @"pins must increment without text entry");
+    NSCAssert(marks.lastObject.number == 2 && writer && !marks[marks.count - 2].text,
+              @"the next click must dismiss an empty note and add the next number");
     NSUInteger count = marks.count;
     [self dragFrom:P(800, 60) to:P(750, 105)];
-    NSCAssert(marks.count == count && marks[count - 2].number == 1 &&
+    NSCAssert(!writer && marks.count == count && marks[count - 2].number == 1 &&
                   NSEqualPoints(marks[count - 2].a, P(750, 105)),
               @"drag must move the same pin");
     NSData *withPin = self.png;
@@ -2334,8 +2455,14 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [self.window.undoManager beginUndoGrouping];
     [self dragFrom:P(1, 1) to:P(1, 1)];
     [self.window.undoManager endUndoGrouping];
-    NSCAssert(marks.lastObject.number == 3 && [self.annotated colorAtX:10 y:16].redComponent > .6,
+    NSRect edgePin = [draft pinBounds:self.imageRect scale:NSWidth(self.imageRect) / box[0]];
+    NSCAssert(marks.lastObject.number == 3 && [self.annotated colorAtX:10 y:16].redComponent > .6 &&
+                  NSContainsRect(self.imageRect, card.frame) && !NSIntersectsRect(card.frame, edgePin),
               @"edge pin must stay inside the image");
+    NSRect edgeNote = card.frame;
+    [writer insertText:@"A" replacementRange:writer.selectedRange];
+    NSCAssert(NSEqualRects(edgeNote, card.frame), @"the first letter must not move an edge note");
+    [self finishCard:NO];
     [self undoEdit];
     NSCAssert([self.png isEqual:withPin], @"undo must remove only the last pin");
     [self.window.undoManager beginUndoGrouping];
@@ -2368,8 +2495,12 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSDictionary *arguments = [defaults volatileDomainForName:NSArgumentDomain];
     [defaults removeVolatileDomainForName:NSArgumentDomain];
     [defaults setVolatileDomain:@{closeOnCopyKey : @NO} forName:NSArgumentDomain];
-    [self copy:copy];
-    NSCAssert(closes == 0 && [[pb dataForType:NSPasteboardTypePNG] isEqual:withPin], @"keep-open copy");
+    [self dragFrom:P(920, 60) to:P(920, 60)];
+    NSCAssert(writer && [writer validateMenuItem:copy] && !writer.string.length,
+              @"pin copy must be available");
+    [writer copy:copy];
+    NSCAssert(!writer && closes == 0 && [[pb dataForType:NSPasteboardTypePNG] isEqual:withPin],
+              @"copying from a blank note must copy the numbered image");
     [defaults removeVolatileDomainForName:NSArgumentDomain];
     [defaults setVolatileDomain:@{closeOnCopyKey : @YES} forName:NSArgumentDomain];
     [self copyText:@"#F00000" success:@"Copied a color"];
