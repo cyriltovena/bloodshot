@@ -12,10 +12,11 @@ TEST_APP = build/test/Bloodshot.app/Contents
 TEST_BIN = $(TEST_APP)/MacOS/Bloodshot
 MIN_MACOS := $(shell plutil -extract LSMinimumSystemVersion raw Info.plist)
 NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md third-party/blood/UNICODE-LICENSE.txt
-SOURCES := $(wildcard *.blood) package.lock Info.plist Makefile
+BLOOD_SOURCES := $(filter-out package.blood,$(wildcard *.blood))
+SOURCES := $(BLOOD_SOURCES) package.blood package.lock Info.plist Makefile
 COMPILE = BLOOD_CPU=generic MACOSX_DEPLOYMENT_TARGET=$(MIN_MACOS) "$(BLOOD)" build
 
-.PHONY: all test run install release
+.PHONY: all check test run install release
 all: $(BIN)
 
 build/packages: package.blood package.lock Makefile
@@ -64,6 +65,10 @@ $(TEST_BIN): $(BIN) build/$(LIB) $(wildcard tests/*.m tests/*.h)
 		-framework AppKit -framework QuartzCore -framework Metal -framework MetalKit -framework Vision \
 		-framework Carbon -framework UniformTypeIdentifiers -framework ServiceManagement -o $@
 	codesign --force --timestamp=none --sign - build/test/Bloodshot.app
+
+check: build/packages
+	"$(BLOOD)" check $(BLOOD_SOURCES)
+	"$(BLOOD)" lint $(BLOOD_SOURCES)
 
 test: all $(TEST_BIN)
 	"$(BLOOD)" test

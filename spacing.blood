@@ -137,7 +137,7 @@ pub fn probe(mut s: Session, p: Point, flip: bool, target: f64) -> Probe {
     result
 }
 
-fn scan_row(mut result: Probe, doc: Document, row: [u8]) {
+priv fn scan_row(mut result: Probe, doc: Document, row: [u8]) {
     probe_row(mut result, doc, row.len(), |i: u64| -> u8 { row[i] })
 }
 
@@ -159,7 +159,7 @@ fn probe_row(mut result: Probe, doc: Document, length: u64, byte: (u64) -> u8) {
     }
 }
 
-fn scan_column(mut result: Probe, doc: Document, column: [u8], stride: i64) {
+priv fn scan_column(mut result: Probe, doc: Document, column: [u8], stride: i64) {
     probe_column(mut result, doc, column.len(), stride, |i: u64| -> u8 { column[i] })
 }
 

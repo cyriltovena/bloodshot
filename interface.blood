@@ -252,7 +252,7 @@ fn apply(mut model: Model, action: Action) {
     }
 }
 
-fn on(mut s: State, move action: Action, move cmds: ui.Cmds<Action>) -> ui.Cmds<Action> {
+priv fn on(mut s: State, move action: Action, move cmds: ui.Cmds<Action>) -> ui.Cmds<Action> {
     s.action = action
     apply(mut s.model, action)
     move cmds

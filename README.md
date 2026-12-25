@@ -163,6 +163,8 @@ open ~/Applications/Bloodshot.app
 
 For later updates, quit Bloodshot and run `make install`. The Makefile reuses the installed development identity.
 
+`make check` checks and lints all Bloodshot sources. Blood 0.0.23 [documents a limitation in the external `objc` package](https://github.com/anomalyco/blood/tree/f3fc22cb0beab5bef698feaf274a7d472deb61af/pkg/objc#readme). Bare `blood check` also checks seven unused helpers in that package and rejects their raw memory access.
+
 `make test` runs the Blood tests, a clipboard round trip in the production executable and a separate AppKit test bundle. It checks layout, tool actions, ruler direction, pins, markup, redaction, undo, text recognition, PNG export and both copy preferences. On a Metal device it checks the pointer trail, image mask and fade.
 
 See the [local benchmark guide](bench/README.md) to compare CPU time, memory, GPU time and app size across builds.
