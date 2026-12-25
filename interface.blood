@@ -10,6 +10,7 @@ pub struct Model {
     displaced: bool = false, points: bool = false, writing: bool = false
     offer_login: bool = false, capturing: bool = false, can_undo: bool = false
     settings: bool = false
+    dot_pins: bool = false
 }
 
 @repr(u32) @derive(Copy, Eq)
@@ -17,7 +18,7 @@ pub enum Part {
     None, Caption, Rule
     WelcomeTitle, CaptureChoice, Open, Paste, Settings, LoginOffer, LoginIcon, EnableLogin, Dismiss
     SidebarTitle, SelectTool, FlipRuler, Capture, CaptureMenu, OpenIcon, PasteIcon, Undo, Preview, Save
-    Target, Units, ResetMove, Alignment, Backdrop, Canvas, Hint, Copy
+    Target, Units, ResetMove, Alignment, TogglePinStyle, Backdrop, Canvas, Hint, Copy
     Login, LoginItems, LoginHint, CloseOnCopy, ScreenHint, Reveal, Access
     Modifiers, Letter, Warning, Animations, Effect, Speed, PreviewEye, MotionHint, PreviewMotion
 }
@@ -144,8 +145,14 @@ fn sidebar(m: Model, mut v: ui.View<Action>) {
             let action = Action { part: .SelectTool, tool: t.tool }
             v.button_box(t.name, t.name, .Fixed(110.0), .Fixed(31.0), style, action)
             v.describe(if selected { ui.SELECTED } else { 0 }, t.hint)
-            let shortcut = if selected && t.tool == .Spacing { Action { part: .FlipRuler } } else { action }
-            v.key(.Char { ch: t.key.to_u32() }, ui.Mods {}, shortcut)
+            if !m.writing {
+                let shortcut = match t.tool {
+                    .Spacing if selected => Action { part: .FlipRuler }
+                    .Pin if selected => Action { part: .TogglePinStyle }
+                    _ => action
+                }
+                v.key(.Char { ch: t.key.to_u32() }, ui.Mods {}, shortcut)
+            }
             v.spacer("gap-${t.name}", .Fill, .Fixed(1.0))
         }
     }
@@ -176,6 +183,9 @@ fn toolbar(m: Model, mut v: ui.View<Action>) {
                 ui.StyleId.none(), Action { part: .Units })
         } else if m.tool == .Text || m.writing {
             surface(mut v, "alignment", .Alignment, .Fixed(116.0), .Fixed(28.0))
+        } else if m.tool == .Pin {
+            v.button_box("pinStyle", "Number pins", .Fixed(116.0), .Fixed(28.0), ui.StyleId.none(), Action { part: .TogglePinStyle })
+            v.describe(if m.dot_pins { 0 } else { ui.SELECTED }, "Press P to switch between numbers and dots for new pins.")
         } else if m.tool == .Move {
             v.button_box("reset", "Reset Move", .Fixed(116.0), .Fixed(28.0), ui.StyleId.none(), Action { part: .ResetMove })
         }
@@ -226,6 +236,7 @@ fn on(mut s: State, move action: Action, move cmds: ui.Cmds<Action>) -> ui.Cmds<
     match action.part {
         .SelectTool => { s.model.tool = action.tool }
         .Units => { s.model.points = !s.model.points }
+        .TogglePinStyle => { s.model.dot_pins = !s.model.dot_pins }
         _ => ()
     }
     move cmds
