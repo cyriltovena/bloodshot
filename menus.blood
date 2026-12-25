@@ -1,0 +1,128 @@
+namespace bloodshot
+
+// AppKit retains the menu tree. A missing target routes a command through
+// the first responder, so Copy and Undo also work inside the text editor.
+@repr(transparent) @derive(Copy) pub struct Menu { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct MenuItem { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Receiver { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Selector { priv raw: u64 }
+
+extern service Menus {
+    fn selector(name: std.ffi.CStr) -> Selector = "sel_registerName"
+    @objc_class("NSMenu") fn menus() -> NativeClass
+    @objc_class("NSMenuItem") fn items() -> NativeClass
+    @objc("alloc") fn alloc(cls: NativeClass) -> Menu
+    @objc("initWithTitle:") fn init(move menu: Menu, title: NativeString) -> Menu
+    @objc("release") fn release(move menu: Menu)
+    @objc("addItemWithTitle:action:keyEquivalent:")
+    fn add(menu: Menu, title: NativeString, action: Option<Selector>, key: NativeString) -> MenuItem
+    @objc("addItem:") fn append(menu: Menu, item: MenuItem)
+    @objc("separatorItem") fn separator(cls: NativeClass) -> MenuItem
+    @objc("setTarget:") fn target(item: MenuItem, target: Receiver)
+    @objc("setState:") fn state(item: MenuItem, value: i64)
+    @objc("setSubmenu:") fn attach(item: MenuItem, menu: Menu)
+    @objc("setTag:") fn tag(item: MenuItem, tag: i64)
+    @objc("setImage:") fn image(item: MenuItem, image: Image)
+    @objc("itemAtIndex:") fn at(menu: Menu, index: i64) -> MenuItem
+    @objc("setTitle:") fn title(item: MenuItem, title: NativeString)
+    @objc("setKeyEquivalent:") fn key(item: MenuItem, key: NativeString)
+    @objc("setKeyEquivalentModifierMask:") fn modifiers(item: MenuItem, mask: u64)
+}
+
+@repr(C) @derive(Copy)
+pub struct MenuRoots {
+    main: Menu, tray: Menu, capture: Menu
+    app: Receiver, owner: Receiver, editor: Receiver
+}
+
+@repr(C) @derive(Copy)
+pub struct MenuLinks { file: Menu, windows: Menu, login: MenuItem, animations: MenuItem }
+
+priv fn submenu(parent: Menu, name: str) -> Menu needs { Menus, Graphics } {
+    let title = native_label(name)
+    let menu = Menus.init(Menus.alloc(Menus.menus()), title)
+    defer Menus.release(move menu)
+    let item = Menus.add(parent, title, .None, native_label(""))
+    Menus.attach(item, menu)
+    menu
+}
+
+priv fn separator(menu: Menu) needs { Menus } {
+    Menus.append(menu, Menus.separator(Menus.items()))
+}
+
+priv fn command(menu: Menu, title: str, action: std.ffi.CStr, key: str) -> MenuItem needs { Menus, Graphics } {
+    Menus.add(menu, native_label(title), .Some(Menus.selector(action)), native_label(key))
+}
+
+priv fn item(menu: Menu, title: str, target: Receiver, action: std.ffi.CStr, key: str) -> MenuItem needs { Menus, Graphics } {
+    let entry = command(menu, title, action, key)
+    Menus.target(entry, target)
+    entry
+}
+
+priv fn build_menus(root: MenuRoots) -> MenuLinks needs { Menus, Graphics } {
+    let app = submenu(root.main, "Bloodshot")
+    let _ = item(app, "About Bloodshot", root.app, c"orderFrontStandardAboutPanel:", "")
+    let _ = item(app, "Check for Updates…", root.owner, c"checkForUpdates:", "")
+    let _ = item(app, "Settings…", root.owner, c"showSettings", ",")
+    separator(app)
+    let _ = item(app, "Hide Bloodshot", root.app, c"hide:", "h")
+    let _ = item(app, "Quit Bloodshot", root.app, c"terminate:", "q")
+
+    let file = submenu(root.main, "File")
+    for menu in [root.tray, file, root.capture] {
+        for i in 0..MODES.len() {
+            let mode = MODES[i]
+            let capture = item(menu, mode.title, root.editor, c"capture:", "")
+            Menus.tag(capture, i.to_i64())
+            Menus.image(capture, Graphics.symbol(Graphics.images(), native_label(mode.icon), native_label(mode.title)))
+        }
+    }
+    separator(file)
+    let _ = item(file, "Open…", root.editor, c"openFile", "o")
+    let _ = item(file, "Save PNG…", root.editor, c"save", "s")
+    let _ = item(file, "Preview Image", root.editor, c"preview", "p")
+    let _ = command(file, "Close", c"performClose:", "w")
+
+    let edit = submenu(root.main, "Edit")
+    let _ = command(edit, "Undo", c"undo:", "z")
+    let _ = command(edit, "Redo", c"redo:", "Z")
+    separator(edit)
+    let _ = command(edit, "Cut", c"cut:", "x")
+    let _ = command(edit, "Copy", c"copy:", "c")
+    let _ = command(edit, "Paste", c"paste:", "v")
+    let _ = command(edit, "Select All", c"selectAll:", "a")
+
+    let tools = submenu(root.main, "Tools")
+    for i in 0..TOOLS.len() {
+        let t = TOOLS[i]
+        let entry = item(tools, t.name, root.editor, c"choose:", std.text.from_utf8_lossy([t.key]))
+        Menus.modifiers(entry, 0)
+        Menus.tag(entry, i.to_i64())
+    }
+    separator(tools)
+    let _ = item(tools, "Reset Move", root.editor, c"resetMove", "r")
+
+    let windows = submenu(root.main, "Window")
+    let _ = command(windows, "Minimize", c"performMiniaturize:", "m")
+    let _ = item(windows, "Show Editor", root.editor, c"show", "1")
+
+    separator(root.tray)
+    let _ = item(root.tray, "Show Editor", root.editor, c"show", "")
+    let _ = item(root.tray, "Open Image…", root.editor, c"openFile", "")
+    let _ = item(root.tray, "Paste Image", root.editor, c"pasteImage", "")
+    let _ = item(root.tray, "Copy Image", root.editor, c"copyImage", "")
+    separator(root.tray)
+    let login = item(root.tray, "Open at Login", root.owner, c"toggleLogin:", "")
+    let animations = item(root.tray, "Animations", root.owner, c"changeMotion:", "")
+    let _ = item(root.tray, "Settings…", root.owner, c"showSettings", "")
+    let _ = item(root.tray, "Check for Updates…", root.owner, c"checkForUpdates:", "")
+    let _ = item(root.tray, "Quit Bloodshot", root.app, c"terminate:", "")
+    MenuLinks { file, windows, login, animations }
+}
+
+@export("bs_menus")
+pub fn menus(root: MenuRoots) -> MenuLinks {
+    provide { Menus, Graphics } { build_menus(root) }
+}

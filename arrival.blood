@@ -1,0 +1,160 @@
+namespace bloodshot
+
+// A capture can fly into the editor, tint its display, or do both. The
+// overlay cannot take focus or receive clicks and exists only for the flight.
+@repr(C) @derive(Copy)
+pub struct ShotEffects { flight: bool, screen: bool, scale: f64 }
+
+@derive(Copy)
+struct Flight { source: Bounds, target: Bounds }
+
+extern service Panels {
+    @objc("initWithContentRect:styleMask:backing:defer:")
+    fn init(v: NativeView, move r: Bounds, style: u64, backing: u64, delayed: bool) -> NativeWindow
+    @objc("setOpaque:") fn opaque(window: NativeWindow, value: bool)
+    @objc("setHasShadow:") fn shadow(window: NativeWindow, value: bool)
+    @objc("setIgnoresMouseEvents:") fn ignore(window: NativeWindow, value: bool)
+    @objc("setLevel:") fn level(window: NativeWindow, level: i64)
+    @objc("setAnimationBehavior:") fn animation(window: NativeWindow, behavior: i64)
+    @objc("setCollectionBehavior:") fn behavior(window: NativeWindow, flags: u64)
+    @objc("setAlphaValue:") fn alpha(window: NativeWindow, value: f64)
+    @objc("orderOut:") fn hide(window: NativeWindow, sender: u64)
+    @objc("orderFrontRegardless") fn front(window: NativeWindow)
+    @objc("clearColor") fn clear(cls: NativeClass) -> Color
+    fn level_for_key(key: i32) -> i32 = "CGWindowLevelForKey"
+}
+
+extern service Flights {
+    @c_symbol("bs_flight_progress") fn tick() -> std.ffi.CFn<fn(Animator, Selector, f32) -> ()>
+    @c_symbol("bs_flight_present") fn present() -> std.ffi.CFn<fn(Animator, Selector) -> ()>
+    @c_symbol("bs_flight_cancel") fn cancel() -> std.ffi.CFn<fn(Animator, Selector) -> ()>
+    @objc_class("CAGradientLayer") fn gradients() -> NativeClass
+    @objc("setType:") fn kind(layer: Layer, name: NativeString)
+    @objc("setContents:") fn contents(layer: Layer, image: Option<Raster>)
+    @objc("insertSublayer:atIndex:") fn insert(layer: Layer, child: Layer, index: u32)
+}
+
+@export("bs_register_flight")
+pub fn register_flight() {
+    provide { Cocoa, Flights } {
+        let cls = subclass(c"NSAnimation", c"BSShotArrival")
+        add_slot<Flight>(cls, c"_flight")
+        override_method(cls, c"setCurrentProgress:", Flights.tick())
+        implement(cls, c"present", Flights.present(), c"v@:")
+        implement(cls, c"cancel", Flights.cancel(), c"v@:")
+        Cocoa.register(cls)
+    }
+}
+
+fn new_window(name: std.ffi.CStr, frame: Bounds, style: u64) -> NativeWindow needs { Cocoa, Panels, Windows } {
+    let win = Panels.init(Cocoa.alloc(Cocoa.lookup(name)), frame, style, 2, false)
+    Windows.dispose(win, false)
+    let _ = Cocoa.autorelease(win.raw)
+    win
+}
+
+fn flight_overlay(frame: Bounds) -> NativeWindow needs { Cocoa, Windows, Panels, Graphics } {
+    let overlay = new_window(c"NSPanel", frame, 1u64 << 7) // non-activating, borderless
+    Panels.opaque(overlay, false)
+    Windows.paint(overlay, Panels.clear(Graphics.colors()))
+    Panels.shadow(overlay, false)
+    Panels.ignore(overlay, true)
+    Windows.hides(overlay, false)
+    Panels.level(overlay, Panels.level_for_key(9).to_i64())
+    Panels.animation(overlay, 2)
+    // Transient, ignores window cycle, follows the active Space, including full screen.
+    Panels.behavior(overlay, 0x14a)
+    overlay
+}
+
+fn local_bounds(area: Bounds, screen: Bounds) -> Bounds {
+    rect(area.x - screen.x, area.y - screen.y, area.w, area.h)
+}
+
+@export("bs_new_flight")
+pub fn new_flight(window: Option<NativeWindow>, screen: Display, image: Raster, source: Bounds, target: Bounds, effects: ShotEffects) -> Option<Animator> {
+    if !effects.flight && !effects.screen { return .None }
+    provide { Cocoa, Animations, Screens, Windows, Panels, Graphics, Layers, Responders, Flights, std.Unsafe } {
+        let editor = if effects.flight && window is .Some(win) { win.raw } else { 0 }
+        let anim = new_animation(c"BSShotArrival", 0.52 * effects.scale, editor)
+        let frame = Screens.bounds(screen)
+        slot<Flight>(anim.raw, c"_flight").write(Flight {
+            source: local_bounds(source, frame), target: local_bounds(target, frame)
+        })
+        let overlay = flight_overlay(frame)
+        keep_object(anim.raw, c"bsOverlay", overlay.raw)
+        let view = Responders.content(overlay)
+        Layers.backing(view, true)
+        let root = Layers.root(view)
+        if effects.screen {
+            let gradient = Layers.shape(Flights.gradients())
+            Layers.frame(gradient, Layers.bounds(root))
+            Flights.kind(gradient, native_label("radial"))
+            let edge = Layers.shape(Layers.shapes())
+            wash(gradient, edge)
+            Layers.append(root, gradient)
+            Layers.append(root, edge)
+            keep_object(anim.raw, c"bsWash", gradient.raw)
+            keep_object(anim.raw, c"bsEdge", edge.raw)
+        }
+        if effects.flight {
+            let layer = Layers.shape(Animations.layers())
+            Flights.contents(layer, .Some(image))
+            tile(layer)
+            Flights.insert(root, layer, if effects.screen { 1 } else { 0 })
+            keep_object(anim.raw, c"bsTile", layer.raw)
+        }
+        .Some(anim)
+    }
+}
+
+priv fn flight_layer(anim: Animator, name: std.ffi.CStr) -> Option<Layer> needs { Cocoa } {
+    let raw = held_object(anim.raw, name)
+    if raw == 0 { .None } else { .Some(Layer { raw }) }
+}
+
+priv fn finish_flight(anim: Animator) needs { Cocoa, Animations, Panels, Flights } {
+    if Animations.owner(anim) is .Some(editor) { Panels.alpha(NativeWindow { raw: editor.raw }, 1.0) }
+    let raw = held_object(anim.raw, c"bsOverlay")
+    if raw == 0 { return }
+    Panels.hide(NativeWindow { raw }, 0)
+    if flight_layer(anim, c"bsTile") is .Some(t) { Flights.contents(t, .None) }
+    keep_object(anim.raw, c"bsOverlay", 0)
+    keep_object(anim.raw, c"bsTile", 0)
+    keep_object(anim.raw, c"bsWash", 0)
+    keep_object(anim.raw, c"bsEdge", 0)
+}
+
+@c_fn("bs_flight_progress")
+pub fn flight_progress(anim: Animator, cmd: Selector, phase: f32) {
+    provide { Cocoa, Animations, Panels, Flights, std.Unsafe } {
+        Animations.advance(anim, Cocoa.lookup(c"BSShotArrival"), phase)
+        if held_object(anim.raw, c"bsOverlay") == 0 { return }
+        if phase >= 1.0 { finish_flight(anim); return }
+        let path = slot<Flight>(anim.raw, c"_flight").read()
+        without_actions()
+        defer Animations.commit(Animations.transactions())
+        let alpha = transition(flight_layer(anim, c"bsWash"), flight_layer(anim, c"bsEdge"),
+            flight_layer(anim, c"bsTile"), path.source, path.target, phase.to_f64())
+        if Animations.owner(anim) is .Some(editor) { Panels.alpha(NativeWindow { raw: editor.raw }, alpha) }
+    }
+}
+
+@c_fn("bs_flight_present")
+pub fn flight_present(anim: Animator, cmd: Selector) {
+    provide { Cocoa, Animations, Panels } {
+        let raw = held_object(anim.raw, c"bsOverlay")
+        if raw == 0 { return }
+        Animations.set(anim, 0.0)
+        Panels.front(NativeWindow { raw })
+        Animations.start(anim)
+    }
+}
+
+@c_fn("bs_flight_cancel")
+pub fn flight_cancel(anim: Animator, cmd: Selector) {
+    provide { Cocoa, Animations, Panels, Flights } {
+        if Animations.running(anim) { Animations.stop(anim) }
+        finish_flight(anim)
+    }
+}

@@ -1,0 +1,100 @@
+namespace bloodshot
+
+// Only an immutable CGImage goes to the worker. Compare both the document
+// token and pasteboard change count back on the main queue before writing.
+@derive(Copy)
+struct RecognitionTask { raster: Raster, token: u64, change: i64 }
+
+extern service Vision {
+    @objc_class("VNRecognizeTextRequest") fn request() -> NativeClass
+    @objc_class("VNImageRequestHandler") fn handlers() -> NativeClass
+    @objc("setRecognitionLevel:") fn level(request: Receiver, level: i64)
+    @objc("initWithCGImage:options:") fn init(obj: NativeView, raster: Raster, options: Dictionary) -> Receiver
+    @objc("performRequests:error:") fn perform(handler: Receiver, requests: Receiver, error: u64) -> bool
+    @objc("results") fn results(request: Receiver) -> Option<Receiver>
+    @objc("objectAtIndex:") fn observation(results: Receiver, index: u64) -> Receiver
+    @objc("topCandidates:") fn top(observation: Receiver, count: u64) -> Receiver
+    @objc("string") fn text(candidate: Receiver) -> NativeString
+    @objc("addObject:") fn add(lines: Receiver, text: NativeString)
+    @objc("componentsJoinedByString:") fn join(lines: Receiver, separator: NativeString) -> NativeString
+    @objc("changeCount") fn change(board: Pasteboard) -> i64
+    fn retain(image: Raster) -> Raster = "CGImageRetain"
+    fn release(image: Raster) = "CGImageRelease"
+    @c_symbol("bs_recognition_work") fn work() -> std.ffi.CFn<fn(Receiver) -> ()>
+    @c_symbol("bs_recognition_done") fn done() -> std.ffi.CFn<fn(Receiver) -> ()>
+}
+
+@export("bs_recognized_text")
+pub fn recognized_text(raster: Raster) -> Option<NativeString> {
+    provide { Cocoa, Vision, Bitmaps, Graphics, Workspace, Guide } {
+        let request = Cocoa.create(Vision.request())
+        defer Cocoa.release(request.raw)
+        Vision.level(request, 1) // VNRequestTextRecognitionLevelFast
+        let handler = Vision.init(Cocoa.alloc(Vision.handlers()), raster, Bitmaps.empty(Bitmaps.dictionaries()))
+        defer Cocoa.release(handler.raw)
+        if !Vision.perform(handler, Workspace.list(Graphics.arrays(), request), 0) { return .None }
+        let .Some(results) = Vision.results(request) else { return .None }
+        let lines = Cocoa.create(Cocoa.lookup(c"NSMutableArray"))
+        defer Cocoa.release(lines.raw)
+        for i in 0..Workspace.count(results) {
+            let observation = Vision.observation(results, i)
+            if Guide.first(Vision.top(observation, 1)) is .Some(best) { Vision.add(lines, Vision.text(best)) }
+        }
+        .Some(Vision.join(lines, native_label("\n")))
+    }
+}
+
+@export("bs_recognize")
+pub fn recognize(view: NativeView, image: Image) {
+    provide { Cocoa, Jobs, Vision, Samples, Graphics, std.Unsafe } {
+        let .Some(board) = clipboard(view) else { return }
+        let .Some(source) = Samples.image(image, 0, 0, 0) else { return }
+        let s = session(view).read()
+        s.recognition = s.recognition.wrapping_add(1)
+        session(view).write(s)
+        let job = Cocoa.create(Cocoa.lookup(c"BSRecognitionTask"))
+        defer Cocoa.release(job.raw)
+        keep_object(job.raw, c"bsEditor", view.raw)
+        let task = RecognitionTask { raster: Vision.retain(source), token: s.recognition, change: Vision.change(board) }
+        slot<RecognitionTask>(job.raw, c"_task").write(task)
+        editor_message(view, .Some(native_label("Reading text locally…")))
+        schedule(job.raw, Vision.work(), false)
+    }
+}
+
+@c_fn("bs_recognition_work")
+pub fn recognition_work(job: Receiver) {
+    provide { Cocoa, Jobs, Vision, std.Unsafe } {
+        let pool = Jobs.pool()
+        defer Jobs.drain(pool)
+        defer Cocoa.release(job.raw)
+        let source = slot<RecognitionTask>(job.raw, c"_task").read().raster
+        let text = recognized_text(source)
+        Vision.release(source)
+        if text is .Some(value) { keep_object(job.raw, c"bsText", value.raw) }
+        schedule(job.raw, Vision.done(), true)
+    }
+}
+
+@c_fn("bs_recognition_done")
+pub fn recognition_done(job: Receiver) {
+    provide { Cocoa, Vision, Graphics, std.Unsafe } {
+        defer Cocoa.release(job.raw)
+        let task = slot<RecognitionTask>(job.raw, c"_task").read()
+        let view = NativeView { raw: held_object(job.raw, c"bsEditor") }
+        let .Some(board) = clipboard(view) else { return }
+        let raw = held_object(job.raw, c"bsText")
+        let text = if raw == 0 { native_label("") } else { NativeString { raw } }
+        let result = Readback {
+            token: task.token, clipboard_changed: task.change != Vision.change(board), found: Graphics.length(text) > 0
+        }
+        let s = session(view).read()
+        if !can_export(s) { return }
+        match readback(s, result) {
+            .Ignore => return
+            .Changed => editor_message(view, .Some(native_label("Clipboard changed. Select the text again.")))
+            .Empty => editor_message(view, .Some(native_label("No text found.")))
+            .Copy => transfer_text(view, text, native_label("Copied recognized text."))
+        }
+    }
+}

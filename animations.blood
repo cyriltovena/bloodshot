@@ -1,0 +1,140 @@
+namespace bloodshot
+
+// NSAnimation drives progress on the main run loop. Its weak delegate is
+// the view or window to update. An interrupted animation never owns either.
+@repr(transparent) @derive(Copy)
+pub struct Animator { priv raw: u64 }
+
+extern service Animations {
+    @objc_class("NSWorkspace") fn workspaces() -> NativeClass
+    @objc("sharedWorkspace") fn shared(cls: NativeClass) -> Receiver
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduced(workspace: Receiver) -> bool
+    @objc("initWithDuration:animationCurve:") fn init(obj: NativeView, duration: f64, curve: u64) -> Animator
+    @objc("setAnimationBlockingMode:") fn blocking(anim: Animator, mode: u64)
+    @objc("setFrameRate:") fn rate(anim: Animator, rate: f32)
+    @objc("setDelegate:") fn delegate(anim: Animator, view: u64)
+    @objc("delegate") fn owner(anim: Animator) -> Option<Receiver>
+    @objc("startAnimation") fn start(anim: Animator)
+    @objc("stopAnimation") fn stop(anim: Animator)
+    @objc("isAnimating") fn running(anim: Animator) -> bool
+    @objc("currentProgress") fn progress(anim: Animator) -> f32
+    @objc("setCurrentProgress:") fn set(anim: Animator, phase: f32)
+    @objc_super("setCurrentProgress:") fn advance(anim: Animator, cls: NativeClass, phase: f32)
+    @objc_class("CATransaction") fn transactions() -> NativeClass
+    @objc("begin") fn begin(cls: NativeClass)
+    @objc("setDisableActions:") fn disable(cls: NativeClass, value: bool)
+    @objc("commit") fn commit(cls: NativeClass)
+    @objc_class("CALayer") fn layers() -> NativeClass
+    @c_symbol("bs_eye_progress") fn tick() -> std.ffi.CFn<fn(Animator, Selector, f32) -> ()>
+    @c_symbol("bs_eye_action") fn action() -> std.ffi.CFn<fn(NativeView, Selector) -> ()>
+    @c_symbol("bs_eye_enter") fn enter() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_eye_draw") fn draw() -> std.ffi.CFn<fn(NativeView, Selector, move Bounds) -> ()>
+}
+
+@export("bs_playback")
+pub fn current_motion() -> Motion {
+    provide { Animations } {
+        playback(Animations.reduced(Animations.shared(Animations.workspaces())))
+    }
+}
+
+fn new_animation(name: std.ffi.CStr, duration: f64, delegate: u64) -> Animator needs { Animations, Cocoa } {
+    let a = Animations.init(Cocoa.alloc(Cocoa.lookup(name)), duration, 3) // NSAnimationLinear
+    let _ = Cocoa.autorelease(a.raw)
+    Animations.blocking(a, 1)
+    Animations.rate(a, 60.0)
+    if delegate != 0 { Animations.delegate(a, delegate) }
+    a
+}
+
+@export("bs_register_animation")
+pub fn register_animation() {
+    provide { Cocoa, Animations } {
+        let motion = subclass(c"NSAnimation", c"BSEyeMotion")
+        override_method(motion, c"setCurrentProgress:", Animations.tick())
+        Cocoa.register(motion)
+        let eye = subclass(c"NSView", c"BSEyeView")
+        implement(eye, c"play", Animations.action(), c"v@:")
+        implement(eye, c"stop", Animations.action(), c"v@:")
+        override_method(eye, c"mouseEntered:", Animations.enter())
+        override_method(eye, c"drawRect:", Animations.draw())
+        Cocoa.register(eye)
+    }
+}
+
+@export("bs_eye")
+pub fn new_eye() -> NativeView {
+    provide { Cocoa, Layers, Buttons } { make_eye() }
+}
+
+fn make_eye() -> NativeView needs { Cocoa, Layers, Buttons } {
+    let v = new_view(c"BSEyeView", Bounds {})
+    Layers.backing(v, true)
+    let _ = add_tracking(v, 0x221)
+    v
+}
+
+@c_fn("bs_eye_progress")
+pub fn eye_progress(anim: Animator, cmd: Selector, phase: f32) {
+    provide { Cocoa, Animations, Buttons } {
+        Animations.advance(anim, Cocoa.lookup(c"BSEyeMotion"), phase)
+        if Animations.owner(anim) is .Some(view) { Buttons.invalidate(NativeView { raw: view.raw }, true) }
+    }
+}
+
+@c_fn("bs_eye_enter")
+pub fn eye_enter(view: NativeView, cmd: Selector, event: Receiver) {
+    eye_action(view, cmd)
+}
+
+@c_fn("bs_eye_action")
+pub fn eye_action(view: NativeView, cmd: Selector) {
+    provide { Cocoa, Animations, Buttons } {
+        let old = Animator { raw: held_object(view.raw, c"bsEyeMotion") }
+        if cmd.raw == Cocoa.sel(c"stop").raw {
+            if old.raw != 0 { Animations.stop(old) }
+            keep_object(view.raw, c"bsEyeMotion", 0)
+            Buttons.invalidate(view, true)
+            return
+        }
+        let effect = current_motion()
+        if !effect.eye || (old.raw != 0 && Animations.running(old)) { return }
+        let anim = new_animation(c"BSEyeMotion", 1.55 * effect.scale, view.raw)
+        keep_object(view.raw, c"bsEyeMotion", anim.raw)
+        Animations.start(anim)
+    }
+}
+
+@c_fn("bs_eye_draw")
+pub fn eye_draw(view: NativeView, cmd: Selector, move dirty: Bounds) {
+    provide { Cocoa, Animations, TextKit } {
+        let a = Animator { raw: held_object(view.raw, c"bsEyeMotion") }
+        let phase = if a.raw != 0 && Animations.running(a) { Animations.progress(a).to_f64() } else { 1.0 }
+        draw_icon(TextKit.bounds(view), false, phase)
+    }
+}
+
+fn without_actions() needs { Animations } {
+    Animations.begin(Animations.transactions())
+    Animations.disable(Animations.transactions(), true)
+}
+
+@export("bs_play_pulse")
+pub fn play_pulse(view: NativeView, area: Bounds, previous: Option<Layer>) -> Option<Layer> {
+    let effect = current_motion()
+    if !effect.pulse { return previous }
+    provide { Animations, Layers } {
+        without_actions()
+        defer Animations.commit(Animations.transactions())
+        let layer = match previous {
+            .Some(l) => l
+            .None => {
+                let l = Layers.shape(Animations.layers())
+                Layers.append(Layers.root(view), l)
+                l
+            }
+        }
+        pulse(layer, area, effect.scale)
+        .Some(layer)
+    }
+}

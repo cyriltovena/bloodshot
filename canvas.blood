@@ -1,0 +1,274 @@
+namespace bloodshot
+
+// AppKit retains the NSString for each immutable mark throughout the draw.
+// The editor supplies the live text view's frame for the pin under edit.
+@repr(C)
+pub struct Annotation {
+    shape: Shape
+    text: NativeString
+    alignment: i64
+    editing: bool
+    card: Bounds
+}
+
+// AppKit retains the immutable marks in its undo snapshots. Read them
+// directly during a synchronous draw instead of copying every mark first.
+@repr(transparent) @derive(Copy) pub struct MarkList { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct NativeMark { priv raw: u64 }
+
+extern service Marks {
+    @objc("count") fn count(items: MarkList) -> u64
+    @objc("objectAtIndex:") fn at(items: MarkList, index: u64) -> NativeMark
+    @objc("annotation") fn annotation(mark: NativeMark) -> Annotation
+}
+
+struct VisibleMarks {
+    saved: MarkList
+    original: Option<NativeMark> = .None, draft: Option<NativeMark> = .None, pending: Option<NativeMark> = .None
+    card: Bounds = Bounds {}
+}
+
+@export("bs_card")
+pub fn note_frame(mark: Shape, image: Bounds, zoom: f64, text: NativeString, editing: bool) -> Card {
+    provide { Graphics } { measure_card(mark, image, zoom, text, editing) }
+}
+
+fn measure_card(mark: Shape, image: Bounds, zoom: f64, text: NativeString, editing: bool) -> Card needs { Graphics } {
+    let empty = Graphics.length(text) == 0
+    let content = if empty { native_label(if mark.tool == .Pin { NOTE_PLACEHOLDER } else { "Type here" }) } else { text }
+    let type = text_metrics(mark, image, zoom)
+    let size = note_size(content, type.size, type.width)
+    card_layout(mark, image, zoom, MeasuredText { width: size.x, height: size.y, editing, empty })
+}
+
+priv fn decimal(value: f64) -> str needs { Graphics } {
+    let buf = [0u8; 32]
+    let n = Graphics.decimal(mut buf, c"%g", value)
+    assert n > 0 && n.to_u64() < buf.len()
+    std.text.from_utf8_lossy(buf[0..n.to_u64()])
+}
+
+fn dimension(mark: Shape, points: bool) -> str needs { Graphics } {
+    let units = gap_unit(points)
+    let value = decimal(std.f64.hypot(mark.a.x - mark.b.x, mark.a.y - mark.b.y) / units)
+    if mark.target > 0.0 {
+        value.push(" → ")
+        value.push(decimal(mark.target / units))
+    }
+    value.push(if points { " pt" } else { " px" })
+    value
+}
+
+@export("bs_dimension")
+pub fn gap_label(mark: Shape, points: bool) -> NativeString {
+    provide { Graphics } { native_label(dimension(mark, points)) }
+}
+
+priv fn draw_measurement(text: str, image: Bounds, area: Bounds, vertical: bool) needs { Graphics } {
+    let title = native_label(text)
+    let ink = rgb(0x210606)
+    let width = Graphics.size(title, mono_style(14.0, ink)).x
+    let badge = measurement(image, area, width, vertical)
+    let scale = badge.h / 26.0
+    fill(rounded(badge, 6.0 * scale), rgb(0xff715d))
+    centered_text(title, center(badge), mono_style(14.0 * scale, ink))
+}
+
+fn annotation_bounds(item: Annotation, image: Bounds, zoom: f64) -> Bounds needs { Graphics } {
+    if item.editing { return item.card }
+    if (item.shape.tool != .Pin && item.shape.tool != .Text) || Graphics.length(item.text) == 0 { return Bounds {} }
+    measure_card(item.shape, image, zoom, item.text, false).bounds
+}
+
+priv fn draw_annotation(item: Annotation, image: Bounds, zoom: f64, points: bool) needs { Graphics } {
+    let card = annotation_bounds(item, image, zoom)
+    let drawing = paint(item.shape, image, zoom, card, item.editing)
+    for i in 0..drawing.count {
+        let op = drawing.items[i]
+        let r = op.bounds
+        match op.kind {
+            .Line => {
+                let path = path_at(pt(r.x, r.y))
+                Graphics.cap(path, 1) // NSLineCapStyleRound
+                Graphics.line(path, op.to)
+                stroke(path, op.size, rgb(op.color))
+            }
+            .Fill => fill(rounded(r, op.size), rgb(op.color))
+            .Frame => frame_rect(r, op.size, op.color)
+            .Highlight => {
+                Graphics.ink(Graphics.alpha(rgb(op.color), op.size))
+                Graphics.highlight(r, 2)
+            }
+            .Number => centered_text(native_label("${item.shape.number}"), center(r), mono_style(op.size, rgb(op.color)))
+            .Measure => draw_measurement(dimension(item.shape, points), image, r, item.shape.a.x == item.shape.b.x)
+            // Use the same line fragment origin and font leading as BSNoteSize.
+            .Note => Graphics.note(item.text, r, 3, paragraph_style(op.size, item.alignment))
+        }
+    }
+}
+
+priv fn draw_move(plan: MoveOverlay, photo: Image) needs { Graphics } {
+    let src = plan.source
+    // Hatch the vacated site. Do not invent pixels behind a moved control.
+    Graphics.save(Graphics.contexts())
+    Graphics.clip_rect(src)
+    fill(rounded(src, 0.0), rgb(0x382023))
+    Graphics.pen(rgb(0x66323a))
+    let x = src.x - src.h
+    while x < src.x + src.w {
+        Graphics.segment(Graphics.paths(), pt(x, src.y + src.h), pt(x + src.h, src.y))
+        x += 9.0
+    }
+    Graphics.restore(Graphics.contexts())
+    let outline = Graphics.box(Graphics.paths(), src)
+    let dash = 4.0 * plan.scale
+    Graphics.dash(outline, [dash, dash], 2, 0.0)
+    stroke(outline, 1.5 * plan.scale, rgb(0xffb3a5))
+
+    Graphics.save(Graphics.contexts())
+    Graphics.clip_rect(plan.target)
+    Graphics.image(photo, plan.photo, Bounds {}, 1, 1.0, true, 0)
+    Graphics.restore(Graphics.contexts())
+}
+
+priv fn draw_capture(doc: Document, photo: Image, image: Bounds, mode: Canvas, marks: VisibleMarks) needs { Graphics, Marks } {
+    Graphics.image(photo, image, Bounds {}, 2, 1.0, true, 0)
+    let plan = overlay(doc, image, mode)
+    if plan.visible {
+        if plan.translated { draw_move(plan, photo) }
+        frame_rect(plan.target, 2.0 * plan.scale, 0xff6d55)
+        if plan.translated { draw_measurement(offset_label(doc), image, plan.target, false) }
+    }
+    Graphics.save(Graphics.contexts())
+    Graphics.clip_rect(image)
+    let zoom = image.w / doc.width.to_f64()
+    for i in 0..Marks.count(marks.saved) {
+        let mark = Marks.at(marks.saved, i)
+        if marks.original is .Some(old) && old.raw == mark.raw { continue }
+        draw_annotation(Marks.annotation(mark), image, zoom, mode.points)
+    }
+    if marks.draft is .Some(draft) {
+        let note = Marks.annotation(draft)
+        if note.shape.tool == .Pin {
+            note.editing = true
+            note.card = marks.card
+            draw_annotation(note, image, zoom, mode.points)
+        }
+    }
+    if marks.pending is .Some(pending) {
+        let item = Marks.annotation(pending)
+        if item.shape.tool != .Text { draw_annotation(item, image, zoom, mode.points) }
+    }
+    Graphics.restore(Graphics.contexts())
+    if plan.handles {
+        for corner in plan.corners { fill(rounded(corner, 0.0), rgb(0xffc7ad)) }
+        if plan.hint { draw_measurement("Drag to move", image, plan.target, false) }
+    }
+}
+
+@export("bs_canvas")
+pub fn draw_canvas(s: Session, photo: Image, image: Bounds, saved: MarkList, original: Option<NativeMark>,
+                   draft: Option<NativeMark>, pending: Option<NativeMark>, card: Bounds) -> bool {
+    let marks = VisibleMarks { saved, original, draft, pending, card }
+    provide { Graphics, Marks } {
+        let mode = Canvas { points: s.points, tool: s.tool, interactive: true, proposal: !show_original(s) }
+        draw_capture(live_document(s), photo, image, mode, marks)
+        true
+    }
+}
+
+// Publish the bitmap only when every draw succeeds. A failed export must
+// never expose an incomplete surface, especially during redaction.
+@export("bs_render_sheet")
+pub fn render_sheet(s: Session, photo: Image, comparison: bool, marks: MarkList) -> Option<Bitmap> {
+    if !can_export(s) { return .None }
+    let plan = sheet(s.doc, comparison)
+    provide { Graphics, Marks } {
+        Graphics.save(Graphics.contexts())
+        defer Graphics.restore(Graphics.contexts())
+        let .Some(image) = surface_bitmap(plan.width, plan.height) else { return .None }
+        if plan.count == 2 {
+            fill(rounded(rect(0.0, 0.0, plan.width.to_f64(), plan.height.to_f64()), 0.0), rgb(0x202024))
+        }
+        for i in 0..plan.count {
+            let panel = plan.panels[i]
+            if plan.count == 2 {
+                let title = native_label(if panel.proposal { "Proposed" } else { "Original" })
+                Graphics.label(title, panel.label, medium_style(15.0, rgb(0xffffff)))
+            }
+            draw_capture(s.doc, photo, panel.image, Canvas { proposal: panel.proposal, points: s.points },
+                         VisibleMarks { saved: marks })
+        }
+        .Some(image)
+    }
+}
+
+// Source pixels have integral edges. Reject the entire edit before drawing
+// anything if a crop is out of bounds or a cover would miss the source.
+priv fn inside_image(doc: Document, area: Bounds) -> bool {
+    area.x >= 0.0 && area.y >= 0.0 && area.w > 0.0 && area.h > 0.0 &&
+        area.x + area.w <= doc.width.to_f64() && area.y + area.h <= doc.height.to_f64() &&
+        area.x == std.f64.round(area.x) && area.y == std.f64.round(area.y) &&
+        area.w == std.f64.round(area.w) && area.h == std.f64.round(area.h)
+}
+
+priv fn valid_region(doc: Document, edit: Commit) -> bool {
+    match edit.edit {
+        .Cover => edit.area.x == 0.0 && edit.area.y == 0.0 && edit.area.w == doc.width.to_f64() &&
+                  edit.area.h == doc.height.to_f64() && inside_image(doc, edit.mask)
+        .Crop | .Recognize => inside_image(doc, edit.area)
+        _ => false
+    }
+}
+
+@export("bs_render_region")
+pub fn render_region(doc: Document, photo: Image, edit: Commit, marks: MarkList) -> Option<Bitmap> {
+    if !valid_region(doc, edit) { return .None }
+    provide { Graphics, Marks } {
+        Graphics.save(Graphics.contexts())
+        defer Graphics.restore(Graphics.contexts())
+        let .Some(image) = surface_bitmap(edit.area.w.to_i64(), edit.area.h.to_i64()) else { return .None }
+        let dest = rect(-edit.area.x, -edit.area.y, doc.width.to_f64(), doc.height.to_f64())
+        Graphics.image(photo, dest, Bounds {}, 1, 1.0, true, 0)
+        match edit.edit {
+            .Crop => for i in 0..Marks.count(marks) {
+                let item = Marks.annotation(Marks.at(marks, i))
+                if item.shape.tool != .Pin && item.shape.tool != .Spacing {
+                    draw_annotation(item, dest, 1.0, false)
+                }
+            }
+            .Cover => fill(rounded(edit.mask, 0.0), rgb(0))
+            _ => {}
+        }
+        .Some(image)
+    }
+}
+
+test "gap captions use the same precision in points and pixels" {
+    let mark = Shape { a: pt(40.0, 20.0), b: pt(40.0, 41.0), target: 33.25 }
+    provide { Graphics } {
+        assert dimension(mark, false) == "21 → 33.25 px"
+        assert dimension(mark, true) == "10.5 → 16.625 pt"
+        mark.target = 0.0
+        assert dimension(mark, true) == "10.5 pt"
+    }
+}
+
+test "an incomplete or misplaced cover never exports source pixels" {
+    let doc = Document { width: 400, height: 240 }
+    let edit = Commit { edit: .Cover, area: extent(doc), mask: rect(379.0, 100.0, 21.0, 140.0) }
+    assert valid_region(doc, edit)
+    edit.mask.w = 22.0
+    assert !valid_region(doc, edit)
+    edit.mask.w = 0.0
+    assert !valid_region(doc, edit)
+    edit.mask = rect(1.5, 1.0, 5.0, 5.0)
+    assert !valid_region(doc, edit)
+    edit.mask = rect(1.0, 1.0, 5.0, 5.0)
+    edit.area.w = 399.0
+    assert !valid_region(doc, edit)
+    edit.edit = .Crop
+    assert valid_region(doc, edit)
+    edit.area.y = -1.0
+    assert !valid_region(doc, edit)
+}

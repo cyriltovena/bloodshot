@@ -1,0 +1,157 @@
+namespace bloodshot
+
+// AppKit owns text input, selection, and input methods. Keep a separate copy
+// until commit so a cancelled edit cannot mutate a pin in the undo stack.
+extern service Cards {
+    @objc("contentView") fn content(box: NativeView) -> NativeView
+    @objc("setDelegate:") fn delegate(writer: NativeView, owner: Option<NativeView>)
+    @objc("setSelectedRange:") fn select(writer: NativeView, move range: CharacterRange)
+    @objc("selectSegmentWithTag:") fn choose(v: NativeView, tag: i64) -> bool
+    @objc("tagForSegment:") fn tag(v: NativeView, index: i64) -> i64
+    @objc("insertText:replacementRange:") fn insert(writer: NativeView, value: NativeString, move range: CharacterRange)
+    @objc("setFieldEditor:") fn field(writer: NativeView, flag: bool)
+    @objc("abortEditing") fn abort(field: NativeView) -> bool
+    @objc("currentEditor") fn editor(field: NativeView) -> Option<NativeView>
+    @objc("doubleValue") fn value(field: NativeView) -> f64
+}
+
+const SHIFT_FLAG: u64 = 0x20000
+
+@export("bs_layout_card")
+pub fn layout_card(view: NativeView) {
+    provide { Cocoa, Responders, Buttons, Marks, History, std.Unsafe } {
+        let .Some(writer) = component(view, c"bsWriter") else { return }
+        let .Some(draft) = active_mark(view, c"bsDraft") else { return }
+        History.rename(draft, .Some(Responders.text(writer)))
+        let image = scene_layout(view).canvas
+        layout_note(control(view, c"bsCard"), writer, Marks.annotation(draft), image, image.w / session(view).read().doc.width.to_f64())
+        Buttons.invalidate(view, true)
+    }
+}
+
+@c_fn("bs_align_text")
+pub fn align_text(view: NativeView, cmd: Selector, sender: NativeView) {
+    provide { Cocoa, Workspace, Responders, Cards, Controls, History } {
+        let .Some(writer) = component(view, c"bsWriter") else { return }
+        let .Some(draft) = active_mark(view, c"bsDraft") else { return }
+        let alignment = Cards.tag(sender, Controls.segment(sender))
+        History.align(draft, alignment)
+        Controls.align(writer, alignment)
+        let _ = Workspace.focus(Responders.window(view), writer)
+    }
+}
+
+@export("bs_edit_card")
+pub fn edit_card(view: NativeView, mark: NativeMark) {
+    provide { Cocoa, Workspace, Responders, Cards, Controls, History, Marks, Graphics } {
+        let marks = saved_marks(view)
+        let existing = History.index(marks, mark) < Marks.count(marks)
+        keep_object(view.raw, c"bsOriginal", if existing { mark.raw } else { 0 })
+        let draft = clone_mark(view, c"bsDraft", mark)
+        let alignment = control(view, c"bsTextAlignment")
+        if existing { let _ = Cards.choose(alignment, History.alignment(mark)) }
+        History.align(draft, Cards.tag(alignment, Controls.segment(alignment)))
+        let card = new_view(c"NSBox", Bounds {})
+        Controls.box_type(card, 4)
+        Controls.add(view, card)
+        keep_object(view.raw, c"bsCard", card.raw)
+        let name = if History.shape(mark).tool == .Pin { c"BSPinNoteView" } else { c"NSTextView" }
+        let writer = new_view(name, Bounds { w: 100.0, h: 24.0 })
+        keep_object(view.raw, c"bsWriter", writer.raw)
+        let note = open_note(card, writer, Marks.annotation(draft))
+        Cards.delegate(writer, .Some(view))
+        Controls.add(Cards.content(card), writer)
+        layout_card(view)
+        let _ = Workspace.focus(Responders.window(view), writer)
+        let n = Graphics.length(Responders.text(writer))
+        Cards.select(writer, if note.select_all { CharacterRange { location: 0, length: n } }
+            else { CharacterRange { location: n, length: 0 } })
+        editor_message(view, .Some(element_text(note.hint)))
+    }
+}
+
+@export("bs_finish_card")
+pub fn finish_card(view: NativeView, apply: bool) {
+    provide { Cocoa, Workspace, Responders, Cards, History, Marks, Graphics } {
+        let .Some(writer) = component(view, c"bsWriter") else { return }
+        let .Some(draft) = active_mark(view, c"bsDraft") else { return }
+        let original = active_mark(view, c"bsOriginal")
+        History.rename(draft, .Some(Responders.text(writer)))
+        Cards.delegate(writer, .None)
+        if Workspace.focused(Responders.window(view)) == writer.raw { focus_editor(view) }
+        Workspace.remove(control(view, c"bsCard"))
+        keep_object(view.raw, c"bsCard", 0)
+        keep_object(view.raw, c"bsWriter", 0)
+        let item = Marks.annotation(draft)
+        let shape = item.shape
+        let input = NoteInput {
+            text: item.text, alignment: item.alignment, apply
+            before: native_label(""), previous_alignment: 0
+        }
+        if original is .Some(mark) {
+            let previous = Marks.annotation(mark)
+            input.before = previous.text
+            input.previous_alignment = previous.alignment
+        }
+        let edit = commit_note(mut shape, input)
+        if edit != .Discard {
+            if edit == .Clear {
+                History.rename(draft, .None)
+                History.reshape(draft, shape)
+            }
+            checkpoint(view)
+            save_mark(saved_marks(view), original, draft)
+        }
+        keep_object(view.raw, c"bsDraft", 0)
+        keep_object(view.raw, c"bsOriginal", 0)
+        editor_message(view, .None)
+    }
+}
+
+@c_fn("bs_text_changed")
+pub fn text_changed(view: NativeView, cmd: Selector, notification: u64) { layout_card(view) }
+
+@c_fn("bs_text_ended")
+pub fn text_ended(view: NativeView, cmd: Selector, notification: u64) { finish_card(view, true) }
+
+@c_fn("bs_text_command")
+pub fn text_command(view: NativeView, cmd: Selector, writer: NativeView, action: Selector) -> bool {
+    provide { Cocoa, Application, Responders, Graphics, Cards } {
+        let newline = action.raw == Cocoa.sel(c"insertNewline:").raw
+        if newline && Application.event(application()) is .Some(event) && (Responders.flags(event) & SHIFT_FLAG) != 0 {
+            Cards.insert(writer, native_label("\n"), Responders.selection(writer))
+            return true
+        }
+        if !newline && action.raw != Cocoa.sel(c"cancelOperation:").raw { return false }
+        finish_card(view, newline)
+        true
+    }
+}
+
+@export("bs_field_editor")
+pub fn field_editor(view: NativeView, client: u64) -> Option<NativeView> {
+    provide { Cocoa, Cards } {
+        if client == 0 || held_object(view.raw, c"bsTarget") != client { return .None }
+        if component(view, c"bsGapEditor") is .Some(existing) { return .Some(existing) }
+        let writer = new_view(c"BSGapFieldEditor", Bounds {})
+        Cards.field(writer, true)
+        keep_object(view.raw, c"bsGapEditor", writer.raw)
+        .Some(writer)
+    }
+}
+
+@export("bs_history")
+pub fn edit_history(view: NativeView, redo: bool) {
+    provide { Cocoa, Responders, History, Workspace } {
+        if redo {
+            if held_object(view.raw, c"bsWriter") != 0 { return }
+        } else {
+            finish_card(view, true)
+            focus_editor(view)
+        }
+        if Workspace.undo_manager(view) is .Some(manager) {
+            if redo { History.redo(manager) } else { History.undo(manager) }
+        }
+        update_scene(view)
+    }
+}

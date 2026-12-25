@@ -1,0 +1,158 @@
+namespace bloodshot
+
+// A panel is built once. Its content view owns these controls until the
+// panel closes. Keep each action beside its view for subsequent OS updates.
+@repr(C) @derive(Copy)
+pub struct PanelControl { action: Action, view: NativeView }
+
+@repr(C) @derive(Copy)
+pub struct PanelControls { items: [PanelControl; 64], count: u64 }
+
+@export("bs_panel")
+pub fn build_panel(model: Model, owner: Receiver, parent: NativeView, custom: NativeView) -> PanelControls {
+    assert model.screen == .Settings || model.screen == .Guide
+    let nodes = scene_buffer()
+    let count = frame(model, mut nodes)
+    assert count > 0 && count <= nodes.len()
+    let unused = PanelControl { action: Action {}, view: parent }
+    let panel = PanelControls { items: [unused; 64], count }
+    provide { Controls, Graphics, Menus, Preferences } {
+        for i in 0..count {
+            let view = if model.screen == .Guide { guide_view(owner, custom, nodes[i]) }
+                else { preference(owner, custom, nodes[i]) }
+            panel_place(parent, view, nodes[i].bounds, model.height.to_f64())
+            panel.items[i] = PanelControl { action: nodes[i].action, view }
+        }
+    }
+    panel
+}
+
+@export("bs_panel_control")
+pub fn panel_control(panel: PanelControls, part: Part, index: u32) -> Option<NativeView> {
+    for entry in panel.items[0..panel.count] {
+        if entry.action.part == part && entry.action.index == index { return .Some(entry.view) }
+    }
+    .None
+}
+
+@export("bs_panel_login")
+pub fn panel_login(panel: PanelControls, state: Login, view: LoginView) {
+    provide { Controls, Graphics } {
+        for entry in panel.items[0..panel.count] {
+            match entry.action.part {
+                .Login => {
+                    Controls.state(entry.view, if state == .Enabled { 1 } else { 0 })
+                    Controls.hide(entry.view, state == .Review)
+                }
+                .LoginItems => Controls.hide(entry.view, state != .Review)
+                .LoginHint => Controls.value(entry.view, element_text(view.hint))
+                _ => {}
+            }
+        }
+    }
+}
+
+@export("bs_panel_access")
+pub fn panel_access(panel: PanelControls, info: AccessInfo) {
+    provide { Controls, Graphics } {
+        let colors = Graphics.colors()
+        for entry in panel.items[0..panel.count] {
+            let v = entry.view
+            match entry.action.part {
+                .Reveal => Controls.hide(v, info.allowed)
+                .ScreenHint => {
+                    Controls.ink(v, if info.allowed { Graphics.green(colors) } else { Graphics.secondary(colors) })
+                    Controls.value(v, element_text(info.hint))
+                }
+                .Access => Controls.title(v, element_text(info.action))
+                _ => {}
+            }
+        }
+    }
+}
+
+@export("bs_guide_status")
+pub fn guide_status(panel: PanelControls, info: AccessInfo, checked: NativeString) {
+    provide { Controls, Graphics, Menus } {
+        let colors = Graphics.colors()
+        for entry in panel.items[0..panel.count] {
+            let v = entry.view
+            match entry.action.part {
+                .GuideStatus => {
+                    Controls.ink(v, if info.allowed { Graphics.green(colors) } else { Graphics.orange(colors) })
+                    Controls.value(v, element_text(info.status))
+                }
+                .GuideIntro => Controls.value(v, element_text(info.instruction))
+                .GuideDetail => Controls.value(v, element_text(info.detail))
+                .GuideChecked => Controls.value(v, checked)
+                .Access => {
+                    Controls.title(v, native_label(if info.allowed { "Done" } else { "Open System Settings…" }))
+                    if info.allowed { Controls.action(v, Menus.selector(c"performClose:")) }
+                    else { Controls.action(v, Menus.selector(c"openPrivacySettings")) }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+@export("bs_panel_motion")
+pub fn panel_motion(panel: PanelControls, effect: Motion) {
+    provide { Controls, Graphics, EditorViews } {
+        for entry in panel.items[0..panel.count] {
+            let v = entry.view
+            match entry.action.part {
+                .Animations => Controls.state(v, if effect.enabled { 1 } else { 0 })
+                .Effect => {
+                    Controls.state(v, if effect.selected[entry.action.index.to_u64()] { 1 } else { 0 })
+                    Controls.enable(v, effect.enabled)
+                }
+                .Speed => {
+                    EditorViews.select(v, effect.speed)
+                    Controls.enable(v, effect.adjustable)
+                }
+                .PreviewMotion => Controls.enable(v, effect.preview)
+                .MotionHint => Controls.value(v, element_text(effect.hint))
+                _ => {}
+            }
+        }
+    }
+}
+
+@export("bs_panel_shortcuts")
+pub fn panel_shortcuts(panel: PanelControls, combos: [Combo], labels: ShortcutLabels) {
+    provide { Controls, Graphics } {
+        for entry in panel.items[0..panel.count] {
+            let i = entry.action.index.to_u64()
+            match entry.action.part {
+                .Letter => Controls.choose(entry.view, combos[i].key)
+                .Modifiers => Controls.choose(entry.view, combos[i].modifiers)
+                .Warning => Controls.value(entry.view, element_text(labels.warning))
+                _ => {}
+            }
+        }
+    }
+}
+
+@export("bs_selected_combo")
+pub fn selected_combo(panel: PanelControls, mode: u32) -> Combo {
+    let .Some(key) = panel_control(panel, .Letter, mode) else { return Combo { key: -1, modifiers: -1 } }
+    let .Some(mods) = panel_control(panel, .Modifiers, mode) else { return Combo { key: -1, modifiers: -1 } }
+    provide { Controls } { Combo { key: Controls.chosen(key), modifiers: Controls.chosen(mods) } }
+}
+
+@export("bs_change_motion")
+pub fn change_motion(panel: PanelControls, sender: NativeView) {
+    provide { Controls } {
+        for entry in panel.items[0..panel.count] {
+            if entry.view.raw != sender.raw { continue }
+            let value = match entry.action.part {
+                .Speed => Controls.segment(sender)
+                .Effect | .Animations => Controls.checked(sender)
+                _ => return
+            }
+            change_setting(entry.action.part, entry.action.index.to_u64(), value)
+            return
+        }
+    }
+}

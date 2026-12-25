@@ -1,0 +1,231 @@
+namespace bloodshot
+
+extern service Documents {
+    @objc("prepareEditor") fn prepare(app: Receiver)
+    @objc("makeKeyAndOrderFront:") fn show(window: NativeWindow, sender: u64)
+    @objc("styleMask") fn style(window: NativeWindow) -> u64
+    @objc("setFrame:display:") fn place(window: NativeWindow, move frame: Bounds, display: bool)
+    @objc("layoutSubtreeIfNeeded") fn layout(view: NativeView)
+    @objc("convertRect:toView:") fn convert(view: NativeView, move r: Bounds, other: u64) -> Bounds
+    @objc("convertRectToScreen:") fn screen(window: NativeWindow, move r: Bounds) -> Bounds
+    @objc("initWithCGImage:size:") fn image(obj: NativeView, raster: Raster, move size: Point) -> Image
+    @objc("runModal") fn run(dialog: Receiver) -> i64
+    @objc("object") fn sender(note: Receiver) -> u64
+    @objc("play") fn play(eye: NativeView)
+    @objc("cancel") fn cancel(arrival: Animator)
+    @objc("present") fn present(arrival: Animator)
+    @objc("removeAnimationForKey:") fn remove(pulse: Layer, key: NativeString)
+    @objc("frame") fn frame(pulse: Layer) -> Bounds
+    @objc_super("layout") fn layout_parent(view: NativeView, cls: NativeClass)
+}
+
+const FULL_SCREEN_STYLE: u64 = 16384
+
+fn activate_editor() needs { Application } {
+    let app = application()
+    if Application.policy(app) != 0 { let _ = Application.change(app, 0) }
+    Application.activate(app, true)
+}
+
+fn prepare_editor() needs { Application, Documents } {
+    if Application.delegate(application()) is .Some(delegate) { Documents.prepare(delegate) }
+}
+
+@export("bs_show_editor")
+pub fn show_editor(view: NativeView) {
+    provide { Application, Documents, Cocoa, Responders } {
+        prepare_editor()
+        activate_editor()
+        Documents.show(Responders.window(view), 0)
+        if photo(view) is .None { Documents.play(control(view, c"bsWelcomeEye")) }
+    }
+}
+
+fn detach_flow(view: NativeView) needs { Cocoa, Workspace } {
+    if component(view, c"bsFlow") is .Some(flow) {
+        Workspace.remove(flow)
+        keep_object(view.raw, c"bsFlow", 0)
+    }
+}
+
+@export("bs_configure_flow")
+pub fn configure_flow(view: NativeView, enabled: bool) {
+    provide { Cocoa, Workspace, std.Unsafe } {
+        slot<bool>(view.raw, c"_flowEnabled").write(enabled)
+        detach_flow(view)
+    }
+}
+
+fn cancel_arrival(view: NativeView) needs { Cocoa, Documents } {
+    let raw = held_object(view.raw, c"bsArrival")
+    if raw != 0 {
+        Documents.cancel(Animator { raw })
+        keep_object(view.raw, c"bsArrival", 0)
+    }
+}
+
+fn editor_pulse(view: NativeView) -> Option<Layer> needs { Cocoa } {
+    let raw = held_object(view.raw, c"bsPulse")
+    if raw == 0 { .None } else { .Some(Layer { raw }) }
+}
+
+@export("bs_stop_animations")
+pub fn stop_animations(view: NativeView) {
+    provide { Cocoa, History, Documents, Graphics } {
+        if component(view, c"bsFlow") is .Some(flow) { History.stop(flow) }
+        cancel_arrival(view)
+        if component(view, c"bsWelcomeEye") is .Some(eye) { History.stop(eye) }
+        if component(view, c"bsSidebarEye") is .Some(eye) { History.stop(eye) }
+        if editor_pulse(view) is .Some(pulse) { Documents.remove(pulse, native_label("capture")) }
+    }
+}
+
+@export("bs_suspend")
+pub fn suspend_editor(view: NativeView) {
+    stop_animations(view)
+    provide { Cocoa, Workspace, std.Unsafe } {
+        let s = session(view).read()
+        s.hovering = false
+        s.recognition = s.recognition.wrapping_add(1)
+        session(view).write(s)
+        detach_flow(view)
+        close_preview(view)
+        // The ruler can reconstruct its scan lines from the photo.
+        keep_object(view.raw, c"bsPixels", 0)
+    }
+}
+
+@c_fn("bs_preview_closed")
+pub fn preview_closed(view: NativeView, cmd: Selector, note: Receiver) {
+    provide { Cocoa, Documents } {
+        if held_object(view.raw, c"bsPreviewPanel") == Documents.sender(note) {
+            keep_object(view.raw, c"bsPreviewPanel", 0)
+        }
+    }
+}
+
+@export("bs_tool_changed")
+pub fn tool_changed(view: NativeView) {
+    finish_card(view, true)
+    provide { Cocoa, Workspace, Responders, std.Unsafe } {
+        keep_object(view.raw, c"bsOriginal", 0)
+        let tool = session(view).read().tool
+        if tool != .Spacing && tool != .Color { keep_object(view.raw, c"bsPixels", 0) }
+        keep_object(view.raw, c"bsPending", 0)
+        focus_editor(view)
+        editor_message(view, .None)
+    }
+}
+
+@export("bs_confirm_discard")
+pub fn confirm_discard(view: NativeView, quit: bool) -> bool {
+    if !has_changes(view) { return true }
+    show_editor(view)
+    provide { Cocoa, Documents } {
+        let alert = Cocoa.create(Cocoa.lookup(c"NSAlert"))
+        defer Cocoa.release(alert.raw)
+        discard_alert(Alert { raw: alert.raw }, quit)
+        Documents.run(alert) == 1001 // Discard is the second button
+    }
+}
+
+fn raster_image(raster: Raster) -> Image needs { Cocoa, Samples, Documents } {
+    let size = pt(Samples.width(raster).to_f64(), Samples.height(raster).to_f64())
+    let image = Documents.image(Cocoa.alloc(Cocoa.lookup(c"NSImage")), raster, size)
+    let _ = Cocoa.autorelease(image.raw)
+    image
+}
+
+@export("bs_arrive")
+pub fn arrive(view: NativeView, raster: Raster, shot: Bounds) {
+    provide { Cocoa, Responders, Documents, Frames, std.Unsafe } {
+        let window = Responders.window(view)
+        if (Documents.style(window) & FULL_SCREEN_STYLE) == 0 {
+            let frame = Frames.frame(window)
+            let screen = shot_display(shot)
+            Documents.place(window, editor_window(frame.w, frame.h, shot, Frames.visible_frame(screen)), false)
+            Documents.layout(view)
+            let target = Documents.screen(window, Documents.convert(view, scene_layout(view).canvas, 0))
+            let motion = current_motion()
+            let effects = ShotEffects { flight: motion.fly, screen: motion.drips, scale: motion.scale }
+            if new_flight(.Some(window), screen, raster, shot, target, effects) is .Some(flight) {
+                keep_object(view.raw, c"bsArrival", flight.raw)
+                Documents.present(flight)
+            }
+        }
+        show_editor(view)
+    }
+}
+
+@export("bs_editor_load")
+pub fn editor_load(view: NativeView, image: Option<Image>, shot: Bounds) {
+    provide { Cocoa, Samples, Graphics, Application, Documents, History, Workspace, Controls, Responders, Frames, std.Unsafe } {
+        let raster: Option<Raster> = match image {
+            .Some(photo) => Samples.image(photo, 0, 0, 0)
+            .None => .None
+        }
+        let .Some(source) = raster else {
+            editor_message(view, .Some(native_label("Choose a valid image.")))
+            return
+        }
+        if Samples.width(source) <= 0 || Samples.height(source) <= 0 {
+            editor_message(view, .Some(native_label("Choose a valid image.")))
+            return
+        }
+        prepare_editor()
+        finish_card(view, true)
+        if !confirm_discard(view, false) { return }
+        cancel_arrival(view)
+        if component(view, c"bsFlow") is .Some(flow) { History.stop(flow) }
+        let s = session(view).read()
+        load_image(mut s, Samples.width(source), Samples.height(source))
+        session(view).write(s)
+        let photo = raster_image(source)
+        keep_object(view.raw, c"bsPhoto", photo.raw)
+        close_preview(view)
+        if Workspace.undo_manager(view) is .Some(manager) { History.clear(manager) }
+        keep_object(view.raw, c"bsPixels", 0)
+        History.reset(saved_marks(view))
+        keep_object(view.raw, c"bsPending", 0)
+        if component(view, c"bsTarget") is .Some(target) { Controls.value(target, native_label("")) }
+        tool_changed(view)
+        if shot.w > 0.0 && shot.h > 0.0 { arrive(view, source, shot) }
+        focus_editor(view)
+        if Frames.visible(Responders.window(view)) {
+            Documents.play(control(view, c"bsSidebarEye"))
+            if play_pulse(view, scene_layout(view).canvas, editor_pulse(view)) is .Some(pulse) {
+                keep_object(view.raw, c"bsPulse", pulse.raw)
+            }
+        }
+    }
+}
+
+@c_fn("bs_editor_draw")
+pub fn editor_draw(view: NativeView, cmd: Selector, move dirty: Bounds) {
+    provide { Cocoa, TextKit, EditorViews, std.Unsafe } {
+        let layout = scene_layout(view)
+        let elements = scene(view).read()
+        draw_backdrop(TextKit.bounds(view), elements[0..layout.count])
+        let .Some(image) = photo(view) else { return }
+        let card = match component(view, c"bsCard") {
+            .Some(box) => EditorViews.frame(box)
+            .None => Bounds {}
+        }
+        native_check(draw_canvas(session(view).read(), image, layout.canvas, saved_marks(view),
+            active_mark(view, c"bsOriginal"), active_mark(view, c"bsDraft"), active_mark(view, c"bsPending"), card))
+    }
+}
+
+@c_fn("bs_editor_layout")
+pub fn editor_layout(view: NativeView, cmd: Selector) {
+    provide { Cocoa, Documents, Graphics, std.Unsafe } {
+        Documents.layout_parent(view, Cocoa.lookup(c"BSEditor"))
+        update_scene(view)
+        if editor_pulse(view) is .Some(pulse) {
+            let r = scene_layout(view).canvas
+            let expected = Bounds { x: r.x - 4.0, y: r.y - 4.0, w: r.w + 8.0, h: r.h + 8.0 }
+            if Documents.frame(pulse) != expected { Documents.remove(pulse, native_label("capture")) }
+        }
+        layout_card(view)
+    }
+}

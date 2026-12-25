@@ -1,0 +1,90 @@
+namespace bloodshot
+
+extern service Rendered {
+    @objc("CGImage") fn raster(rep: Bitmap) -> Option<Raster>
+}
+
+@export("bs_editor_region")
+pub fn editor_region(view: NativeView, change: Commit) -> Option<Image> {
+    provide { Cocoa, Rendered, Samples, Documents, std.Unsafe } {
+        let .Some(image) = photo(view) else { return .None }
+        let .Some(rep) = render_region(session(view).read().doc, image, change, saved_marks(view)) else { return .None }
+        let .Some(raster) = Rendered.raster(rep) else { return .None }
+        .Some(raster_image(raster))
+    }
+}
+
+@export("bs_commit_region")
+pub fn commit_region(view: NativeView, change: Commit) {
+    provide { Cocoa, Workspace, History, Graphics, std.Unsafe } {
+        let .Some(image) = editor_region(view, change) else {
+            editor_message(view, .Some(native_label("Cannot render this area.")))
+            return
+        }
+        if change.edit == .Recognize { recognize(view, image); return }
+        close_preview(view)
+        checkpoint(view)
+        let s = session(view).read()
+        replace_pixels(mut s, change)
+        session(view).write(s)
+        keep_object(view.raw, c"bsPhoto", image.raw)
+        keep_object(view.raw, c"bsPixels", 0)
+        if change.edit == .Crop {
+            History.reset(saved_marks(view))
+            editor_message(view, .None)
+        } else {
+            editor_message(view, .Some(native_label("Covered in the source and all exports. Check your labels before you share.")))
+        }
+    }
+}
+
+@c_fn("bs_editor_release")
+pub fn editor_release(view: NativeView, cmd: Selector, event: u64) {
+    provide { Cocoa, History, Marks, Buttons, Controls, Graphics, std.Unsafe } {
+        let s = session(view).read()
+        if s.gesture.kind == .Idle { return }
+        Buttons.invalidate(view, true)
+        let pending = active_mark(view, c"bsPending")
+        let shape = match pending { .Some(mark) => History.shape(mark), .None => Shape {} }
+        let change = finish_gesture(mut s, shape, pending is .Some(_))
+        session(view).write(s)
+        // The pending mark must stay alive while a note takes focus or an
+        // undo snapshot is made. Neither should draw the preview twice.
+        let raw = held_object(view.raw, c"bsPending")
+        let _ = Cocoa.retain(raw)
+        defer Cocoa.release(raw)
+        keep_object(view.raw, c"bsPending", 0)
+        let original = active_mark(view, c"bsOriginal")
+        match change.edit {
+            .Ignore => update_scene(view)
+            .Move => {
+                checkpoint(view)
+                let fresh = session(view).read()
+                fresh.doc = change.proposal
+                session(view).write(fresh)
+                editor_message(view, .None)
+            }
+            .Write => {
+                if original is .Some(old) { edit_card(view, old) }
+                else if pending is .Some(mark) { edit_card(view, mark) }
+            }
+            .Replace => {
+                let .Some(mark) = pending else { return }
+                checkpoint(view)
+                save_mark(saved_marks(view), original, mark)
+                keep_object(view.raw, c"bsOriginal", 0)
+            }
+            .Recognize | .Cover | .Crop => commit_region(view, change)
+            .Append | .AddPin | .Measure => {
+                let .Some(mark) = pending else { return }
+                checkpoint(view)
+                History.add(saved_marks(view), mark)
+                if change.edit == .AddPin { edit_card(view, mark) }
+                else if change.edit == .Measure {
+                    Controls.value(control(view, c"bsTarget"), native_label(""))
+                    show_measurement(view, shape)
+                } else { editor_message(view, .None) }
+            }
+        }
+    }
+}

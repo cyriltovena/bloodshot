@@ -1,0 +1,181 @@
+namespace bloodshot
+
+// Launch the system capture tool with a private destination and fixed
+// arguments. Only the main queue can stop the picker or change the editor.
+extern service Screenshot {
+    @objc("attachedSheet") fn sheet(window: NativeWindow) -> u64
+    @objc("prepareCapture") fn prepare(app: Receiver) -> bool
+    @objc("isActive") fn active(app: Receiver) -> bool
+    @objc("orderBack:") fn behind(window: NativeWindow, sender: u64)
+    fn temporary() -> NativeString = "NSTemporaryDirectory"
+    @objc_class("NSUUID") fn identifiers() -> NativeClass
+    @objc("UUID") fn uuid(cls: NativeClass) -> Receiver
+    @objc("UUIDString") fn string(id: Receiver) -> NativeString
+    @objc("stringByAppendingPathComponent:") fn append(dir: NativeString, name: NativeString) -> NativeString
+    @objc_class("NSFileManager") fn managers() -> NativeClass
+    @objc("defaultManager") fn files(cls: NativeClass) -> Receiver
+    @objc("createDirectoryAtPath:withIntermediateDirectories:attributes:error:")
+    fn create(files: Receiver, dir: NativeString, parents: bool, attrs: Dictionary, error: u64) -> bool
+    @objc("removeItemAtPath:error:") fn remove(files: Receiver, dir: NativeString, error: u64) -> bool
+    @objc("fileURLWithPath:") fn file(cls: NativeClass, path: NativeString) -> Destination
+    @objc("setExecutableURL:") fn executable(task: Receiver, file: Destination)
+    @objc("setArguments:") fn arguments(task: Receiver, args: Receiver)
+    @objc("setTerminationHandler:") fn handler(task: Receiver, block: objc.ObjcBlock<fn(Receiver) -> ()>)
+    @objc("launchAndReturnError:") fn launch(task: Receiver, error: u64) -> bool
+    @objc_class("NSData") fn data() -> NativeClass
+    @objc("dataWithContentsOfFile:") fn read(cls: NativeClass, name: NativeString) -> Option<Encoded>
+    @objc("start") fn start(location: Receiver)
+    @objc("stop") fn stop(location: Receiver)
+    @objc("sourceForImage:") fn source(location: Receiver, photo: Image) -> Bounds
+    @c_symbol("bs_capture_done") fn done() -> std.ffi.CFn<fn(Receiver) -> ()>
+    @c_symbol("bs_capture_queued") fn queued() -> std.ffi.CFn<fn(Receiver) -> ()>
+}
+
+fn capture_directory() -> Option<NativeString> needs { Screenshot, Preferences, Numbers, Graphics } {
+    let name = Screenshot.string(Screenshot.uuid(Screenshot.identifiers()))
+    let dir = Screenshot.append(Screenshot.temporary(), name)
+    let keys = [native_label("NSFilePosixPermissions")]
+    let values = [Numbers.integer(Numbers.numbers(), 448)] // 0700, owner access only
+    let attrs = Preferences.dictionary(Preferences.dictionaries(), values, keys, 1)
+    if Screenshot.create(Screenshot.files(Screenshot.managers()), dir, false, attrs, 0) { .Some(dir) }
+    else { .None }
+}
+
+@export("bs_capture_arguments")
+pub fn capture_arguments(plan: CapturePlan, path: NativeString) -> Receiver {
+    provide { Cocoa, Graphics, Vision } {
+        let args = Cocoa.create(Cocoa.lookup(c"NSMutableArray"))
+        for arg in plan.args {
+            if arg[0] == 0 { break }
+            Vision.add(args, element_text(arg))
+        }
+        Vision.add(args, path)
+        let _ = Cocoa.autorelease(args.raw)
+        args
+    }
+}
+
+@export("bs_set_capturing")
+pub fn set_capturing(view: NativeView, active: bool) {
+    provide { Cocoa, History, std.Unsafe } {
+        if active && component(view, c"bsFlow") is .Some(flow) { History.stop(flow) }
+        let s = session(view).read()
+        s.capturing = active
+        session(view).write(s)
+        update_scene(view)
+    }
+}
+
+@c_fn("bs_capture_done")
+pub fn capture_done(task: Receiver) {
+    provide { Cocoa, Screenshot, Graphics, Screens, Files, Panels, Responders, std.Unsafe } {
+        defer Cocoa.release(task.raw)
+        let owner = held_object(task.raw, c"bsEditor")
+        if owner == 0 { return }
+        let view = NativeView { raw: owner }
+        defer keep_object(task.raw, c"bsEditor", 0)
+        keep_object(view.raw, c"bsTask", 0)
+        let plan = slot<CapturePlan>(view.raw, c"_plan").read()
+        let location = held_object(task.raw, c"bsLocation")
+        if location != 0 { Screenshot.stop(Receiver { raw: location }) }
+        let dir = NativeString { raw: held_object(task.raw, c"bsFolder") }
+        let path = Screenshot.append(dir, native_label("capture.png"))
+        let data = Screenshot.read(Screenshot.data(), path)
+        let _ = Screenshot.remove(Screenshot.files(Screenshot.managers()), dir, 0)
+        set_capturing(view, false)
+        if data is .Some(bytes) && Files.decode(Cocoa.alloc(Graphics.images()), bytes) is .Some(image) {
+            defer Cocoa.release(image.raw)
+            let shot = if location != 0 { Screenshot.source(Receiver { raw: location }, image) }
+                else { Screens.bounds(Screens.get(Screens.all(Screens.screens()), 0)) }
+            editor_load(view, .Some(image), shot)
+            return
+        }
+        match plan.cancelled {
+            .Front => show_editor(view)
+            .Behind => Screenshot.behind(Responders.window(view), 0)
+            .Hidden => return
+        }
+        if plan.error[0] != 0 { editor_message(view, .Some(element_text(plan.error))) }
+        else { editor_message(view, .None) }
+    }
+}
+
+@export("bs_start_capture")
+pub fn start_capture(view: NativeView, mode: CaptureMode, task: Receiver) {
+    provide { Cocoa, Screenshot, Graphics, Workspace, Jobs, Preferences, Numbers, Documents, Application, Frames,
+              Panels, Events, objc.BlockSys, objc.DarwinBlockRuntime, std.Unsafe } {
+        cancel_arrival(view)
+        close_preview(view)
+        let .Some(dir) = capture_directory() else {
+            editor_message(view, .Some(native_label("Could not create a temporary folder.")))
+            return
+        }
+        let path = Screenshot.append(dir, native_label("capture.png"))
+        finish_card(view, true)
+        set_capturing(view, true)
+        // At login the menu and shortcuts work before the editor has a window.
+        // Leave it uncreated when the user cancels the picker.
+        let window = Workspace.window(view)
+        let shown = window is .Some(w) && Frames.visible(w)
+        let visibility = Visibility { shown, active: Screenshot.active(application()) }
+        let plan = capture_plan(mode, visibility)
+        slot<CapturePlan>(view.raw, c"_plan").write(plan)
+        if window is .Some(w) { Panels.hide(w, 0) }
+        let file = Screenshot.file(Cocoa.lookup(c"NSURL"), native_label("/usr/sbin/screencapture"))
+        Screenshot.executable(task, file)
+        Screenshot.arguments(task, capture_arguments(plan, path))
+        if plan.monitor {
+            let location = keep_new(task.raw, c"bsLocation", c"BSShotLocation")
+            Screenshot.start(location)
+        }
+        // Keep the task alive even if the user closes the last window.
+        // Both normal exit and failed launch release the pair in capture_done.
+        keep_object(view.raw, c"bsTask", task.raw)
+        keep_object(task.raw, c"bsEditor", view.raw)
+        keep_object(task.raw, c"bsFolder", dir.raw)
+        let handler = Events.callback() { finished =>
+            schedule(finished.raw, Screenshot.done(), true)
+        }
+        defer objc.block_release(move handler)
+        Screenshot.handler(task, handler)
+        if !Screenshot.launch(task, 0) {
+            capture_done(Receiver { raw: Cocoa.retain(task.raw) })
+            editor_message(view, .Some(native_label("Could not start the macOS screenshot tool.")))
+        }
+    }
+}
+
+@export("bs_capture_mode")
+pub fn capture_mode(view: NativeView, index: u64) {
+    provide { Cocoa, Screenshot, Application, Workspace, std.Unsafe } {
+        let sheet = Workspace.window(view) is .Some(window) && Screenshot.sheet(window) != 0
+        if !can_capture(session(view).read(), index, sheet || Application.modal(application()) is .Some(_)) { return }
+        let .Some(delegate) = Application.delegate(application()) else { return }
+        if !Screenshot.prepare(delegate) { return }
+        let task = Cocoa.create(Cocoa.lookup(c"NSTask"))
+        defer Cocoa.release(task.raw)
+        let modes = [CaptureMode.FullScreen, CaptureMode.Area, CaptureMode.Window]
+        start_capture(view, modes[index], task)
+    }
+}
+
+@c_fn("bs_capture_queued")
+pub fn capture_queued(request: Receiver) {
+    provide { Cocoa, std.Unsafe } {
+        defer Cocoa.release(request.raw)
+        let view = NativeView { raw: held_object(request.raw, c"bsEditor") }
+        capture_mode(view, slot<u64>(request.raw, c"_mode").read())
+    }
+}
+
+// Let AppKit dismiss the menu before the picker or access hint appears.
+@export("bs_queue_capture")
+pub fn queue_capture(view: NativeView, index: u64) {
+    provide { Cocoa, Screenshot, Jobs, std.Unsafe } {
+        let request = Cocoa.create(Cocoa.lookup(c"BSCaptureRequest"))
+        defer Cocoa.release(request.raw)
+        keep_object(request.raw, c"bsEditor", view.raw)
+        slot<u64>(request.raw, c"_mode").write(index)
+        schedule(request.raw, Screenshot.queued(), true)
+    }
+}

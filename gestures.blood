@@ -1,0 +1,179 @@
+namespace bloodshot
+
+// Text storage, selection and the clipboard stay native. Shape contains only
+// the information needed to manipulate and draw an annotation.
+@repr(C) @derive(Copy)
+pub struct Shape {
+    tool: Tool = .Move
+    a: Point = Point {}, b: Point = Point {}
+    label: Point = Point {}
+    number: i64 = 0
+    target: f64 = 0.0, text_size: f64 = 0.0
+}
+
+@repr(u32) @derive(Copy, Eq)
+pub enum Drag { Idle, Select, Translate, Ruler, Draw, Pin, Anchor, Note, Sample, Target }
+
+@repr(C) @derive(Copy)
+pub struct Gesture {
+    kind: Drag = .Idle
+    start: Point = Point {}
+    offset: Point = Point {}
+    initial: Shape = Shape {}
+    preview: Document = Document { width: 0, height: 0 }
+}
+
+@repr(C) @derive(Copy)
+pub struct Click { zoom: f64 = 1.0, dots: bool = false, edit_gap: bool = false }
+
+fn begin(doc: Document, tool: Tool, p: Point, click: Click) -> Gesture {
+    let zoom = click.zoom
+    if !contains(extent(doc), p) || zoom <= 0.0 { return Gesture {} }
+    let g = Gesture { start: p, initial: Shape { tool, a: p, b: p } }
+    g.kind = match tool {
+        .Move => {
+            g.preview = doc
+            g.offset = doc.offset
+            let hit = Point { x: p.x - g.offset.x, y: p.y - g.offset.y }
+            if contains(doc.source, hit) { .Translate } else { .Select }
+        }
+        .Spacing => if click.edit_gap { .Target } else { .Ruler }
+        .Color => .Sample
+        .Pin => {
+            if !click.dots { g.initial.number = 1 }
+            g.initial.text_size = 14.0 / zoom
+            .Pin
+        }
+        .Text => { g.initial.text_size = 16.0 / zoom; .Draw }
+        _ => .Draw
+    }
+    g
+}
+
+// AppKit measures native text. Visit candidates from front to back so only
+// the topmost visible pin or note can win. Dots do not consume numbers.
+fn hit(mut g: Gesture, mark: Shape, image: Bounds, card: Bounds, cursor: Point, zoom: f64) -> bool {
+    if mark.tool != g.initial.tool { return false }
+    if mark.tool == .Text { return contains(card, cursor) }
+    if mark.tool != .Pin || zoom <= 0.0 { return false }
+    let ring = pin_bounds(image, mark.a.x * zoom, mark.a.y * zoom, mark.number == 0)
+    let pad = if mark.number == 0 { 4.0 } else { 0.0 }
+    let area = Bounds { x: ring.x - pad, y: ring.y - pad, w: ring.w + pad*2.0, h: ring.h + pad*2.0 }
+    if contains(card, cursor) {
+        g.kind = .Note
+        let label = center(card)
+        let pin = center(ring)
+        g.offset = Point { x: (label.x - pin.x) / zoom, y: (label.y - pin.y) / zoom }
+    } else if contains(area, cursor) {
+        g.kind = .Anchor
+    } else {
+        if g.initial.number > 0 && mark.number > 0 { g.initial.number += 1 }
+        return false
+    }
+    g.initial = mark
+    true
+}
+
+fn drag(mut doc: Document, g: Gesture, p: Point, shift: bool, zoom: f64, mut mark: Shape) {
+    let end = clipped(doc, p)
+    let dx = end.x - g.start.x
+    let dy = end.y - g.start.y
+    match g.kind {
+        .Translate => translate(mut doc, g.offset.x + dx, g.offset.y + dy, shift)
+        .Select => select(mut doc, g.start, end)
+        .Draw => { mark.b = end }
+        .Anchor | .Note => {
+            if std.f64.hypot(dx, dy) * zoom < 2.0 { return }
+            if g.kind == .Note {
+                mark.label = Point { x: g.offset.x + dx, y: g.offset.y + dy }
+            } else {
+                mark.a = Point {
+                    x: std.num.clamp(g.initial.a.x + dx, 0.0, (doc.width - 1).to_f64())
+                    y: std.num.clamp(g.initial.a.y + dy, 0.0, (doc.height - 1).to_f64())
+                }
+            }
+        }
+        .Pin => { mark.a = end }
+        _ => ()
+    }
+}
+
+@repr(u32) @derive(Copy, Eq)
+pub enum Edit { Ignore, Move, Write, Replace, Append, AddPin, Measure, Recognize, Cover, Crop }
+
+@repr(C)
+pub struct Commit {
+    edit: Edit = .Ignore
+    area: Bounds = Bounds {}
+    mask: Bounds = Bounds {}
+    proposal: Document = Document { width: 0, height: 0 }
+}
+
+fn same(a: Point, b: Point) -> bool { a.x == b.x && a.y == b.y }
+
+fn release(doc: Document, g: Gesture, mark: Shape) -> Commit {
+    let result = Commit {}
+    if g.kind == .Anchor || g.kind == .Note {
+        let changed = !same(mark.a, g.initial.a) || !same(mark.label, g.initial.label)
+        result.edit = if changed { .Replace } else { .Write }
+        return result
+    }
+    let area = between(mark.a, mark.b)
+    let valid = area.w > 0.0 && area.h > 0.0
+    result.edit = match mark.tool {
+        .Pin => .AddPin
+        .Text => .Write
+        .Spacing | .Arrow if same(mark.a, mark.b) => .Ignore
+        .Spacing => .Measure
+        .Arrow => .Append
+        .Move | .Color => .Ignore
+        _ if !valid => .Ignore
+        .OCR => { result.area = area; .Recognize }
+        .Redact => { result.area = extent(doc); result.mask = area; .Cover }
+        .Crop => { result.area = area; .Crop }
+        _ => .Append
+    }
+    result
+}
+
+test "drag selects then translates the moved box with a shift lock" {
+    let doc = Document { width: 400, height: 240 }
+    let g = begin(doc, .Move, Point { x: 30.0, y: 40.0 }, Click {})
+    assert g.kind == .Select
+    let mark = g.initial
+    drag(mut doc, g, Point { x: 90.0, y: 100.0 }, false, 1.0, mut mark)
+    g = begin(doc, .Move, Point { x: 50.0, y: 50.0 }, Click {})
+    assert g.kind == .Translate
+    drag(mut doc, g, Point { x: 150.0, y: 110.0 }, true, 1.0, mut mark)
+    assert doc.offset.x == 100.0 && doc.offset.y == 0.0
+    assert begin(doc, .Move, Point { x: 150.0, y: 50.0 }, Click {}).kind == .Translate
+    assert begin(doc, .Move, Point { x: 400.0, y: 50.0 }, Click {}).kind == .Idle
+}
+
+test "only numbered pins advance the sequence and a note drag keeps the anchor" {
+    let doc = Document { width: 400, height: 240 }
+    let p = Point { x: 180.0, y: 100.0 }
+    let image = extent(doc)
+    let g = begin(doc, .Pin, p, Click {})
+    let mark = Shape { tool: .Pin, a: Point { x: 100.0, y: 100.0 } }
+    assert !hit(mut g, mark, image, Bounds {}, p, 1.0) && g.initial.number == 1
+    mark.number = 1
+    assert !hit(mut g, mark, image, Bounds {}, p, 1.0) && g.initial.number == 2
+    let card = Bounds { x: 140.0, y: 80.0, w: 80.0, h: 40.0 }
+    assert hit(mut g, mark, image, card, p, 1.0) && g.kind == .Note
+    assert release(doc, g, mark).edit == .Write
+    drag(mut doc, g, Point { x: 210.0, y: 90.0 }, false, 1.0, mut mark)
+    assert release(doc, g, mark).edit == .Replace && mark.number == 1
+    assert mark.a.x == 100.0 && mark.label.x == 110.0 && mark.label.y == -10.0
+}
+
+test "redact covers source pixels and never treats an empty rectangle as a crop" {
+    let doc = Document { width: 400, height: 240 }
+    let g = begin(doc, .Redact, Point { x: 50.0, y: 90.0 }, Click {})
+    let mark = g.initial
+    assert release(doc, g, mark).edit == .Ignore
+    drag(mut doc, g, Point { x: -3.0, y: 35.0 }, false, 1.0, mut mark)
+    let r = release(doc, g, mark)
+    assert r.edit == .Cover && r.area.w == 400.0 && r.area.h == 240.0
+    assert r.mask.x == 0.0 && r.mask.y == 35.0 && r.mask.w == 50.0 && r.mask.h == 55.0
+}

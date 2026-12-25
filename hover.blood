@@ -1,0 +1,252 @@
+namespace bloodshot
+
+// Only run the Metal display link while a trail is visible. The view sits
+// below the controls and must never intercept an editor or text event.
+@derive(Copy)
+struct HoverState { trail: Trail = Trail {}, scale: f64 = 1.0, renderer: u64 = 0 }
+
+extern service MetalView {
+    @objc("initWithFrame:device:") fn init(v: NativeView, move r: Bounds, device: Receiver) -> Option<NativeView>
+    @objc("setPaused:") fn pause(v: NativeView, pause: bool)
+    @objc("isPaused") fn paused(v: NativeView) -> bool
+    @objc("setPreferredFramesPerSecond:") fn fps(v: NativeView, rate: i64)
+    @objc("setAutoResizeDrawable:") fn auto_resize(v: NativeView, enabled: bool)
+    @objc("setOpaque:") fn opaque(l: Layer, value: bool)
+    @objc("setMaximumDrawableCount:") fn buffers(l: Layer, count: u64)
+    @objc("addSubview:positioned:relativeTo:") fn add(parent: NativeView, child: NativeView, place: i64, other: u64)
+    @objc("superview") fn parent(v: NativeView) -> Option<NativeView>
+    @objc("backingScaleFactor") fn scale(w: NativeWindow) -> f64
+    @objc("setDrawableSize:") fn size(v: NativeView, move size: Point)
+    @objc("currentDrawable") fn drawable(v: NativeView) -> Option<Receiver>
+    @objc("texture") fn texture(drawable: Receiver) -> Texture
+    @objc("presentDrawable:") fn present(cmd: Commands, drawable: Receiver)
+    @objc("commit") fn commit(cmd: Commands)
+    @objc_super("viewWillMoveToWindow:") fn switch(v: NativeView, cls: NativeClass, window: Option<NativeWindow>)
+    @objc_super("setFrameSize:") fn resize(v: NativeView, cls: NativeClass, move size: Point)
+    fn now() -> f64 = "CACurrentMediaTime"
+    @c_symbol("bs_hover_load") fn load() -> std.ffi.CFn<fn(Receiver) -> ()>
+    @c_symbol("bs_hover_ready") fn ready() -> std.ffi.CFn<fn(Receiver) -> ()>
+    @c_symbol("bs_hover_window") fn attach() -> std.ffi.CFn<fn(NativeView, Selector, Option<NativeWindow>) -> ()>
+    @c_symbol("bs_hover_resize") fn resized() -> std.ffi.CFn<fn(NativeView, Selector, move Point) -> ()>
+    @c_symbol("bs_hover_hit") fn hit() -> std.ffi.CFn<fn(NativeView, Selector, move Point) -> Option<NativeView>>
+    @c_symbol("bs_hover_opaque") fn solid() -> std.ffi.CFn<fn(NativeView, Selector) -> bool>
+    @c_symbol("bs_hover_idle") fn idle() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_hover_action") fn action() -> std.ffi.CFn<fn(NativeView, Selector) -> ()>
+    @c_symbol("bs_hover_paint") fn paint() -> std.ffi.CFn<fn(NativeView, Selector, move Bounds) -> ()>
+    @c_symbol("bs_hover_move") fn cursor() -> std.ffi.CFn<fn(NativeView, Selector, move Point, move Bounds) -> ()>
+    @c_symbol("bs_hover_speed") fn speed() -> std.ffi.CFn<fn(NativeView, Selector, f64) -> ()>
+}
+
+extern service Notifications {
+    @objc_class("NSNotificationCenter") fn centers() -> NativeClass
+    @objc("defaultCenter") fn center(cls: NativeClass) -> Receiver
+    @objc("addObserver:selector:name:object:") fn watch(center: Receiver, observer: u64, callback: Selector, name: NativeString, obj: u64)
+    @objc("removeObserver:name:object:") fn forget(center: Receiver, observer: u64, name: NativeString, obj: u64)
+}
+
+@export("bs_register_flow")
+pub fn register_flow() {
+    provide { Cocoa, MetalView } {
+        if Cocoa.find(c"BSBloodFlow") is .Some(_) { return }
+        let cls = subclass(c"MTKView", c"BSBloodFlow")
+        add_slot<HoverState>(cls, c"_hover")
+        override_method(cls, c"viewWillMoveToWindow:", MetalView.attach())
+        override_method(cls, c"setFrameSize:", MetalView.resized())
+        override_method(cls, c"hitTest:", MetalView.hit())
+        override_method(cls, c"isOpaque", MetalView.solid())
+        override_method(cls, c"drawRect:", MetalView.paint())
+        implement(cls, c"windowInactive:", MetalView.idle(), c"v@:@")
+        implement(cls, c"setDurationScale:", MetalView.speed(), c"v@:d")
+        implement(cls, c"moveTo:avoiding:", MetalView.cursor(), c"v@:{CGPoint=dd}{CGRect={CGPoint=dd}{CGSize=dd}}")
+        for action in [c"stop", c"lift", c"preview"] { implement(cls, action, MetalView.action(), c"v@:") }
+        Cocoa.register(cls)
+    }
+}
+
+fn hover_slot(view: NativeView) -> std.ffi.MutPtr<HoverState> needs { Cocoa, std.Unsafe } {
+    slot<HoverState>(view.raw, c"_hover")
+}
+
+@export("bs_hover_view")
+pub fn hover_view(parent: NativeView) -> Option<NativeView> {
+    provide { Cocoa, MetalView, Device, TextKit, Controls, Layers, Windows, Scrolling, Jobs, std.Unsafe } {
+        let .Some(device) = Device.system() else { return .None }
+        defer Cocoa.release(device.raw)
+        let alloc = Cocoa.alloc(Cocoa.lookup(c"BSBloodFlow"))
+        let .Some(view) = MetalView.init(alloc, TextKit.bounds(parent), device) else { return .None }
+        defer Cocoa.release(view.raw)
+        hover_slot(view).write(HoverState {})
+        MetalView.pause(view, true)
+        Controls.hide(view, true)
+        MetalView.fps(view, 60)
+        MetalView.auto_resize(view, false)
+        MetalView.opaque(Layers.root(view), false)
+        MetalView.buffers(Layers.root(view), 2)
+        Windows.accessible(view, false)
+        Scrolling.resize(view, 18)
+        MetalView.add(parent, view, -1, 0)
+        schedule(view.raw, MetalView.load(), false)
+        .Some(view)
+    }
+}
+
+@c_fn("bs_hover_load")
+pub fn hover_load(obj: Receiver) {
+    provide { Cocoa, Jobs, MetalView } {
+        defer Cocoa.release(obj.raw)
+        let pool = Jobs.pool()
+        defer Jobs.drain(pool)
+        if renderer() is .Some(_) { schedule(obj.raw, MetalView.ready(), true) }
+    }
+}
+
+@c_fn("bs_hover_ready")
+pub fn hover_ready(obj: Receiver) {
+    provide { Cocoa, MetalView, std.Unsafe } {
+        defer Cocoa.release(obj.raw)
+        let view = NativeView { raw: obj.raw }
+        if MetalView.parent(view) is .None { return }
+        let ptr = hover_slot(view)
+        let state = ptr.read()
+        state.renderer = held_object(Cocoa.lookup(c"BSBloodFlow").raw, c"bsRenderer")
+        ptr.write(state)
+        if state.trail.last_move != 0.0 { start_hover(view) }
+    }
+}
+
+@c_fn("bs_hover_hit")
+pub fn hover_hit(view: NativeView, cmd: Selector, move p: Point) -> Option<NativeView> { .None }
+
+@c_fn("bs_hover_opaque")
+pub fn hover_opaque(view: NativeView, cmd: Selector) -> bool { false }
+
+@c_fn("bs_hover_window")
+pub fn hover_window(view: NativeView, cmd: Selector, window: Option<NativeWindow>) {
+    provide { Cocoa, MetalView, Workspace, Graphics, Notifications } {
+        let center = Notifications.center(Notifications.centers())
+        let events = ["NSWindowDidResignKeyNotification", "NSWindowWillCloseNotification"]
+        if Workspace.window(view) is .Some(old) {
+            stop_hover(view)
+            for event in events { Notifications.forget(center, view.raw, native_label(event), old.raw) }
+        }
+        MetalView.switch(view, Cocoa.lookup(c"BSBloodFlow"), window)
+        if window is .Some(win) {
+            for event in events {
+                Notifications.watch(center, view.raw, Cocoa.sel(c"windowInactive:"), native_label(event), win.raw)
+            }
+        }
+    }
+}
+
+@c_fn("bs_hover_idle")
+pub fn hover_idle(view: NativeView, cmd: Selector, note: Receiver) { stop_hover(view) }
+
+@c_fn("bs_hover_resize")
+pub fn hover_resize(view: NativeView, cmd: Selector, move size: Point) {
+    provide { Cocoa, EditorViews, MetalView, std.Unsafe } {
+        if hover_slot(view).read().trail.last_move != 0.0 {
+            let frame = EditorViews.frame(view)
+            if frame.w != size.x || frame.h != size.y { stop_hover(view) }
+        }
+        MetalView.resize(view, Cocoa.lookup(c"BSBloodFlow"), size)
+    }
+}
+
+@export("bs_hover_stop")
+pub fn stop_hover(view: NativeView) {
+    provide { Cocoa, MetalView, Controls, std.Unsafe } {
+        MetalView.pause(view, true)
+        Controls.hide(view, true)
+        let ptr = hover_slot(view)
+        let state = ptr.read()
+        state.trail = Trail {}
+        ptr.write(state)
+    }
+}
+
+@export("bs_hover_start")
+pub fn start_hover(view: NativeView) {
+    provide { Cocoa, MetalView, Workspace, TextKit, Controls, std.Unsafe } {
+        if hover_slot(view).read().renderer == 0 || !MetalView.paused(view) { return }
+        let .Some(window) = Workspace.window(view) else { return }
+        let frame = TextKit.bounds(view)
+        if frame.w <= 0.0 || frame.h <= 0.0 { return }
+        MetalView.size(view, texture(frame, MetalView.scale(window)))
+        Controls.hide(view, false)
+        MetalView.pause(view, false)
+    }
+}
+
+@c_fn("bs_hover_speed")
+pub fn hover_speed(view: NativeView, cmd: Selector, scale: f64) {
+    provide { Cocoa, std.Unsafe } {
+        let ptr = hover_slot(view)
+        let state = ptr.read()
+        state.scale = scale
+        ptr.write(state)
+    }
+}
+
+@c_fn("bs_hover_action")
+pub fn hover_action(view: NativeView, cmd: Selector) {
+    provide { Cocoa, MetalView, std.Unsafe } {
+        let ptr = hover_slot(view)
+        if cmd.raw == Cocoa.sel(c"lift").raw {
+            let state = ptr.read()
+            state.trail.lifted = true
+            ptr.write(state)
+            return
+        }
+        stop_hover(view)
+        if cmd.raw != Cocoa.sel(c"preview").raw { return }
+        let next = ptr.read()
+        next.trail.preview = MetalView.now()
+        next.trail.last_move = next.trail.preview
+        ptr.write(next)
+        start_hover(view)
+    }
+}
+
+@c_fn("bs_hover_move")
+pub fn hover_move(view: NativeView, cmd: Selector, move cursor: Point, move image: Bounds) {
+    provide { Cocoa, EditorViews, MetalView, Controls, TextKit, Scrolling, std.Unsafe } {
+        let .Some(parent) = MetalView.parent(view) else { return }
+        let frame = EditorViews.frame(view)
+        let area = cursor_tile(cursor, image, frame, TextKit.bounds(parent))
+        if area.w <= 0.0 || area.h <= 0.0 {
+            hover_action(view, Cocoa.sel(c"lift"))
+            return
+        }
+        if area != frame {
+            Scrolling.resize(view, 0)
+            Controls.place(view, area)
+        }
+        let ptr = hover_slot(view)
+        let state = ptr.read()
+        track(mut state.trail, cursor, image, MetalView.now())
+        ptr.write(state)
+        start_hover(view)
+    }
+}
+
+@c_fn("bs_hover_paint")
+pub fn hover_paint(view: NativeView, cmd: Selector, move dirty: Bounds) {
+    provide { Cocoa, MetalView, EditorViews, TextKit, std.Unsafe } {
+        if MetalView.paused(view) { return }
+        let .Some(parent) = MetalView.parent(view) else { stop_hover(view); return }
+        let ptr = hover_slot(view)
+        let state = ptr.read()
+        let frame = EditorViews.frame(view)
+        if !tick(mut state.trail, TextKit.bounds(parent), frame, MetalView.now(), state.scale) {
+            stop_hover(view)
+            return
+        }
+        ptr.write(state)
+        let .Some(drawable) = MetalView.drawable(view) else { return }
+        let renderer = Receiver { raw: state.renderer }
+        let .Some(commands) = render_flow(renderer, mut state.trail.liquid.scene, MetalView.texture(drawable))
+            else { stop_hover(view); return }
+        MetalView.present(commands, drawable)
+        MetalView.commit(commands)
+    }
+}

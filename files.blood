@@ -1,0 +1,169 @@
+namespace bloodshot
+
+extern service Files {
+    @objc_class("UTType") fn types() -> NativeClass
+    @objc("typeWithIdentifier:") fn type(cls: NativeClass, identifier: NativeString) -> Receiver
+    @objc_class("NSOpenPanel") fn open_panels() -> NativeClass
+    @objc("openPanel") fn open(cls: NativeClass) -> Receiver
+    @objc_class("NSSavePanel") fn save_panels() -> NativeClass
+    @objc("savePanel") fn save(cls: NativeClass) -> Receiver
+    @objc("setAllowedContentTypes:") fn kinds(panel: Receiver, types: Receiver)
+    @objc("setNameFieldStringValue:") fn name(panel: Receiver, name: NativeString)
+    @objc("checkboxWithTitle:target:action:") fn checkbox(cls: NativeClass, name: NativeString, target: u64, action: u64) -> NativeView
+    @objc("setAccessoryView:") fn accessory(panel: Receiver, v: NativeView)
+    @objc("URL") fn url(panel: Receiver) -> Option<Destination>
+    @objc("initWithContentsOfURL:") fn load(v: NativeView, url: Destination) -> Option<Image>
+    @objc("initWithData:") fn decode(v: NativeView, data: Encoded) -> Option<Image>
+    @objc("initWithPasteboard:") fn read(v: NativeView, board: Pasteboard) -> Option<Image>
+    @objc("dataForType:") fn data(board: Pasteboard, kind: NativeString) -> Option<Encoded>
+    @objc("draggingPasteboard") fn dragging(sender: Receiver) -> Pasteboard
+    @objc("readObjectsForClasses:options:") fn objects(board: Pasteboard, classes: Receiver, options: Dictionary) -> Option<Receiver>
+    @objc("center") fn center(window: NativeWindow)
+    @objc("setDelegate:") fn delegate(window: NativeWindow, owner: Receiver)
+    @objc("pixelsWide") fn width(rep: Bitmap) -> i64
+    @objc("pixelsHigh") fn height(rep: Bitmap) -> i64
+}
+
+fn panel_type(panel: Receiver, identifier: str) needs { Files, Workspace, Graphics } {
+    let type = Files.type(Files.types(), native_label(identifier))
+    Files.kinds(panel, Workspace.list(Graphics.arrays(), type))
+}
+
+fn read_image(board: Pasteboard, file: Option<Destination>) -> Option<Image> needs { Cocoa, Files, Graphics } {
+    let image = Cocoa.alloc(Graphics.images())
+    if file is .Some(url) { return Files.load(image, url) }
+    if Files.data(board, native_label("public.png")) is .Some(png) { return Files.decode(image, png) }
+    Files.read(image, board)
+}
+
+@export("bs_open_file")
+pub fn open_file(view: NativeView) {
+    show_editor(view)
+    provide { Cocoa, Documents, Files, Graphics, Workspace } {
+        let panel = Files.open(Files.open_panels())
+        panel_type(panel, "public.image")
+        if Documents.run(panel) != 1 { return }
+        let .Some(url) = Files.url(panel) else { return }
+        let image = Files.load(Cocoa.alloc(Graphics.images()), url)
+        editor_load(view, image, Bounds {})
+        if image is .Some(photo) { Cocoa.release(photo.raw) }
+    }
+}
+
+@export("bs_import_board")
+pub fn import_board(view: NativeView, board: Pasteboard, file: Option<Destination>) -> bool {
+    provide { Cocoa, Files, Graphics } {
+        let image = read_image(board, file)
+        editor_load(view, image, Bounds {})
+        if image is .Some(photo) { Cocoa.release(photo.raw); return true }
+        false
+    }
+}
+
+@export("bs_paste_image")
+pub fn paste_image(view: NativeView) {
+    show_editor(view)
+    provide { Cocoa } {
+        if clipboard(view) is .Some(board) { let _ = import_board(view, board, .None) }
+    }
+}
+
+@c_fn("bs_drag_entered")
+pub fn drag_entered(view: NativeView, cmd: Selector, sender: Receiver) -> u64 { 1 }
+
+@c_fn("bs_drag_image")
+pub fn drag_image(view: NativeView, cmd: Selector, sender: Receiver) -> bool {
+    provide { Cocoa, Files, Graphics, Workspace, Numbers, Preferences, Guide } {
+        let board = Files.dragging(sender)
+        let classes = Workspace.list(Graphics.arrays(), Receiver { raw: Cocoa.lookup(c"NSURL").raw })
+        let keys = [native_label("NSPasteboardURLReadingFileURLsOnlyKey")]
+        let values = [Numbers.boolean(Numbers.numbers(), true)]
+        let options = Preferences.dictionary(Preferences.dictionaries(), values, keys, 1)
+        if Files.objects(board, classes, options) is .Some(list) && Guide.first(list) is .Some(file) {
+            return import_board(view, board, .Some(Destination { raw: file.raw }))
+        }
+        import_board(view, board, .None)
+    }
+}
+
+@export("bs_editor_sheet")
+pub fn editor_sheet(view: NativeView, comparison: bool) -> Option<Bitmap> {
+    provide { Cocoa, std.Unsafe } {
+        let .Some(image) = photo(view) else { return .None }
+        render_sheet(session(view).read(), image, comparison, saved_marks(view))
+    }
+}
+
+@export("bs_write_image")
+pub fn write_image(view: NativeView) -> bool {
+    finish_card(view, true)
+    provide { Cocoa, std.Unsafe } {
+        let data = encode_png(editor_sheet(view, false))
+        let s = session(view).read()
+        let copied = copy_image(mut s, clipboard(view), data)
+        session(view).write(s)
+        copied
+    }
+}
+
+@export("bs_copy_editor")
+pub fn copy_editor(view: NativeView) {
+    provide { Cocoa, Graphics, Workspace, Responders, Documents } {
+        if !write_image(view) {
+            editor_message(view, .Some(native_label("Could not copy the image.")))
+            return
+        }
+        editor_message(view, .Some(native_label("Copied the image.")))
+        if close_on_copy() { Workspace.close(Responders.window(view)) }
+        else { Documents.play(control(view, c"bsSidebarEye")) }
+    }
+}
+
+@export("bs_preview_panel")
+pub fn preview_panel(rep: Bitmap) -> Option<NativeWindow> {
+    provide { Cocoa, Files, Panels, Windows, Rendered, Documents, Graphics, Responders } {
+        let .Some(raster) = Rendered.raster(rep) else { return .None }
+        let layout = preview(Files.width(rep).to_f64(), Files.height(rep).to_f64())
+        let panel = new_window(c"NSPanel", layout.window, PANEL_STYLE | 8)
+        window_style(panel, .Preview)
+        let image = Documents.image(Cocoa.alloc(Graphics.images()), raster, Point {})
+        defer Cocoa.release(image.raw)
+        preview_content(Responders.content(panel), image, layout)
+        .Some(panel)
+    }
+}
+
+@export("bs_show_preview")
+pub fn show_preview(view: NativeView) {
+    finish_card(view, true)
+    provide { Cocoa, Workspace, Files, Documents, Graphics } {
+        if editor_sheet(view, false) is .Some(rep) && preview_panel(rep) is .Some(panel) {
+            close_preview(view)
+            keep_object(view.raw, c"bsPreviewPanel", panel.raw)
+            Files.delegate(panel, receiver(view))
+            Files.center(panel)
+            Documents.show(panel, 0)
+        } else {
+            editor_message(view, .Some(native_label("Cannot preview this image.")))
+        }
+    }
+}
+
+@export("bs_save_editor")
+pub fn save_editor(view: NativeView) {
+    provide { Cocoa, Files, Workspace, Controls, Graphics, Documents, std.Unsafe } {
+        if !can_export(session(view).read()) { return }
+        finish_card(view, true)
+        let panel = Files.save(Files.save_panels())
+        panel_type(panel, "public.png")
+        Files.name(panel, native_label("Bloodshot.png"))
+        let comparison = Files.checkbox(Controls.buttons(), native_label("Include original and proposed images"), 0, 0)
+        if displaced(session(view).read().doc) { Files.accessory(panel, comparison) }
+        if Documents.run(panel) != 1 { return }
+        let data = encode_png(editor_sheet(view, Controls.checked(comparison) == 1))
+        let s = session(view).read()
+        let saved = save_image(mut s, data, Files.url(panel))
+        session(view).write(s)
+        editor_message(view, .Some(if saved { native_label("Saved PNG.") } else { native_label("Could not save PNG.") }))
+    }
+}

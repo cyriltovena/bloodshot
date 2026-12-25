@@ -1,0 +1,140 @@
+namespace bloodshot
+
+// AppKit keeps a mark alive as long as any undo snapshot refers to it.
+// Edit a separate copy. Commit only by replacing the item in the array.
+@derive(Copy)
+struct MarkData { shape: Shape, alignment: i64 }
+
+extern service MarkMethods {
+    @c_symbol("bs_mark_copy") fn copy() -> std.ffi.CFn<fn(NativeMark, Selector, u64) -> NativeMark>
+    @c_symbol("bs_mark_shape") fn shape() -> std.ffi.CFn<fn(NativeMark, Selector) -> Shape>
+    @c_symbol("bs_mark_set_shape") fn set_shape() -> std.ffi.CFn<fn(NativeMark, Selector, move Shape) -> ()>
+    @c_symbol("bs_mark_text") fn text() -> std.ffi.CFn<fn(NativeMark, Selector) -> Option<NativeString>>
+    @c_symbol("bs_mark_set_text") fn set_text() -> std.ffi.CFn<fn(NativeMark, Selector, Option<NativeString>) -> ()>
+    @c_symbol("bs_mark_alignment") fn alignment() -> std.ffi.CFn<fn(NativeMark, Selector) -> i64>
+    @c_symbol("bs_mark_align") fn align() -> std.ffi.CFn<fn(NativeMark, Selector, i64) -> ()>
+    @c_symbol("bs_mark_annotation") fn annotation() -> std.ffi.CFn<fn(NativeMark, Selector) -> Annotation>
+    @c_symbol("bs_mark_bounds") fn bounds() -> std.ffi.CFn<fn(NativeMark, Selector, move Bounds, f64) -> Bounds>
+    @c_symbol("bs_mark_dimension") fn dimension() -> std.ffi.CFn<fn(NativeMark, Selector, bool) -> NativeString>
+    @c_symbol("bs_mark_length") fn length() -> std.ffi.CFn<fn(NativeMark, Selector) -> f64>
+    @c_symbol("bs_mark_vertical") fn vertical() -> std.ffi.CFn<fn(NativeMark, Selector) -> bool>
+}
+
+@export("bs_register_marks")
+pub fn register_marks() {
+    provide { Cocoa, MarkMethods } {
+        let cls = subclass(c"NSObject", c"BSMark")
+        add_slot<MarkData>(cls, c"_mark")
+        implement(cls, c"copyWithZone:", MarkMethods.copy(), c"@@:^v")
+        implement(cls, c"shape", MarkMethods.shape(), c"{Shape=I{Point=dd}{Point=dd}{Point=dd}qdd}@:")
+        implement(cls, c"setShape:", MarkMethods.set_shape(), c"v@:{Shape=I{Point=dd}{Point=dd}{Point=dd}qdd}")
+        implement(cls, c"text", MarkMethods.text(), c"@@:")
+        implement(cls, c"setText:", MarkMethods.set_text(), c"v@:@")
+        implement(cls, c"alignment", MarkMethods.alignment(), c"q@:")
+        implement(cls, c"setAlignment:", MarkMethods.align(), c"v@:q")
+        implement(cls, c"annotation", MarkMethods.annotation(), c"{Annotation={Shape=I{Point=dd}{Point=dd}{Point=dd}qdd}@qB{Bounds=dddd}}@:")
+        let bounds = c"{CGRect={CGPoint=dd}{CGSize=dd}}@:{CGRect={CGPoint=dd}{CGSize=dd}}d"
+        implement(cls, c"pinBounds:scale:", MarkMethods.bounds(), bounds)
+        implement(cls, c"card:scale:", MarkMethods.bounds(), bounds)
+        implement(cls, c"length", MarkMethods.length(), c"d@:")
+        let intel = std.os.host_arch_raw() is .Some(.X86_64)
+        implement(cls, c"vertical", MarkMethods.vertical(), if intel { c"c@:" } else { c"B@:" })
+        implement(cls, c"dimension:", MarkMethods.dimension(), if intel { c"@@:c" } else { c"@@:B" })
+        Cocoa.register(cls)
+    }
+}
+
+fn mark_slot(mark: NativeMark) -> std.ffi.MutPtr<MarkData> needs { Cocoa, std.Unsafe } {
+    slot<MarkData>(mark.raw, c"_mark")
+}
+
+@c_fn("bs_mark_copy")
+pub fn mark_copy(mark: NativeMark, cmd: Selector, zone: u64) -> NativeMark {
+    provide { Cocoa, std.Unsafe } {
+        let obj = Cocoa.create(Cocoa.lookup(c"BSMark"))
+        let copy = NativeMark { raw: obj.raw }
+        mark_slot(copy).write(mark_slot(mark).read())
+        keep_object(copy.raw, c"bsText", held_object(mark.raw, c"bsText"))
+        copy
+    }
+}
+
+@c_fn("bs_mark_shape")
+pub fn mark_shape(mark: NativeMark, cmd: Selector) -> Shape {
+    provide { Cocoa, std.Unsafe } { mark_slot(mark).read().shape }
+}
+
+@c_fn("bs_mark_set_shape")
+pub fn mark_set_shape(mark: NativeMark, cmd: Selector, move shape: Shape) {
+    provide { Cocoa, std.Unsafe } {
+        let ptr = mark_slot(mark)
+        ptr.write(MarkData { shape, alignment: ptr.read().alignment })
+    }
+}
+
+@c_fn("bs_mark_text")
+pub fn mark_text(mark: NativeMark, cmd: Selector) -> Option<NativeString> {
+    provide { Cocoa } {
+        let raw = held_object(mark.raw, c"bsText")
+        if raw == 0 { .None } else { .Some(NativeString { raw }) }
+    }
+}
+
+@c_fn("bs_mark_set_text")
+pub fn mark_set_text(mark: NativeMark, cmd: Selector, text: Option<NativeString>) {
+    provide { Cocoa } {
+        let raw = match text { .Some(t) => t.raw, .None => 0 }
+        // NSTextView can return a mutable backing string. Take a snapshot.
+        Cocoa.associate(mark.raw, Cocoa.sel(c"bsText"), raw, 3)
+    }
+}
+
+@c_fn("bs_mark_alignment")
+pub fn mark_alignment(mark: NativeMark, cmd: Selector) -> i64 {
+    provide { Cocoa, std.Unsafe } { mark_slot(mark).read().alignment }
+}
+
+@c_fn("bs_mark_align")
+pub fn mark_align(mark: NativeMark, cmd: Selector, alignment: i64) {
+    provide { Cocoa, std.Unsafe } {
+        let ptr = mark_slot(mark)
+        ptr.write(MarkData { shape: ptr.read().shape, alignment })
+    }
+}
+
+@c_fn("bs_mark_annotation")
+pub fn mark_annotation(mark: NativeMark, cmd: Selector) -> Annotation {
+    provide { Cocoa, std.Unsafe, Graphics } {
+        let data = mark_slot(mark).read()
+        let text = mark_text(mark, cmd) ?? native_label("")
+        Annotation { shape: data.shape, text, alignment: data.alignment, editing: false, card: Bounds {} }
+    }
+}
+
+@c_fn("bs_mark_bounds")
+pub fn mark_bounds(mark: NativeMark, cmd: Selector, move image: Bounds, zoom: f64) -> Bounds {
+    provide { Cocoa, Graphics } {
+        let shape = mark_shape(mark, cmd)
+        if cmd.raw == Cocoa.sel(c"pinBounds:scale:").raw {
+            return pin_bounds(image, shape.a.x * zoom, shape.a.y * zoom, shape.number == 0)
+        }
+        measure_card(shape, image, zoom, mark_text(mark, cmd) ?? native_label(""), false).bounds
+    }
+}
+
+@c_fn("bs_mark_dimension")
+pub fn mark_dimension(mark: NativeMark, cmd: Selector, points: bool) -> NativeString {
+    gap_label(mark_shape(mark, cmd), points)
+}
+
+@c_fn("bs_mark_length")
+pub fn mark_length(mark: NativeMark, cmd: Selector) -> f64 {
+    let shape = mark_shape(mark, cmd)
+    std.f64.hypot(shape.a.x - shape.b.x, shape.a.y - shape.b.y)
+}
+
+@c_fn("bs_mark_vertical")
+pub fn mark_vertical(mark: NativeMark, cmd: Selector) -> bool {
+    let shape = mark_shape(mark, cmd)
+    shape.a.x == shape.b.x
+}

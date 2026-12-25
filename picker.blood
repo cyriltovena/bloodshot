@@ -1,0 +1,146 @@
+namespace bloodshot
+
+// The picker can start with the mouse already down. Keep the precise
+// release point until a new press starts another selection.
+@repr(C) @derive(Copy)
+pub struct Picker {
+    down: Point = Point {}, up: Point = Point {}
+    pressed: bool = false, started: bool = false, finished: bool = false
+}
+
+@repr(u32) @derive(Copy, Eq)
+pub enum PointerEvent { Down, Up, Held, Free }
+
+@export("bs_pointer")
+pub fn pointer(mut picker: Picker, event: PointerEvent, at: Point) {
+    let held = event == .Down || event == .Held
+    if picker.finished && !held { return }
+    if event == .Down || (held && !picker.pressed) {
+        picker.down = at
+        picker.started = true
+    }
+    if held || picker.pressed || !picker.started || event == .Up { picker.up = at }
+    picker.pressed = held
+    picker.finished = event == .Up
+}
+
+@repr(u32) @derive(Copy, Eq)
+pub enum CaptureMode { FullScreen, Area, Window }
+
+@repr(u32) @derive(Copy, Eq)
+pub enum RestoreWindow { Hidden, Behind, Front }
+
+@repr(C) @derive(Copy)
+pub struct Visibility { shown: bool = false, active: bool = false }
+
+@repr(C) @derive(Copy)
+pub struct CapturePlan {
+    monitor: bool
+    cancelled: RestoreWindow
+    args: [[u8; 3]; 3] = [[0; 3]; 3]
+    error: [u8; 64] = [0; 64]
+}
+
+// Only the fixed flags go through the policy. AppKit appends the private
+// destination path as one argument to screencapture, without a shell.
+@export("bs_capture")
+pub fn capture_plan(mode: CaptureMode, window: Visibility) -> CapturePlan {
+    let full = mode == .FullScreen
+    let cancelled: RestoreWindow = if window.shown {
+        if window.active { .Front } else { .Behind }
+    } else if full { .Front } else { .Hidden }
+    let plan = CapturePlan { monitor: !full, cancelled }
+    c_text(mut plan.args[0], if full { "-m" } else { "-i" })
+    if mode == .Window {
+        c_text(mut plan.args[1], "-W")
+        c_text(mut plan.args[2], "-x")
+    } else { c_text(mut plan.args[1], "-x") }
+    if full { c_text(mut plan.error, "Could not capture the main display.") }
+    plan
+}
+
+@repr(transparent) @derive(Copy) pub struct Display { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Displays { priv raw: u64 }
+
+extern service Screens {
+    @objc_class("NSScreen") fn screens() -> NativeClass
+    @objc("mainScreen") fn main(cls: NativeClass) -> Display
+    @objc("screens") fn all(cls: NativeClass) -> Displays
+    @objc("count") fn count(list: Displays) -> u64
+    @objc("objectAtIndex:") fn get(list: Displays, index: u64) -> Display
+    @objc("frame") fn bounds(screen: Display) -> Bounds
+}
+
+priv fn overlap(a: Bounds, b: Bounds) -> f64 {
+    let w = std.num.min(a.x + a.w, b.x + b.w) - std.num.max(a.x, b.x)
+    let h = std.num.min(a.y + a.h, b.y + b.h) - std.num.max(a.y, b.y)
+    std.num.max(0.0, w) * std.num.max(0.0, h)
+}
+
+@export("bs_display")
+pub fn shot_display(source: Bounds) -> Display {
+    provide { Screens } {
+        let screens = Screens.all(Screens.screens())
+        let best = 0.0
+        let result = Screens.main(Screens.screens())
+        for i in 0..Screens.count(screens) {
+            let display = Screens.get(screens, i)
+            let area = overlap(source, Screens.bounds(display))
+            if area > best {
+                result = display
+                best = area
+            }
+        }
+        result
+    }
+}
+
+// Quartz counts down from the primary display's top. AppKit counts up.
+@export("bs_screen_rect")
+pub fn screen_rect(window: Bounds) -> Bounds {
+    provide { Screens } {
+        let screens = Screens.all(Screens.screens())
+        if Screens.count(screens) == 0 { return Bounds {} }
+        let primary = Screens.bounds(Screens.get(screens, 0))
+        rect(window.x, primary.y + primary.h - (window.y + window.h), window.w, window.h)
+    }
+}
+
+test "sampled selection survives movement after release and an exact event wins" {
+    let picker = Picker {}
+    pointer(mut picker, .Free, pt(28.0, 27.0))
+    pointer(mut picker, .Held, pt(18.0, 10.0))
+    pointer(mut picker, .Held, pt(-50.0, 90.0))
+    pointer(mut picker, .Free, pt(-82.0, 110.0))
+    pointer(mut picker, .Free, pt(100.0, 100.0))
+    assert picker.down.x == 18.0 && picker.up.x == -82.0
+    pointer(mut picker, .Up, pt(-80.0, 108.0))
+    pointer(mut picker, .Free, pt(-300.0, 50.0))
+    assert picker.up.x == -80.0 && picker.finished
+    assert selection(picker.down, picker.up, picker.started).drag
+    assert overlap(rect(-70.0, 0.0, 100.0, 50.0), rect(-800.0, 10.0, 800.0, 500.0)) == 2800.0
+    assert overlap(rect(-100.0, -20.0, 50.0, 10.0), rect(0.0, 0.0, 100.0, 50.0)) == 0.0
+}
+
+test "a new selection supersedes an earlier release but cursor drift does not" {
+    let p = Picker {}
+    pointer(mut p, .Up, pt(5.0, 10.0))
+    pointer(mut p, .Down, pt(90.0, 30.0))
+    pointer(mut p, .Up, pt(150.0, 210.0))
+    pointer(mut p, .Free, pt(10.0, 20.0))
+    assert p.started && p.finished && same(p.down, pt(90.0, 30.0)) && same(p.up, pt(150.0, 210.0))
+    pointer(mut p, .Held, pt(-400.0, 70.0))
+    pointer(mut p, .Free, pt(-50.0, 30.0))
+    assert same(p.down, pt(-400.0, 70.0)) && same(p.up, pt(-50.0, 30.0))
+}
+
+test "cancel a menu capture without stealing focus or opening the editor" {
+    let window = capture_plan(.Window, Visibility {})
+    assert window.monitor && window.cancelled == .Hidden && window.args[1][1] == 'W'
+    assert window.args[2][1] == 'x' && window.error[0] == 0
+    let area = capture_plan(.Area, Visibility { shown: true })
+    assert area.cancelled == .Behind && area.args[0][1] == 'i' && area.args[1][1] == 'x'
+    let full = capture_plan(.FullScreen, Visibility {})
+    assert !full.monitor && full.cancelled == .Front && full.error[0] != 0 && full.args[0][1] == 'm'
+    assert capture_plan(.Area, Visibility { shown: true, active: true }).cancelled == .Front
+}

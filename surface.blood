@@ -1,0 +1,215 @@
+namespace bloodshot
+
+// The content view owns its session and last rendered scene. AppKit can call
+// back synchronously on a focus change. Publish mutations before changing focus.
+extern service Workspace {
+    @objc("window") fn window(v: NativeView) -> Option<NativeWindow>
+    @objc("undoManager") fn undo_manager(v: NativeView) -> Option<Receiver>
+    @objc("canUndo") fn can_undo(manager: Receiver) -> bool
+    @objc("canRedo") fn can_redo(manager: Receiver) -> bool
+    @objc("makeFirstResponder:") fn focus(w: NativeWindow, v: NativeView) -> bool
+    @objc("firstResponder") fn focused(w: NativeWindow) -> u64
+    @objc("removeFromSuperview") fn remove(v: NativeView)
+    @objc("close") fn close(w: NativeWindow)
+    @objc("numberWithUnsignedLongLong:") fn identifier(cls: NativeClass, id: u64) -> Number
+    @objc("objectForKey:") fn get(dict: Receiver, key: Number) -> Option<NativeView>
+    @objc("setObject:forKey:") fn put(dict: Receiver, v: NativeView, key: Number)
+    @objc("arrayWithObject:") fn list(cls: NativeClass, item: Receiver) -> Receiver
+    @objc("addObject:") fn append(list: Receiver, v: NativeView)
+    @objc("count") fn count(list: Receiver) -> u64
+    @objc("objectAtIndex:") fn at(list: Receiver, index: u64) -> NativeView
+    @objc("toolTip") fn hint(v: NativeView) -> Option<NativeString>
+    @objc("popUpMenuPositioningItem:atLocation:inView:")
+    fn popup(menu: Menu, item: u64, move point: Point, controls: NativeView) -> bool
+    @objc("generalPasteboard") fn clipboard(cls: NativeClass) -> Pasteboard
+    @objc("registerForDraggedTypes:") fn register_types(v: NativeView, types: Titles)
+}
+
+fn receiver(view: NativeView) -> Receiver { Receiver { raw: view.raw } }
+
+fn component(view: NativeView, key: std.ffi.CStr) -> Option<NativeView> needs { Cocoa } {
+    let raw = held_object(view.raw, key)
+    if raw == 0 { .None } else { .Some(NativeView { raw }) }
+}
+
+fn control(view: NativeView, key: std.ffi.CStr) -> NativeView needs { Cocoa } {
+    let raw = held_object(view.raw, key)
+    native_check(raw != 0)
+    NativeView { raw }
+}
+
+fn keep_new(owner: u64, key: std.ffi.CStr, cls: std.ffi.CStr) -> Receiver needs { Cocoa } {
+    let obj = Cocoa.create(Cocoa.lookup(cls))
+    keep_object(owner, key, obj.raw)
+    Cocoa.release(obj.raw)
+    obj
+}
+
+fn session(view: NativeView) -> std.ffi.MutPtr<Session> needs { Cocoa, std.Unsafe } {
+    slot<Session>(view.raw, c"_session")
+}
+
+fn scene(view: NativeView) -> std.ffi.MutPtr<[Element; 64]> needs { Cocoa, std.Unsafe } {
+    slot<[Element; 64]>(view.raw, c"_elements")
+}
+
+fn scene_layout(view: NativeView) -> Layout needs { Cocoa, std.Unsafe } {
+    slot<Layout>(view.raw, c"_layout").read()
+}
+
+fn photo(view: NativeView) -> Option<Image> needs { Cocoa } {
+    let raw = held_object(view.raw, c"bsPhoto")
+    if raw == 0 { .None } else { .Some(Image { raw }) }
+}
+
+fn saved_marks(view: NativeView) -> MarkList needs { Cocoa } {
+    MarkList { raw: control(view, c"bsMarks").raw }
+}
+
+fn active_mark(view: NativeView, key: std.ffi.CStr) -> Option<NativeMark> needs { Cocoa } {
+    let raw = held_object(view.raw, key)
+    if raw == 0 { .None } else { .Some(NativeMark { raw }) }
+}
+
+fn focus_editor(view: NativeView) needs { Workspace, Responders } {
+    let _ = Workspace.focus(Responders.window(view), view)
+}
+
+fn can_undo(view: NativeView) -> bool needs { Workspace } {
+    if Workspace.undo_manager(view) is .Some(manager) { return Workspace.can_undo(manager) }
+    false
+}
+
+fn editor_menu(view: NativeView) -> Menu needs { Cocoa } {
+    Menu { raw: control(view, c"bsCaptureMenu").raw }
+}
+
+fn mode_button(index: u64) -> std.ffi.CStr {
+    match index {
+        0 => c"bsFullScreen"
+        1 => c"bsArea"
+        _ => c"bsWindow"
+    }
+}
+
+fn capture_hint(view: NativeView) needs { Cocoa, Workspace, Controls, Graphics } {
+    if component(view, c"bsCaptureButton") is .Some(button) &&
+        Workspace.hint(control(view, c"bsArea")) is .Some(hint) {
+        Controls.tooltip(button, Graphics.append_text(hint, native_label("  (Space selects a window)")))
+    }
+}
+
+@export("bs_shortcut_hint")
+pub fn shortcut_hint(view: NativeView, shortcut: Option<NativeString>, index: u64) {
+    provide { Cocoa, Workspace, Controls, Graphics, Buttons } {
+        if index >= MODES.len() { return }
+        let .Some(button) = component(view, mode_button(index)) else { return }
+        button_hint(button, shortcut)
+        Buttons.invalidate(button, true)
+        let hint = mode_text(index, true)
+        if shortcut is .Some(key) && Graphics.length(key) != 0 {
+            hint = Graphics.append_text(Graphics.append_text(hint, native_label("  ")), key)
+        }
+        Controls.tooltip(button, hint)
+        if index == 1 { capture_hint(view) }
+    }
+}
+
+fn scene_peer(owner: Receiver, id: u64) -> Option<NativeView> needs { Cocoa, Workspace, Numbers } {
+    let peers = Receiver { raw: held_object(owner.raw, c"bsPeers") }
+    Workspace.get(peers, Workspace.identifier(Numbers.numbers(), id))
+}
+
+fn mount_peer(owner: Receiver, v: NativeView, e: Element) needs { Cocoa, Workspace, Numbers, Controls, Graphics } {
+    let view = NativeView { raw: owner.raw }
+    let peers = Receiver { raw: held_object(owner.raw, c"bsPeers") }
+    Workspace.put(peers, v, Workspace.identifier(Numbers.numbers(), e.id))
+    Controls.add(control(view, c"bsControls"), v)
+    let key = match e.action.part {
+        .WelcomeTitle => c"bsWelcome"
+        .SidebarTitle => c"bsSidebarTitle"
+        .Hint => c"bsHint"
+        .Target => c"bsTarget"
+        .Caption => {
+            if photo(view) is .None { return }
+            c"bsDimensions"
+        }
+        .LoginOffer => c"bsLoginOffer"
+        .CaptureChoice => mode_button(e.action.index.to_u64())
+        .Capture => c"bsCaptureButton"
+        .SelectTool => {
+            Workspace.append(Receiver { raw: held_object(view.raw, c"bsTools") }, v)
+            return
+        }
+        .Copy => c"bsCopyButton"
+        .Units => c"bsUnits"
+        .TogglePinStyle => c"bsPinStyle"
+        .Undo => c"bsUndoButton"
+        .Settings => c"bsSettingsButton"
+        _ => return
+    }
+    keep_object(view.raw, key, v.raw)
+    if e.action.part == .Capture { capture_hint(view) }
+}
+
+@export("bs_update_scene")
+pub fn update_scene(view: NativeView) {
+    provide { Cocoa, TextKit, Workspace, Buttons, std.Unsafe } {
+        if held_object(view.raw, c"bsControls") == 0 { return }
+        let r = TextKit.bounds(view)
+        let model = view_model(session(view).read(), ViewState {
+            width: r.w.to_f32(), height: r.h.to_f32(), writing: held_object(view.raw, c"bsWriter") != 0
+            can_undo: can_undo(view)
+        })
+        let last = slot<Model>(view.raw, c"_lastModel")
+        let layout = scene_layout(view)
+        if layout.count != 0 && last.read() == model { return }
+        let previous = scene(view).read()
+        let next = [Element { bounds: Bounds {} }; 64]
+        let result = present_editor(receiver(view), model, previous[0..layout.count], mut next)
+        native_check(result.count > 0 && result.count <= next.len())
+        scene(view).write(next)
+        slot<Layout>(view.raw, c"_layout").write(result)
+        last.write(model)
+        Buttons.invalidate(view, true)
+    }
+}
+
+@export("bs_new_editor")
+pub fn new_editor(frame: Bounds) -> NativeView {
+    provide { Cocoa, std.Unsafe } {
+        let view = new_view(c"BSEditor", frame)
+        session(view).write(Session {})
+        // Menu targets and global shortcuts exist before the first window at login.
+        let _ = keep_new(view.raw, c"bsCaptureMenu", c"NSMenu")
+        view
+    }
+}
+
+@export("bs_build_controls")
+pub fn build_controls(view: NativeView, clipboard: Pasteboard) {
+    provide { Cocoa, Workspace, TextKit, Scrolling, Controls, Graphics } {
+        keep_object(view.raw, c"bsClipboard", clipboard.raw)
+        let _ = keep_new(view.raw, c"bsMarks", c"NSMutableArray")
+        let _ = keep_new(view.raw, c"bsTools", c"NSMutableArray")
+        let _ = keep_new(view.raw, c"bsPeers", c"NSMutableDictionary")
+        let controls = new_view(c"BSControls", TextKit.bounds(view))
+        Scrolling.resize(controls, 18)
+        Controls.add(view, controls)
+        keep_object(view.raw, c"bsControls", controls.raw)
+        keep_object(view.raw, c"bsTextAlignment", alignment(receiver(view)).raw)
+        update_scene(view)
+        let types = [native_label("public.file-url"), native_label("public.png"), native_label("public.tiff")]
+        Workspace.register_types(view, Controls.labels(Graphics.arrays(), types, types.len()))
+    }
+}
+
+@export("bs_show_login_offer")
+pub fn show_login_offer(view: NativeView, show: bool) {
+    provide { Cocoa, std.Unsafe } {
+        let s = session(view).read()
+        s.offer_login = show
+        session(view).write(s)
+        update_scene(view)
+    }
+}

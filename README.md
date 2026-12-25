@@ -77,7 +77,9 @@ open -R "$(brew --prefix cyriltovena/tap/bloodshot)/libexec/Bloodshot.app"
 
 ![A proposed 44 px move to the right, with a striped strip at the original position](docs/move.png)
 
-**Measure a gap.** Press <kbd>S</kbd> and point at a gap. Tap <kbd>S</kbd> again to flip the ruler between horizontal and vertical. Click to pin the measurement. Double-click to add a target such as **21 → 44 px**. Drag for a manual ruler. For a Retina capture, switch from pixels to points.
+**Measure a gap.** Press <kbd>S</kbd> and point at a gap. Click to pin the measurement or drag for a manual ruler. Tap <kbd>S</kbd> again to flip the live ruler, even during a drag. **↔** or **↕** shows the locked axis. Click **Spacing** to restore automatic detection. For a Retina capture, switch from pixels to points.
+
+**Show the desired gap.** Enter **44** in **Target gap** and press <kbd>Return</kbd>. Click a 21 px gap to mark it **21 → 44 px**. You can also double-click just after you pin a gap to edit its target. In the field, <kbd>S</kbd> keeps the value and flips the ruler. <kbd>Esc</kbd> cancels the edit.
 
 **Attach a note.** Press <kbd>P</kbd> and click to drop a numbered pin. Type a note and press <kbd>Return</kbd>, or press <kbd>Esc</kbd> for the pin alone. The number stays visible in the editor and the exported image. Drag the note to reposition it. Drag the pin to move both. Click either to edit the note. Clear the text and press <kbd>Return</kbd> to remove just the note.
 
@@ -122,12 +124,12 @@ While you edit a label, <kbd>⌘C</kbd> copies the selected text. If you have no
 
 - **Menu bar.** Close the window with <kbd>⌘W</kbd>. The shortcuts stay active. Enable **Open at Login** to start in the menu bar after a restart.
 - **Motion.** Adjust the capture transition, screen glow, border pulse, eye and pointer trail in **Settings**. The eye menu can disable all effects. Bloodshot respects **Reduce Motion**.
-- **Privacy.** Capture, markup and text recognition run on your Mac. Bloodshot needs no account or network connection. It takes still images without audio and removes its temporary capture folder when the screenshot tool exits.
+- **Privacy.** Capture, markup and text recognition run offline on your Mac. Bloodshot needs no account. It takes still images without audio and removes its temporary capture folder when the screenshot tool exits.
 - **Session.** Bloodshot keeps one image and its undo history in memory. Save important images before you quit with <kbd>⌘Q</kbd>.
 
 ## Build from source
 
-Use an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood). The project pins Blood **0.0.23**. The first build fetches the UI packages in [package.lock](package.lock).
+Use an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood). The project pins Blood **0.0.23**. The first build fetches the dependencies in [package.lock](package.lock).
 
 ```sh
 git clone https://github.com/cyriltovena/bloodshot.git
@@ -138,12 +140,18 @@ make test
 make run
 ```
 
-Blood’s `ui.Scene` and `ui.View` define the [welcome screen and editor](interface.blood) and [Settings](settings.blood). The [AppKit backend](appkit.blood) connects the scene to native controls. Blood also handles [geometry](annotations.blood) and [pixel measurements](spacing.blood). AppKit handles windows, menus, capture, shortcuts, text input and the clipboard. Metal renders the optional pointer effects.
+The explicit toolchain selection applies to this shell. Newer Blood launchers can reject an older checkout pin without it.
+
+Blood’s `ui.Scene` and `ui.View` define the [editor](interface.blood), [Settings](settings.blood) and [screen access guide](access.blood). The [AppKit backend](appkit.blood) updates [native controls](peers.blood) by scene ID so a resize preserves keyboard focus and text selection.
+
+The [Blood session](session.blood) handles tool input, gestures and [ruler measurements](spacing.blood). The [canvas](canvas.blood) and [export path](export.blood) share the same drawing code. Blood also builds the [menus](menus.blood), draws the [eye](icon.blood), places the [capture](capture.blood) and submits the [Metal effects](metal.blood).
+
+The [Blood entry point](main.blood) starts [AppKit](app.blood) and registers the [native editor](editor_class.blood). Blood owns the [undo history](history.blood), [text cards](cards.blood), [permission guide](permission.blood) and calls to [screencapture](screenshot.blood), [Vision](recognition.blood), [Carbon hotkeys](hotkeys.blood) and [login services](login.blood). The [Metal shader](Flow.metal) runs on the GPU. The Objective-C files in [tests](tests) and [bench](bench) drive the native controls from outside the application.
 
 <details>
 <summary><strong>Development builds, tests and packaging</strong></summary>
 
-The default compiler is `~/.blood/bin/blood`. Override `BLOOD` or `BUNDLE` on the make command line if needed. The app includes `Contents/Frameworks/libBloodshot.dylib`. Move the whole bundle.
+The default compiler is `~/.blood/bin/blood`. Override `BLOOD` or `BUNDLE` on the make command line if needed. The app contains a single universal executable. Move the whole bundle to keep the shader, artwork and licenses with it.
 
 For a stable local identity across development builds, quit the installed app and use one Apple Development certificate.
 
@@ -155,15 +163,23 @@ open ~/Applications/Bloodshot.app
 
 For later updates, quit Bloodshot and run `make install`. The Makefile reuses the installed development identity.
 
-`make test` runs Blood tests and an AppKit smoke test. It checks layout, tool actions, ruler direction, pins, markup, redaction, undo, text recognition, PNG export and both copy preferences. On a Metal device it checks the pointer trail, image mask and fade.
+`make check` checks and lints all Bloodshot sources. Blood 0.0.23 [documents a limitation in the external `objc` package](https://github.com/anomalyco/blood/tree/f3fc22cb0beab5bef698feaf274a7d472deb61af/pkg/objc#readme). Bare `blood check` also checks seven unused helpers in that package and rejects their raw memory access.
 
-Tests use synthetic images, simulated permission responses and a private clipboard. They do not capture your screen, register global shortcuts, change login items or send anything to a chat. The README shows the native editor and an exported image from the synthetic [Leech](https://github.com/cyriltovena/leech) example. To refresh them, inspect `build/editor.png` and `build/move.png` before you copy them to `docs/`.
+`make test` runs the Blood tests, a clipboard round trip in the production executable and a separate AppKit test bundle. It checks layout, tool actions, ruler direction, pins, markup, redaction, undo, text recognition, PNG export and both copy preferences. On a Metal device it checks the pointer trail, image mask and fade.
 
-`make release` tests the app on the build Mac. It checks both architectures in the executable and library, their deployment targets, signatures and the extracted bundle. It writes the archive and SHA-256 checksum to `dist/`. On an Intel Mac, run `mkdir -p build && Bloodshot.app/Contents/MacOS/Bloodshot --smoke` from the extracted directory. The test saves sample images in `build/`.
+See the [local benchmark guide](bench/README.md) to compare CPU time, memory, GPU time and app size across builds.
+
+Tests use synthetic images, simulated permission responses and a private clipboard. They do not capture your screen, register global shortcuts, change login items or send anything to a chat. To also test a live GitHub check, cancellation and retry, run `build/test/Bloodshot.app/Contents/MacOS/Bloodshot --live-updates` after `make test`. This optional test never installs an update.
+
+The README shows the native editor and an exported image from the synthetic [Leech](https://github.com/cyriltovena/leech) example. To refresh them, inspect `build/editor.png` and `build/move.png` before you copy them to `docs/`.
+
+`make release` tests the app on the build Mac. It checks both architectures, deployment targets, signatures and the extracted bundle. It writes the archive and SHA-256 checksum to `dist/`. To test the extracted app on either architecture, run `Bloodshot.app/Contents/MacOS/Bloodshot --smoke` from its parent directory.
 
 </details>
 
 ## Update or uninstall
+
+**Check for updates.** Choose **Check for Updates…** from the Bloodshot menu or the menu bar. This is the only action that asks GitHub for the latest stable release. It sends no screenshots, annotations or clipboard data. Bloodshot uses [Transfusion](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.3) to check the release and shows the notes as plain text. **View Release** opens the release on GitHub. There are no automatic checks, installs or restarts.
 
 **Update.** Quit Bloodshot. Run `brew update` and then `brew upgrade cyriltovena/tap/bloodshot`. For a manual update, replace the app at its current location.
 
@@ -171,4 +187,4 @@ Tests use synthetic images, simulated permission responses and a private clipboa
 
 ## License
 
-[MIT](LICENSE) © 2026 Cyril Tovena. See the [Blood license](third-party/blood/LICENSE), [third-party notices](third-party/blood/THIRD-PARTY-NOTICES.md) and [Unicode license](third-party/blood/UNICODE-LICENSE.txt).
+[MIT](LICENSE) © 2026 Cyril Tovena. See the [Transfusion license](third-party/transfusion/LICENSE), [Blood license](third-party/blood/LICENSE), [third-party notices](third-party/blood/THIRD-PARTY-NOTICES.md) and [Unicode license](third-party/blood/UNICODE-LICENSE.txt).

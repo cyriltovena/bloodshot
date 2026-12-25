@@ -1,0 +1,96 @@
+namespace bloodshot
+
+// These are the keys used by existing installations. Register defaults in
+// memory only. Persistent writes happen in response to a setting change.
+const CLOSE_KEY: str = "CloseEditorAfterCopy"
+const LOGIN_KEY: str = "DismissedLoginOffer"
+const MOTION_KEY: str = "AnimationsEnabled"
+const SPEED_KEY: str = "AnimationSpeed"
+
+struct EffectChoice { name: str, key: str }
+const EFFECTS: [EffectChoice; 5] = [
+    EffectChoice { name: "Move shot into editor", key: "AnimateShot" }
+    EffectChoice { name: "Screen glow and drips", key: "AnimateScreen" }
+    EffectChoice { name: "Image border pulse", key: "AnimateImageBorder" }
+    EffectChoice { name: "Eye and blood tear", key: "AnimateEye" }
+    EffectChoice { name: "Blood flow on hover", key: "AnimateBloodFlow" }
+]
+
+@repr(transparent) @derive(Copy) struct Defaults { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Dictionary { priv raw: u64 }
+
+extern service Preferences {
+    @objc_class("NSUserDefaults") fn defaults() -> NativeClass
+    @objc("standardUserDefaults") fn standard(cls: NativeClass) -> Defaults
+    @objc("boolForKey:") fn flag(d: Defaults, key: NativeString) -> bool
+    @objc("integerForKey:") fn integer(d: Defaults, key: NativeString) -> i64
+    @objc("setBool:forKey:") fn write_flag(d: Defaults, value: bool, key: NativeString)
+    @objc("setInteger:forKey:") fn write_integer(d: Defaults, value: i64, key: NativeString)
+    @objc_class("NSDictionary") fn dictionaries() -> NativeClass
+    @objc("dictionaryWithObjects:forKeys:count:")
+    fn dictionary(cls: NativeClass, @ptr values: [Number], @ptr keys: [NativeString], count: u64) -> Dictionary
+    @objc("registerDefaults:") fn register(d: Defaults, table: Dictionary)
+}
+
+fn defaults() -> Defaults needs { Preferences } { Preferences.standard(Preferences.defaults()) }
+
+@export("bs_defaults")
+pub fn register_defaults() {
+    provide { Preferences, Graphics, Numbers } {
+        let on = Numbers.boolean(Numbers.numbers(), true)
+        let keys = [native_label(MOTION_KEY); 8]
+        let values = [on; 8]
+        keys[1] = native_label(CLOSE_KEY)
+        keys[2] = native_label(SPEED_KEY)
+        values[2] = Numbers.integer(Numbers.numbers(), 1)
+        for i in 0..EFFECTS.len() { keys[i+3] = native_label(EFFECTS[i].key) }
+        let table = Preferences.dictionary(Preferences.dictionaries(), values, keys, keys.len())
+        Preferences.register(defaults(), table)
+    }
+}
+
+@export("bs_close_on_copy")
+pub fn close_on_copy() -> bool {
+    provide { Preferences, Graphics } { Preferences.flag(defaults(), native_label(CLOSE_KEY)) }
+}
+
+@export("bs_login")
+pub fn login_status(state: Login, menu: MenuItem) -> LoginView {
+    provide { Preferences, Graphics, Menus } {
+        let view = login_view(state, Preferences.flag(defaults(), native_label(LOGIN_KEY)))
+        Menus.state(menu, if state == .Enabled { 1 } else { 0 })
+        Menus.title(menu, element_text(view.title))
+        view
+    }
+}
+
+@export("bs_motion")
+pub fn playback(reduced: bool) -> Motion {
+    provide { Preferences, Graphics } {
+        let d = defaults()
+        let current = [false; 5]
+        for i in 0..EFFECTS.len() { current[i] = Preferences.flag(d, native_label(EFFECTS[i].key)) }
+        motion(MotionOptions {
+            enabled: Preferences.flag(d, native_label(MOTION_KEY)), reduced
+            speed: Preferences.integer(d, native_label(SPEED_KEY))
+            fly: current[0], drips: current[1], pulse: current[2], eye: current[3], flow: current[4]
+        })
+    }
+}
+
+@export("bs_setting")
+pub fn change_setting(part: Part, index: u64, value: i64) {
+    provide { Preferences, Graphics } {
+        let d = defaults()
+        match part {
+            .Dismiss => Preferences.write_flag(d, true, native_label(LOGIN_KEY))
+            .CloseOnCopy => Preferences.write_flag(d, value == 1, native_label(CLOSE_KEY))
+            .Animations => Preferences.write_flag(d, value == 1, native_label(MOTION_KEY))
+            .Speed if value >= 0 && value <= 2 => Preferences.write_integer(d, value, native_label(SPEED_KEY))
+            .Effect => {
+                if index < EFFECTS.len() { Preferences.write_flag(d, value == 1, native_label(EFFECTS[index].key)) }
+            }
+            _ => {}
+        }
+    }
+}

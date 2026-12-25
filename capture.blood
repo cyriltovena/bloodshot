@@ -1,0 +1,114 @@
+namespace bloodshot
+
+// Capture and window coordinates are in global macOS points, including
+// negative positions on displays to the left of the primary screen.
+@repr(C) @derive(Copy)
+pub struct Selection { drag: bool, down: Point, up: Point, focus: Point }
+
+@export("bs_selection")
+pub fn selection(down: Point, up: Point, started: bool) -> Selection {
+    let drag = started && std.f64.hypot(up.x-down.x, up.y-down.y) > 3.0
+    let focus = if drag { center(between(down, up)) } else { up }
+    Selection { drag, down, up, focus }
+}
+
+fn centered(at: Point, w: f64, h: f64) -> Bounds {
+    Bounds { x: at.x - w/2.0, y: at.y - h/2.0, w, h }
+}
+
+// Space can change the capture type while the system picker is open.
+// Use the actual image size and the last precise cursor position.
+@export("bs_shot")
+pub fn shot(s: Selection, w: f64, h: f64, window: Bounds) -> Bounds {
+    if s.drag {
+        return Bounds {
+            x: if s.up.x < s.down.x { s.up.x } else { s.up.x - w }
+            y: if s.up.y < s.down.y { s.up.y } else { s.up.y - h }
+            w, h
+        }
+    }
+    // A window capture may include a transparent shadow on each side.
+    let near = window.w > 0.0 && window.h > 0.0 && (w-window.w).abs() < 128.0 && (h-window.h).abs() < 128.0
+    centered(if near { center(window) } else { s.up }, w, h)
+}
+
+priv fn place(wanted: f64, start: f64, length: f64, size: f64) -> f64 {
+    let margin = if length >= size + 24.0 { 12.0 } else { 0.0 }
+    std.num.clamp(std.f64.round(wanted), start + margin, start + length - size - margin)
+}
+
+@export("bs_window")
+pub fn editor_window(w: f64, h: f64, source: Bounds, visible: Bounds) -> Bounds {
+    let frame = centered(center(source), std.num.min(w, visible.w), std.num.min(h, visible.h))
+    frame.x = place(frame.x, visible.x, visible.w, frame.w)
+    frame.y = place(frame.y, visible.y, visible.h, frame.h)
+    frame
+}
+
+@export("bs_guide")
+pub fn guide_position(settings: Bounds, w: f64, h: f64, screen: Bounds) -> Point {
+    let left = settings.x - w - 12.0
+    let right = settings.x + settings.w + 12.0
+    let x = if left >= screen.x { left } else { right }
+    let y = std.f64.round(center(settings).y - h/2.0)
+    Point {
+        x: if x + w > screen.x + screen.w { screen.x } else { x }
+        y: std.num.max(screen.y, std.num.min(y, screen.y + screen.h - h))
+    }
+}
+
+@repr(C)
+pub struct Arrival {
+    tile: Bounds
+    beat: f64, edge_offset: f64, edge_opacity: f64, tile_opacity: f64, editor_opacity: f64
+}
+
+fn ease(phase: f64, a: f64, b: f64) -> f64 {
+    let t = std.num.clamp((phase - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+@export("bs_arrival")
+pub fn arrival(source: Bounds, target: Bounds, phase: f64) -> Arrival {
+    let t = ease(phase, 0.0, 0.65)
+    let tile = Bounds {
+        x: source.x + (target.x - source.x)*t, y: source.y + (target.y - source.y)*t
+        w: source.w + (target.w - source.w)*t, h: source.h + (target.h - source.h)*t
+    }
+    Arrival {
+        tile
+        beat: ease(phase, 0.0, 0.16) * (1.0 - ease(phase, 0.18, 0.92))
+        edge_offset: 85.0 * (1.0 - ease(phase, 0.0, 0.34))
+        edge_opacity: 1.0 - ease(phase, 0.32, 0.82)
+        tile_opacity: 1.0 - ease(phase, 0.74, 0.96)
+        editor_opacity: ease(phase, 0.39, 0.74)
+    }
+}
+
+test "selection uses the cursor release, preserves shadows and stays on a secondary display" {
+    let down = Point { x: -901.0, y: 308.0 }
+    let up = Point { x: -1300.0, y: 130.0 }
+    let backwards = selection(down, up, true)
+    assert backwards.drag
+    let r = shot(backwards, 400.0, 180.0, Bounds {})
+    assert r.x == up.x && r.y == up.y
+    let visible = Bounds { x: -1440.0, y: 35.0, w: 1440.0, h: 860.0 }
+    let w = editor_window(1020.0, 640.0, r, visible)
+    assert w.x == -1428.0 && w.y == 47.0
+    let click = selection(up, down, false)
+    let shadow = shot(click, 440.0, 210.0, r)
+    assert !click.drag && shadow.x == r.x - 20.0 && shadow.y == r.y - 15.0
+    let far = shot(click, 1000.0, 400.0, r)
+    assert center(far).x == down.x && center(far).y == down.y
+}
+
+test "arrival lands on the canvas before the edge and glow vanish" {
+    let src = Bounds { x: -810.0, y: 45.0, w: 400.0, h: 180.0 }
+    let dst = Bounds { x: -650.0, y: 199.0, w: 600.0, h: 270.0 }
+    let from = arrival(src, dst, 0.0)
+    assert from.tile.x == src.x && from.editor_opacity == 0.0 && from.tile_opacity == 1.0
+    let hit = arrival(src, dst, 0.65)
+    assert hit.tile.x == dst.x && hit.tile.w == dst.w && hit.beat > 0.0
+    let end = arrival(src, dst, 1.0)
+    assert end.edge_opacity == 0.0 && end.editor_opacity == 1.0 && end.beat == 0.0 && end.tile_opacity == 0.0
+}

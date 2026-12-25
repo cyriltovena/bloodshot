@@ -1,0 +1,102 @@
+namespace bloodshot
+
+// The same Blood scene that positions the AppKit controls defines the
+// sidebar, selected tool, canvas border and welcome screen behind them.
+priv fn backdrop(bounds: Bounds, field: Bounds, welcome: bool) needs { Graphics } {
+    fill(rounded(bounds, 0.0), rgb(0x210910))
+    let g = gradient([rgb(0xa70c28), rgb(0x530619), rgb(0x1c050f)])
+    defer Graphics.release(move g)
+    Graphics.radial(g, field, pt(-0.45, -0.65))
+    let grid = Graphics.path(Graphics.paths())
+    let bottom = field.y + field.h - (if welcome { 40.0 } else { 0.0 })
+    let x = field.x + 14.0
+    while x < field.x + field.w {
+        let y = 50.0
+        while y < bottom {
+            Graphics.append(grid, rect(x, y, 1.0, 1.0))
+            y += 20.0
+        }
+        x += 20.0
+    }
+    fill(grid, Graphics.alpha(Graphics.white(Graphics.colors()), 0.10))
+}
+
+priv fn draw_tool(e: Element) needs { Graphics } {
+    let r = e.bounds
+    if e.selected {
+        let pill = rounded(inset(r, -7.0, 0.0), e.radius.to_f64())
+        shade(pill, rgb(e.background), rgb(0xb00022), 90.0)
+    }
+    // Key dispatch pauses during text input, but the key cap remains visible.
+    let letter = native_bytes([std.text.ascii_upper(TOOLS[tool_index(e.action.tool)].key)])
+    let ink = rgb(if e.selected { 0xffe6e9 } else { 0xb38892 })
+    centered_text(letter, pt(r.x + r.w - 8.0, center(r).y), mono_style(10.0, ink))
+}
+
+@export("bs_backdrop")
+pub fn draw_backdrop(bounds: Bounds, elements: [Element]) {
+    provide { Graphics } {
+        let field = bounds
+        let image = Bounds {}
+        for e in elements {
+            match e.action.part {
+                .Backdrop => field = e.bounds
+                .Canvas => image = e.bounds
+                _ => {}
+            }
+        }
+        backdrop(bounds, field, image.w <= 0.0)
+        if image.w <= 0.0 { return }
+        for e in elements {
+            match e.action.part {
+                .Rule => {
+                    Graphics.ink(rgb(e.background))
+                    Graphics.fill_rect(e.bounds)
+                }
+                .SelectTool => draw_tool(e)
+                _ => {}
+            }
+        }
+        Graphics.save(Graphics.contexts())
+        defer Graphics.restore(Graphics.contexts())
+        shadow(pt(0.0, -4.0), 14.0, Graphics.alpha(Graphics.black(Graphics.colors()), 0.45))
+        frame_rect(inset(image, -0.5, -0.5), 1.0, 0x783543)
+    }
+}
+
+@repr(C) @derive(Copy)
+pub struct ButtonFace {
+    bounds: Bounds
+    hovered: bool = false, dimmed: bool = false, mask: bool = false
+}
+
+@export("bs_choice")
+pub fn draw_choice(style: Element, face: ButtonFace, glyph: Image, title: NativeString, key: NativeString) {
+    provide { Graphics } {
+        let path = rounded(inset(face.bounds, 0.5, 0.5), style.radius.to_f64())
+        if face.mask { Graphics.fill(path); return }
+        let white = Graphics.white(Graphics.colors())
+        let black = Graphics.black(Graphics.colors())
+        if style.background != 0 {
+            shade(path, rgb(style.background), rgb(0xb70829), 90.0)
+        } else {
+            shade(path, Graphics.alpha(white, 0.115), Graphics.alpha(white, 0.045), 90.0)
+        }
+        if face.dimmed { fill(path, Graphics.alpha(black, 0.25)) }
+        else if face.hovered { fill(path, Graphics.alpha(white, 0.10)) }
+        stroke(path, 1.0, Graphics.alpha(white, if face.hovered { 0.48 } else { 0.19 }))
+
+        let x = center(face.bounds).x
+        let size = Graphics.image_size(glyph)
+        let r = rect(std.f64.round(x - size.x / 2.0), std.f64.round(26.0 - size.y / 2.0), size.x, size.y)
+        Graphics.image(glyph, r, Bounds {}, 2, 1.0, true, 0)
+        centered_text(title, pt(x, 54.0), semibold_style(style.size.to_f64(), rgb(style.ink)))
+        if Graphics.length(key) != 0 {
+            let attrs = medium_style(12.0, rgb(0xffdddf))
+            let w = std.f64.ceil(Graphics.size(key, attrs).x) + 16.0
+            let cap = rounded(rect(std.f64.round(x - w / 2.0), 70.0, w, 20.0), 6.0)
+            fill(cap, Graphics.alpha(black, 0.18))
+            centered_text(key, pt(x, 80.0), attrs)
+        }
+    }
+}

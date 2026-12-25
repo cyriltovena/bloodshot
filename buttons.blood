@@ -1,0 +1,122 @@
+namespace bloodshot
+
+// Actual NSButtons keep AppKit focus, tracking, keyboard and accessibility.
+// A scene id is independent of the menu/tool tag used by the same button.
+@derive(Copy)
+struct ChoiceState { style: Element, hovered: bool = false }
+
+extern service Buttons {
+    @c_symbol("bs_choice_insets") fn insets() -> std.ffi.CFn<fn(NativeView, Selector) -> Bounds>
+    @c_symbol("bs_choice_hover") fn hover() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_choice_mask") fn mask() -> std.ffi.CFn<fn(NativeView, Selector) -> ()>
+    @c_symbol("bs_choice_paint") fn paint() -> std.ffi.CFn<fn(NativeView, Selector, move Bounds) -> ()>
+    @c_symbol("bs_choice_hint") fn hint() -> std.ffi.CFn<fn(NativeView, Selector) -> Option<NativeString>>
+    @objc("isHighlighted") fn highlighted(view: NativeView) -> bool
+    @objc("isEnabled") fn enabled(view: NativeView) -> bool
+    @objc("image") fn image(view: NativeView) -> Image
+    @objc("title") fn title(view: NativeView) -> NativeString
+    @objc("setNeedsDisplay:") fn invalidate(view: NativeView, value: bool)
+    @objc("initWithRect:options:owner:userInfo:")
+    fn init(area: NativeView, move r: Bounds, flags: u64, owner: NativeView, info: u64) -> NativeView
+    @objc("addTrackingArea:") fn attach(view: NativeView, area: NativeView)
+}
+
+@export("bs_register_buttons")
+pub fn register_buttons() {
+    provide { Cocoa, Responders, Buttons } {
+        let scene = subclass(c"NSButton", c"BSSceneButton")
+        add_slot<u64>(scene, c"_sceneID")
+        Cocoa.register(scene)
+
+        let choice = subclass(c"BSSceneButton", c"BSCaptureChoice")
+        add_slot<ChoiceState>(choice, c"_choice")
+        override_method(choice, c"alignmentRectInsets", Buttons.insets())
+        override_method(choice, c"isFlipped", Responders.flipped())
+        override_method(choice, c"mouseEntered:", Buttons.hover())
+        override_method(choice, c"mouseExited:", Buttons.hover())
+        override_method(choice, c"drawFocusRingMask", Buttons.mask())
+        override_method(choice, c"drawRect:", Buttons.paint())
+        implement(choice, c"shortcut", Buttons.hint(), c"@@:")
+        Cocoa.register(choice)
+    }
+}
+
+fn add_tracking(view: NativeView, options: u64) -> NativeView needs { Cocoa, Buttons } {
+    let area = Buttons.init(Cocoa.alloc(Cocoa.lookup(c"NSTrackingArea")), Bounds {}, options, view, 0)
+    Buttons.attach(view, area)
+    Cocoa.release(area.raw)
+    area
+}
+
+fn scene_button(owner: Receiver, e: Element) -> NativeView needs { Cocoa, Buttons, Controls, EditorViews, std.Unsafe } {
+    let choice = e.action.part == .CaptureChoice
+    let v = new_view(if choice { c"BSCaptureChoice" } else { c"BSSceneButton" }, Bounds {})
+    slot<u64>(v.raw, c"_sceneID").write(e.id)
+    Controls.target(v, owner)
+    Controls.action(v, Cocoa.sel(c"performControl:"))
+    if choice {
+        slot<ChoiceState>(v.raw, c"_choice").write(ChoiceState { style: e })
+        EditorViews.bordered(v, false)
+        let _ = add_tracking(v, 0x221) // enter/exit, key window, visible rect
+    }
+    v
+}
+
+@export("bs_button_id")
+pub fn button_id(view: Option<NativeView>) -> u64 {
+    provide { Cocoa, std.Unsafe } {
+        match view {
+            .Some(v) => slot<u64>(v.raw, c"_sceneID").read()
+            .None => 0
+        }
+    }
+}
+
+@export("bs_button_hint")
+pub fn button_hint(view: NativeView, key: Option<NativeString>) {
+    provide { Cocoa } {
+        let raw = match key { .Some(k) => k.raw, .None => 0 }
+        Cocoa.associate(view.raw, Cocoa.sel(c"bsShortcut"), raw, 3) // OBJC_ASSOCIATION_COPY_NONATOMIC
+    }
+}
+
+@c_fn("bs_choice_hint")
+pub fn choice_hint(view: NativeView, cmd: Selector) -> Option<NativeString> {
+    provide { Cocoa } {
+        let raw = held_object(view.raw, c"bsShortcut")
+        if raw == 0 { .None } else { .Some(NativeString { raw }) }
+    }
+}
+
+@c_fn("bs_choice_insets")
+pub fn choice_insets(view: NativeView, cmd: Selector) -> Bounds { Bounds {} }
+
+@c_fn("bs_choice_hover")
+pub fn choice_hover(view: NativeView, cmd: Selector, event: Receiver) {
+    provide { Buttons, Cocoa, std.Unsafe } {
+        let ptr = slot<ChoiceState>(view.raw, c"_choice")
+        let state = ptr.read()
+        state.hovered = cmd.raw == Cocoa.sel(c"mouseEntered:").raw
+        ptr.write(move state)
+        Buttons.invalidate(view, true)
+    }
+}
+
+@c_fn("bs_choice_mask")
+pub fn choice_mask(view: NativeView, cmd: Selector) {
+    choice_paint(view, cmd, Bounds {})
+}
+
+@c_fn("bs_choice_paint")
+pub fn choice_paint(view: NativeView, cmd: Selector, move dirty: Bounds) {
+    provide { Cocoa, TextKit, Buttons, Graphics, std.Unsafe } {
+        let state = slot<ChoiceState>(view.raw, c"_choice").read()
+        let face = ButtonFace {
+            bounds: TextKit.bounds(view), hovered: state.hovered
+            dimmed: Buttons.highlighted(view) || !Buttons.enabled(view)
+            mask: cmd.raw == Cocoa.sel(c"drawFocusRingMask").raw
+        }
+        let title = choice_hint(view, cmd) ?? native_label("")
+        draw_choice(state.style, face, Buttons.image(view), Buttons.title(view), title)
+    }
+}

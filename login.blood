@@ -1,0 +1,119 @@
+namespace bloodshot
+
+extern service LoginItems {
+    @objc_class("SMAppService") fn services() -> NativeClass
+    @objc("mainAppService") fn main(cls: NativeClass) -> Receiver
+    @objc("status") fn status(service: Receiver) -> i64
+    @objc("openSystemSettingsLoginItems") fn open(cls: NativeClass)
+    @objc("registerAndReturnError:") fn register(service: Receiver, mut error: u64) -> bool
+    @objc("unregisterAndReturnError:") fn unregister(service: Receiver, mut error: u64) -> bool
+    @objc("localizedDescription") fn description(error: Receiver) -> NativeString
+    @objc("beginSheetModalForWindow:completionHandler:") fn show(alert: Alert, window: NativeWindow, callback: u64)
+    @objc_class("NSAppleEventManager") fn events() -> NativeClass
+    @objc("sharedAppleEventManager") fn shared(cls: NativeClass) -> Receiver
+    @objc("currentAppleEvent") fn current(manager: Receiver) -> Option<Receiver>
+    @objc("eventID") fn id(event: Receiver) -> u32
+    @objc("paramDescriptorForKeyword:") fn param(event: Receiver, key: u32) -> Option<Receiver>
+    @objc("enumCodeValue") fn code(value: Receiver) -> u32
+}
+
+@export("bs_login_launch")
+pub fn login_launch(event: Option<Receiver>) -> bool {
+    provide { LoginItems } {
+        // kAEOpenApplication, keyAEPropData, keyAELaunchedAsLogInItem
+        if event is .Some(e) && LoginItems.id(e) == 0x6f617070 &&
+            LoginItems.param(e, 0x70726474) is .Some(value) {
+            return LoginItems.code(value) == 0x6c676974
+        }
+        false
+    }
+}
+
+fn login_state(status: i64) -> Login {
+    match status { 1 => .Enabled, 2 => .Review, _ => .Off }
+}
+
+@export("bs_display_login")
+pub fn display_login(owner: Receiver, status: i64) {
+    provide { Cocoa, std.Unsafe } {
+        let state = login_state(status)
+        let item = MenuItem { raw: held_object(owner.raw, c"bsTrayLogin") }
+        let view = login_status(state, item)
+        if app_settings(owner) is .Some(panel) { panel_login(panel, state, view) }
+        show_login_offer(app_editor(owner), view.offer)
+    }
+}
+
+@export("bs_refresh_login")
+pub fn refresh_login(owner: Receiver) {
+    provide { LoginItems } {
+        display_login(owner, LoginItems.status(LoginItems.main(LoginItems.services())))
+    }
+}
+
+@c_fn("bs_dismiss_offer")
+pub fn dismiss_offer(owner: Receiver, cmd: Selector) {
+    provide { Cocoa } {
+        change_setting(.Dismiss, 0, 1)
+        show_login_offer(app_editor(owner), false)
+    }
+}
+
+@c_fn("bs_review_login")
+pub fn review_login(owner: Receiver, cmd: Selector) {
+    provide { LoginItems } { LoginItems.open(LoginItems.services()) }
+}
+
+@export("bs_set_login")
+pub fn set_login(owner: Receiver, enabled: bool) {
+    provide { Cocoa, LoginItems, KeyEvents, Alerts, Graphics } {
+        let service = LoginItems.main(LoginItems.services())
+        let error = 0u64
+        match login_change(login_state(LoginItems.status(service)), enabled, .Request) {
+            .Review => {
+                refresh_login(owner)
+                LoginItems.open(LoginItems.services())
+                return
+            }
+            .Register => { let _ = LoginItems.register(service, mut error) }
+            .Unregister => { let _ = LoginItems.unregister(service, mut error) }
+            _ => {}
+        }
+        let status = LoginItems.status(service)
+        let result = login_change(login_state(status), enabled, .Result)
+        if result != .Failed { dismiss_offer(owner, Cocoa.sel(c"dismissLoginOffer")) }
+        display_login(owner, status)
+        if result != .Done { KeyEvents.settings(owner) }
+        if result == .Failed && app_window(owner, c"bsSettings") is .Some(panel) {
+            let alert = Alert { raw: Cocoa.create(Cocoa.lookup(c"NSAlert")).raw }
+            defer Cocoa.release(alert.raw)
+            Alerts.title(alert, native_label("Could not change Open at Login"))
+            let detail = if error != 0 { LoginItems.description(Receiver { raw: error }) }
+                else { native_label("Check Bloodshot in System Settings → Login Items.") }
+            Alerts.detail(alert, detail)
+            LoginItems.show(alert, panel, 0)
+        }
+    }
+}
+
+@c_fn("bs_enable_login")
+pub fn enable_login(owner: Receiver, cmd: Selector) { set_login(owner, true) }
+
+@c_fn("bs_toggle_login")
+pub fn toggle_login(owner: Receiver, cmd: Selector, sender: NativeView) {
+    provide { Cocoa, Controls } {
+        let menu = held_object(owner.raw, c"bsTrayLogin") == sender.raw
+        set_login(owner, Controls.checked(sender) == (if menu { 0 } else { 1 }))
+    }
+}
+
+@c_fn("bs_menu_update")
+pub fn menu_update(owner: Receiver, cmd: Selector, menu: Menu) { refresh_login(owner) }
+
+@c_fn("bs_app_active")
+pub fn app_active(owner: Receiver, cmd: Selector, notification: u64) {
+    provide { Cocoa } {
+        if held_object(owner.raw, c"bsTrayLogin") != 0 { refresh_login(owner) }
+        refresh_access(owner)
+    }
+}

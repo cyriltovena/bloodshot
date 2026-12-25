@@ -1,0 +1,226 @@
+namespace bloodshot
+
+extern service KeyEvents {
+    @objc("showSettings") fn settings(app: Receiver)
+    @objc("enableLogin") fn enable_login(app: Receiver)
+    @objc("dismissLoginOffer") fn dismiss(app: Receiver)
+    @objc("tag") fn tag(sender: Receiver) -> i64
+    @objc("isKindOfClass:") fn kind(sender: Receiver, cls: NativeClass) -> bool
+    @objc("isKeyWindow") fn key_window(window: NativeWindow) -> bool
+    @objc("keyEquivalent") fn key(sender: Receiver) -> NativeString
+    @objc("characterAtIndex:") fn character(s: NativeString, index: u64) -> u16
+    @objc("isARepeat") fn repeating(event: Receiver) -> bool
+    @objc_super("keyDown:") fn forward(view: NativeView, cls: NativeClass, event: Receiver)
+}
+
+@export("bs_route_editor")
+pub fn route_editor(view: NativeView, button: Option<NativeView>, key: u32, repeated: bool) -> Action {
+    update_scene(view)
+    provide { Cocoa, std.Unsafe } {
+        let s = session(view).read()
+        let elements = scene(view).read()
+        let model = slot<Model>(view.raw, c"_lastModel").read()
+        let peers = elements[0..scene_layout(view).count]
+        let action = route_input(mut s, model, peers, button_id(button), key, repeated)
+        session(view).write(s)
+        action
+    }
+}
+
+fn tool_button(view: NativeView, index: u64) -> Option<NativeView> needs { Cocoa, Workspace } {
+    let list = held_object(view.raw, c"bsTools")
+    if list == 0 || index >= Workspace.count(Receiver { raw: list }) { return .None }
+    .Some(Workspace.at(Receiver { raw: list }, index))
+}
+
+@export("bs_select_move")
+pub fn select_move(view: NativeView) {
+    provide { Cocoa, Workspace } {
+        let .Some(move_button) = tool_button(view, 0) else { return }
+        if route_editor(view, .Some(move_button), 0, false).part == .SelectTool { tool_changed(view) }
+    }
+}
+
+@export("bs_reset_move")
+pub fn reset_move(view: NativeView) {
+    finish_card(view, true)
+    provide { Cocoa, std.Unsafe } {
+        if session(view).read().doc.width == 0 { return }
+        checkpoint(view)
+        let s = session(view).read()
+        s.doc = Document { width: s.doc.width, height: s.doc.height }
+        session(view).write(s)
+        select_move(view)
+        editor_message(view, .None)
+    }
+}
+
+@export("bs_dispatch_button")
+pub fn dispatch_button(view: NativeView, button: Option<NativeView>, key: u32, repeated: bool) -> bool {
+    let action = route_editor(view, button, key, repeated)
+    provide { Cocoa, Controls, Graphics, Application, KeyEvents, EditorViews, Workspace, Responders, Cards, std.Unsafe } {
+        match action.part {
+            .Consume => {}
+            .CaptureChoice => capture_mode(view, action.index.to_u64())
+            .Capture => capture_mode(view, 1)
+            .CaptureMenu => {
+                let .Some(menu) = button else { return false }
+                let capture = EditorViews.frame(control(view, c"bsCaptureButton"))
+                let bounds = EditorViews.frame(menu)
+                let at = pt(capture.x, bounds.y + bounds.h + 2.0)
+                let _ = Workspace.popup(editor_menu(view), 0, at, control(view, c"bsControls"))
+            }
+            .Open | .OpenIcon => open_file(view)
+            .Paste | .PasteIcon => paste_image(view)
+            .Settings | .EnableLogin | .Dismiss => {
+                let .Some(delegate) = Application.delegate(application()) else { return false }
+                if action.part == .Settings { KeyEvents.settings(delegate) }
+                else if action.part == .EnableLogin { KeyEvents.enable_login(delegate) }
+                else { KeyEvents.dismiss(delegate) }
+            }
+            .SelectTool => {
+                tool_changed(view)
+                if key != 0 && session(view).read().tool == .Spacing { probe_at(view, ruler_pixel(view), false) }
+            }
+            .FlipRuler => {
+                if Cards.editor(control(view, c"bsTarget")) is .Some(_) { focus_editor(view) }
+                probe_at(view, ruler_pixel(view), true)
+                explain_mode(view)
+            }
+            .Units => {
+                let s = session(view).read()
+                units_changed(mut s, saved_marks(view))
+                session(view).write(s)
+                Controls.value(control(view, c"bsTarget"), native_label(""))
+                keep_object(view.raw, c"bsPending", 0)
+                editor_message(view, .None)
+            }
+            .TogglePinStyle => explain_mode(view)
+            .ResetMove => reset_move(view)
+            .Undo => edit_history(view, false)
+            .Preview => show_preview(view)
+            .Save => save_editor(view)
+            .Copy => copy_editor(view)
+            _ => return false // The scene changed while a native button tracked a click.
+        }
+    }
+    true
+}
+
+@c_fn("bs_perform_control")
+pub fn perform_control(view: NativeView, cmd: Selector, sender: NativeView) {
+    let _ = dispatch_button(view, .Some(sender), 0, false)
+}
+
+@c_fn("bs_choose_tool")
+pub fn choose_tool(view: NativeView, cmd: Selector, sender: Receiver) {
+    provide { Cocoa, KeyEvents, Workspace, Responders, Application, Events, TextKit, Bindings } {
+        // AppKit sometimes delivers the Tools menu equivalent before keyDown:.
+        if KeyEvents.kind(sender, Cocoa.lookup(c"NSMenuItem")) &&
+            Application.event(application()) is .Some(event) && Events.kind(event) == 10 &&
+            tool_letter(event) is .Some(key) && TextKit.equal(key, KeyEvents.key(sender)) {
+            Responders.key_down(view, event)
+            return
+        }
+        let tag = KeyEvents.tag(sender)
+        if tag >= 0 && tool_button(view, tag.to_u64()) is .Some(button) {
+            let _ = dispatch_button(view, .Some(button), 0, false)
+        }
+    }
+}
+
+@c_fn("bs_editor_key")
+pub fn editor_key(view: NativeView, cmd: Selector, event: Receiver) {
+    provide { Cocoa, Responders, Bindings, KeyEvents, Graphics, std.Unsafe } {
+        if photo(view) is .None { return }
+        if tool_letter(event) is .Some(key) && Graphics.length(key) == 1 &&
+            dispatch_button(view, .None, KeyEvents.character(key, 0).to_u32(), KeyEvents.repeating(event)) { return }
+        let .Some(chars) = Responders.characters(event) else { return }
+        if Graphics.length(chars) == 0 { return }
+        let k = KeyEvents.character(chars, 0).to_u64()
+        if k == 27 { select_move(view); return }
+        if k >= 0xf700 && k <= 0xf703 {
+            let arrows = [Direction.Up, Direction.Down, Direction.Left, Direction.Right]
+            let input = ArrowKey {
+                direction: arrows[k - 0xf700], shift: (Responders.flags(event) & SHIFT_FLAG) != 0
+                repeated: KeyEvents.repeating(event)
+            }
+            let edit = arrow(session(view).read(), input)
+            match edit.command {
+                .SetAxis => {
+                    let s = session(view).read()
+                    s.axis = edit.axis
+                    session(view).write(s)
+                    probe_at(view, ruler_pixel(view), false)
+                    explain_mode(view)
+                    return
+                }
+                .Nudge => {
+                    checkpoint(view)
+                    let s = session(view).read()
+                    s.doc.offset = edit.offset
+                    session(view).write(s)
+                    editor_message(view, .None)
+                    return
+                }
+                .Consume => return
+                .Pass => {}
+            }
+        }
+        KeyEvents.forward(view, Cocoa.lookup(c"BSEditor"), event)
+    }
+}
+
+@c_fn("bs_edit_command")
+pub fn edit_command(view: NativeView, cmd: Selector, sender: u64) {
+    provide { Cocoa } {
+        if cmd.raw == Cocoa.sel(c"copy:").raw { copy_editor(view) }
+        else if cmd.raw == Cocoa.sel(c"paste:").raw { paste_image(view) }
+        else { edit_history(view, cmd.raw == Cocoa.sel(c"redo:").raw) }
+    }
+}
+
+@c_fn("bs_editor_command")
+pub fn editor_command(view: NativeView, cmd: Selector) {
+    provide { Cocoa } {
+        if cmd.raw == Cocoa.sel(c"show").raw { show_editor(view) }
+        else if cmd.raw == Cocoa.sel(c"openFile").raw { open_file(view) }
+        else if cmd.raw == Cocoa.sel(c"pasteImage").raw { paste_image(view) }
+        else if cmd.raw == Cocoa.sel(c"copyImage").raw { copy_editor(view) }
+        else if cmd.raw == Cocoa.sel(c"save").raw { save_editor(view) }
+        else if cmd.raw == Cocoa.sel(c"preview").raw { show_preview(view) }
+        else if cmd.raw == Cocoa.sel(c"resetMove").raw { reset_move(view) }
+    }
+}
+
+@c_fn("bs_capture_action")
+pub fn capture_action(view: NativeView, cmd: Selector, sender: Receiver) {
+    provide { Cocoa, KeyEvents } {
+        let tag = KeyEvents.tag(sender)
+        if tag < 0 || tag >= MODES.len().to_i64() { return }
+        if KeyEvents.kind(sender, Cocoa.lookup(c"NSMenuItem")) { queue_capture(view, tag.to_u64()) }
+        else { capture_mode(view, tag.to_u64()) }
+    }
+}
+
+@c_fn("bs_editor_validate")
+pub fn editor_validate(view: NativeView, cmd: Selector, item: MenuItem) -> bool {
+    provide { Cocoa, Responders, Workspace, KeyEvents, std.Unsafe } {
+        let action = Responders.action(item).raw
+        let s = session(view).read()
+        if action == Cocoa.sel(c"choose:").raw {
+            let .Some(window) = Workspace.window(view) else { return false }
+            let first = Workspace.focused(window)
+            return s.doc.width > 0 && KeyEvents.key_window(window) &&
+                (first == 0 || !KeyEvents.kind(Receiver { raw: first }, Cocoa.lookup(c"NSTextView")))
+        }
+        if action == Cocoa.sel(c"capture:").raw || action == Cocoa.sel(c"openFile").raw ||
+            action == Cocoa.sel(c"pasteImage").raw || action == Cocoa.sel(c"paste:").raw { return !s.capturing }
+        if action == Cocoa.sel(c"undo:").raw { return can_undo(view) }
+        if action == Cocoa.sel(c"redo:").raw {
+            let .Some(manager) = Workspace.undo_manager(view) else { return false }
+            return held_object(view.raw, c"bsWriter") == 0 && Workspace.can_redo(manager)
+        }
+        action == Cocoa.sel(c"show").raw || can_export(s)
+    }
+}

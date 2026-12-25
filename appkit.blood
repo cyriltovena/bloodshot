@@ -2,10 +2,12 @@ namespace bloodshot
 
 // AppKit draws these native peers. No pointer into a Blood arena outlives the
 // call, and no image data, field contents or pasteboard data enter the scene.
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct Element {
     id: u64 = 0
     action: Action = Action {}
+    clickable: bool = false
+    key: u32 = 0, shortcut: Action = Action {}
     bounds: Bounds
     ink: u32 = 0, background: u32 = 0, radius: f32 = 0.0, size: f32 = 0.0
     selected: bool = false, disabled: bool = false
@@ -14,7 +16,7 @@ pub struct Element {
 }
 
 struct Peer { element: Element, msg: Option<u32> }
-struct AppKit { peers: Vec<Peer> = [], routing: bool = false }
+struct AppKit { peers: Vec<Peer> = [], keys: Vec<ui.engine.KeyBind> = [] }
 
 fn packed(color: Option<ui.Color>) -> u32 {
     let .Some(c) = color else { return 0 }
@@ -30,7 +32,11 @@ fn label_bytes(mut dest: [u8], bytes: [u8], start: u32, length: u32) {
 
 impl ui.engine.Backend for AppKit {
     fn present(mut sh: AppKit, decl: ui.engine.Decl, shown: ui.engine.Shown, out: ui.engine.Projected, kind: ui.engine.FrameKind) {
-        if sh.routing { return }
+        // The sidebar declares only unmodified, window-wide character keys.
+        // Take their message slots from the same frame as the native buttons.
+        for binding in decl.keys {
+            if binding.mods == (ui.Mods {}) && binding.owner.is_none() { sh.keys.push(binding) }
+        }
         let mark = 0u64
         for i in 0..decl.len() {
             let style = shown.style[i]
@@ -80,38 +86,89 @@ fn frame(model: Model, mut out: [Element]) -> u64 {
         if out[i].action.part == .Canvas {
             out[i].bounds = fit_image(out[i].bounds, model.image_w, model.image_h)
         }
-        if peer.msg is .Some(index) { out[i].action = scene.bindings[block].msgs[index.to_u64()] }
+        if peer.msg is .Some(index) {
+            out[i].action = scene.bindings[block].msgs[index.to_u64()]
+            out[i].clickable = true
+            if out[i].action.part == .SelectTool {
+                for binding in sh.keys {
+                    let shortcut = scene.bindings[block].msgs[binding.msg.to_u64()]
+                    if shortcut.tool == out[i].action.tool && binding.key is .Char(ch) {
+                        out[i].key = ch
+                        out[i].shortcut = shortcut
+                        break
+                    }
+                }
+            }
+        }
         i += 1
     }
     i
 }
 
-@export("bs_frame")
-pub fn render(model: Model, mut out: [Element]) -> u64 { frame(model, mut out) }
-
-fn route(mut model: Model, id: u64, key: u32) -> Action {
-    let s = State { model }
-    let scene = ui.Scene.open<Action>(80, model.width, model.height)
-    let sh = AppKit { routing: true }
-    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
-    let input: ui.Input = if key == 0 { .Activate { id: ui.Id { bits: id } } } else { .Key { key: .Char { ch: key } } }
-    scene.input_with(mut s, input, draw, on)
-    model = s.model
-    s.action
+// A key change affects dispatch on the next event, but does not require
+// another AppKit layout. Compare only what the native peer displays.
+priv fn same_view(a: Element, b: Element) -> bool {
+    a.bounds.x == b.bounds.x && a.bounds.y == b.bounds.y && a.bounds.w == b.bounds.w &&
+        a.bounds.h == b.bounds.h && a.action == b.action && a.selected == b.selected &&
+        a.disabled == b.disabled && a.ink == b.ink && a.background == b.background &&
+        a.radius == b.radius && a.size == b.size && a.text == b.text && a.help == b.help
 }
 
-@export("bs_route")
-pub fn activate(mut model: Model, id: u64, key: u32) -> Action { route(mut model, id, key) }
+// Both masks refer to the caller's 64-slot frame buffers. A control that
+// moved in the list can keep its native view and first responder by id.
+@derive(Copy)
+struct Changes { update: u64 = 0, hide: u64 = 0 }
 
-priv fn elements() -> Vec<Element> {
+priv fn changes(before: [Element], after: [Element]) -> Changes {
+    assert before.len() <= 64 && after.len() <= 64
+    let result = Changes {}
+    for i in 0..before.len() { result.hide |= 1u64 << i }
+    for i in 0..after.len() {
+        let changed = true
+        for j in 0..before.len() {
+            if after[i].id == before[j].id {
+                result.hide &= ~(1u64 << j)
+                changed = !same_view(after[i], before[j])
+                break
+            }
+        }
+        if changed { result.update |= 1u64 << i }
+    }
+    result
+}
+
+// Use only actions from the displayed scene. AppKit updates the frame before
+// dispatch, so a hidden control cannot fire after a layout change.
+fn dispatch(mut model: Model, peers: [Element], id: u64, key: u32, repeated: bool) -> Action {
+    for peer in peers {
+        if !peer.clickable || peer.disabled { continue }
+        let action = if key != 0 && key == peer.key { peer.shortcut }
+            else if key == 0 && id == peer.id { peer.action }
+            else { continue }
+        if repeated && (action.part == .FlipRuler || action.part == .TogglePinStyle) {
+            return Action { part: .Consume }
+        }
+        apply(mut model, action)
+        return action
+    }
+    Action {}
+}
+
+fn scene_buffer() -> Vec<Element> {
     let v: Vec<Element> = []
     for i in 0..64 { v.push(Element { bounds: Bounds { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }) }
     move v
 }
 
+priv fn route(mut model: Model, id: u64, key: u32) -> Action {
+    let peers = scene_buffer()
+    let n = frame(model, mut peers)
+    dispatch(mut model, peers[0..n], id, key, false)
+}
+
 test "native peers get their editor messages and geometry from the scene" {
     let m = Model { width: 1020.0, height: 640.0, image_w: 1100, image_h: 300, tool: .Spacing }
-    let peers = elements()
+    let peers = scene_buffer()
     let count = frame(m, mut peers)
     let tools = 0u64
     let copies = 0u64
@@ -133,9 +190,28 @@ test "native peers get their editor messages and geometry from the scene" {
     assert tools == 11 && copies == 1
 }
 
+test "a pending redaction blocks every export control until release" {
+    let s = Session { tool: .Redact, doc: Document { width: 1100, height: 300 } }
+    let view = ViewState { width: 1020.0, height: 640.0 }
+    s.gesture = begin(s.doc, s.tool, pt(20.0, 40.0), Click {})
+    let m = view_model(s, view)
+    let peers = scene_buffer()
+    let count = frame(m, mut peers)
+    let blocked = 0u64
+    for p in peers[0..count] {
+        if p.action.part == .Copy || p.action.part == .Save || p.action.part == .Preview {
+            assert p.disabled && route(mut m, p.id, 0).part == .None
+            blocked += 1
+        }
+    }
+    assert blocked == 3 && !can_export(s)
+    assert finish_gesture(mut s, Shape {}, false).edit == .Ignore
+    assert refresh_model(s, view, mut m) && m.can_export
+}
+
 test "P selects pins then toggles the new pin style like the toolbar" {
     let m = Model { width: 780.0, height: 520.0, image_w: 1100, image_h: 300 }
-    let peers = elements()
+    let peers = scene_buffer()
     assert route(mut m, 0, 'p').part == .SelectTool && m.tool == .Pin && !m.dot_pins
     assert route(mut m, 0, 'p').part == .TogglePinStyle && m.dot_pins
     let n = frame(m, mut peers)
@@ -151,8 +227,8 @@ test "P selects pins then toggles the new pin style like the toolbar" {
 }
 
 test "settings expose the copy preference, three shortcut rows and all effects" {
-    let m = Model { width: 460.0, height: 637.0, settings: true }
-    let peers = elements()
+    let m = Model { width: 460.0, height: 637.0, screen: .Settings }
+    let peers = scene_buffer()
     let n = frame(m, mut peers)
     let copies = 0u32
     let letters = 0u32
@@ -172,7 +248,7 @@ test "settings expose the copy preference, three shortcut rows and all effects" 
 
 test "capture actions and login offer follow the live welcome state" {
     let m = Model { width: 780.0, height: 520.0, offer_login: true }
-    let peers = elements()
+    let peers = scene_buffer()
     let count = frame(m, mut peers)
     let choices = 0u32
     let offer = false
@@ -198,7 +274,7 @@ test "capture actions and login offer follow the live welcome state" {
 
 test "all tool bindings update the editor and only show relevant controls" {
     let m = Model { width: 780.0, height: 520.0, image_w: 300, image_h: 1100 }
-    let peers = elements()
+    let peers = scene_buffer()
     for t in TOOLS {
         assert route(mut m, 0, t.key.to_u32()).part == .SelectTool && m.tool == t.tool
         let n = frame(m, mut peers)
@@ -233,4 +309,48 @@ test "all tool bindings update the editor and only show relevant controls" {
         }
         assert canvas && target == (t.tool == .Spacing) && align == (t.tool == .Text) && reset == (t.tool == .Move)
     }
+}
+
+test "scene changes preserve the focused peer and hide only departed controls" {
+    let old = scene_buffer()
+    let current = scene_buffer()
+    let m = Model { width: 900.0, height: 600.0, image_w: 320, image_h: 240, tool: .Pin }
+    let n = frame(m, mut old)
+    let next = frame(m, mut current)
+    let same = changes(old[0..n], current[0..next])
+    assert same.hide == 0 && same.update == 0
+    m.writing = true
+    let count = frame(m, mut current)
+    let delta = changes(old[0..n], current[0..count])
+    assert delta.hide != 0 && delta.update != 0
+    for i in 0..n {
+        assert ((delta.hide & (1u64 << i)) != 0) == (old[i].action.part == .TogglePinStyle)
+    }
+    for i in 0..count {
+        if current[i].action.part == .Alignment { assert (delta.update & (1u64 << i)) != 0 }
+    }
+    assert dispatch(mut m, current[0..count], 0, 'p', false).part == .None
+    assert dispatch(mut m, old[0..n], 0, 'p', true).part == .Consume && !m.dot_pins
+    assert dispatch(mut m, old[0..n], 0, 'p', false).part == .TogglePinStyle
+}
+
+test "access guide keeps the draggable app card clear of its actions" {
+    let m = Model { width: 390.0, height: 326.0, screen: .Guide }
+    let peers = scene_buffer()
+    let n = frame(m, mut peers)
+    let card = false
+    let buttons = 0u64
+    for p in peers[0..n] {
+        let r = p.bounds
+        assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= 390.0 && r.y + r.h <= 326.0
+        if p.action.part == .GuideCard {
+            assert r.x == 22.0 && r.y == 123.0 && r.w == 346.0 && r.h == 76.0
+            card = true
+        }
+        if p.clickable {
+            assert r.y == 254.0 && (p.action.part == .Reveal || p.action.part == .Access)
+            buttons += 1
+        }
+    }
+    assert card && buttons == 2
 }

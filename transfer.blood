@@ -1,0 +1,61 @@
+namespace bloodshot
+
+// AppKit supplies the pasteboard and the URL from the user's save panel.
+// Encode first. A missing image must leave the previous clipboard item alone.
+@repr(transparent) @derive(Copy) pub struct Pasteboard { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Encoded { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Destination { priv raw: u64 }
+
+extern service Transfer {
+    @objc("prepareForNewContentsWithOptions:") fn prepare(board: Pasteboard, options: u64) -> i64
+    @objc("length") fn size(data: Encoded) -> u64
+    @objc("setData:forType:") fn data(board: Pasteboard, data: Encoded, kind: NativeString) -> bool
+    @objc("setString:forType:") fn text(board: Pasteboard, text: NativeString, kind: NativeString) -> bool
+    @objc("writeToURL:atomically:") fn write(data: Encoded, url: Destination, atomic: bool) -> bool
+}
+
+@export("bs_copy_image")
+pub fn copy_image(mut s: Session, clipboard: Option<Pasteboard>, image: Option<Encoded>) -> bool {
+    if !can_export(s) { return false }
+    let .Some(board) = clipboard else { return false }
+    let .Some(png) = image else { return false }
+    provide { Graphics, Transfer } {
+        if Transfer.size(png) == 0 { return false }
+        let kind = native_label("public.png")
+        let _ = Transfer.prepare(board, 1) // NSPasteboardContentsCurrentHostOnly
+        if !Transfer.data(board, png, kind) { return false }
+    }
+    s.exported = true
+    true
+}
+
+@export("bs_copy_text")
+pub fn copy_text(clipboard: Option<Pasteboard>, text: Option<NativeString>) -> bool {
+    let .Some(board) = clipboard else { return false }
+    let .Some(value) = text else { return false }
+    provide { Graphics, Transfer } {
+        if Graphics.length(value) == 0 { return false }
+        let kind = native_label("public.utf8-plain-text")
+        let _ = Transfer.prepare(board, 1)
+        Transfer.text(board, value, kind)
+    }
+}
+
+@export("bs_save_image")
+pub fn save_image(mut s: Session, image: Option<Encoded>, destination: Option<Destination>) -> bool {
+    if !can_export(s) { return false }
+    let .Some(png) = image else { return false }
+    let .Some(url) = destination else { return false }
+    provide { Graphics, Transfer } {
+        if Transfer.size(png) == 0 || !Transfer.write(png, url, true) { return false }
+    }
+    s.exported = true
+    true
+}
+
+test "an absent clipboard or save URL cannot mark the document as exported" {
+    let s = Session { doc: Document { width: 400, height: 300 } }
+    assert !copy_image(mut s, .None, .None) && !save_image(mut s, .None, .None)
+    assert unsaved(s, true)
+    assert !copy_text(.None, .None)
+}

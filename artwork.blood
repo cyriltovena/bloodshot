@@ -1,0 +1,14 @@
+namespace bloodshot.artwork
+
+// Build the ICNS artwork and monochrome menu images at their native sizes.
+pub fn main() -> u8 {
+    for scale in [1i64, 2i64] {
+        let suffix = if scale == 1 { "" } else { "@2x" }
+        if !bloodshot.write_icon(20 * scale, true, "build/Status${suffix}.png") { return 1 }
+        for n in [16i64, 32i64, 128i64, 256i64, 512i64] {
+            let path = "build/Bloodshot.iconset/icon_${n}x${n}${suffix}.png"
+            if !bloodshot.write_icon(n * scale, false, path) { return 1 }
+        }
+    }
+    0
+}

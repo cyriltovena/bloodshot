@@ -1,0 +1,123 @@
+namespace bloodshot
+
+@repr(C) @derive(Copy)
+pub struct CharacterRange { location: u64, length: u64 }
+
+extern service Responders {
+    @c_symbol("bs_flipped") fn flipped() -> std.ffi.CFn<fn(NativeView, Selector) -> bool>
+    @c_symbol("bs_hit_controls") fn hit() -> std.ffi.CFn<fn(NativeView, Selector, move Point) -> Option<NativeView>>
+    @c_symbol("bs_draw_writer") fn draw() -> std.ffi.CFn<fn(NativeView, Selector, move Bounds) -> ()>
+    @c_symbol("bs_writer_validation") fn validate() -> std.ffi.CFn<fn(NativeView, Selector, MenuItem) -> bool>
+    @c_symbol("bs_writer_copy") fn copy() -> std.ffi.CFn<fn(NativeView, Selector, u64) -> ()>
+    @c_symbol("bs_gap_key") fn key() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+
+    @objc_super("hitTest:") fn hit_test(v: NativeView, cls: NativeClass, move p: Point) -> Option<NativeView>
+    @objc_super("drawRect:") fn draw_text(v: NativeView, cls: NativeClass, move dirty: Bounds)
+    @objc_super("validateMenuItem:") fn menu_valid(v: NativeView, cls: NativeClass, item: MenuItem) -> bool
+    @objc_super("copy:") fn copy_selection(v: NativeView, cls: NativeClass, sender: u64)
+    @objc_super("keyDown:") fn text_input(v: NativeView, cls: NativeClass, event: Receiver)
+    @objc("selectedRange") fn selection(v: NativeView) -> CharacterRange
+    @objc("string") fn text(v: NativeView) -> NativeString
+    @objc("action") fn action(item: MenuItem) -> Selector
+    @objc("nextResponder") fn next(v: NativeView) -> Option<Receiver>
+    @objc("tryToPerform:with:") fn perform(next: Receiver, action: Selector, sender: u64) -> bool
+    @objc("window") fn window(v: NativeView) -> NativeWindow
+    @objc("contentView") fn content(w: NativeWindow) -> NativeView
+    @objc("keyDown:") fn key_down(v: NativeView, event: Receiver)
+    @objc("hasMarkedText") fn marked(v: NativeView) -> bool
+    @objc("charactersIgnoringModifiers") fn characters(event: Receiver) -> Option<NativeString>
+    @objc("modifierFlags") fn flags(event: Receiver) -> u64
+}
+
+const DEVICE_SHORTCUTS: u64 = 0x1c0000 // Command, Control or Option
+
+fn tool_letter(event: Receiver) -> Option<NativeString> needs { Responders, Bindings } {
+    if (Responders.flags(event) & DEVICE_SHORTCUTS) != 0 { return .None }
+    match Responders.characters(event) {
+        .Some(text) => .Some(Bindings.lower(text))
+        .None => .None
+    }
+}
+
+@c_fn("bs_flipped")
+pub fn flipped(view: NativeView, cmd: Selector) -> bool { true }
+
+@c_fn("bs_hit_controls")
+pub fn hit_controls(view: NativeView, cmd: Selector, move p: Point) -> Option<NativeView> {
+    provide { Cocoa, Responders } {
+        let hit = Responders.hit_test(view, Cocoa.lookup(c"BSControls"), p)
+        if hit is .Some(v) && v.raw == view.raw { return .None }
+        hit
+    }
+}
+
+@c_fn("bs_draw_writer")
+pub fn draw_writer(view: NativeView, cmd: Selector, move dirty: Bounds) {
+    provide { Cocoa, Responders, TextKit, Graphics } {
+        Responders.draw_text(view, Cocoa.lookup(c"BSPinNoteView"), dirty)
+        if Graphics.length(Responders.text(view)) == 0 && TextKit.font(view) is .Some(font) {
+            placeholder(TextKit.points(font))
+        }
+    }
+}
+
+@c_fn("bs_writer_validation")
+pub fn writer_validation(view: NativeView, cmd: Selector, item: MenuItem) -> bool {
+    provide { Cocoa, Responders } {
+        Responders.action(item).raw == Cocoa.sel(c"copy:").raw ||
+            Responders.menu_valid(view, Cocoa.lookup(c"BSPinNoteView"), item)
+    }
+}
+
+// A new pin has keyboard focus. Copy the image unless the user selected text.
+@c_fn("bs_writer_copy")
+pub fn writer_copy(view: NativeView, cmd: Selector, sender: u64) {
+    provide { Cocoa, Responders } {
+        if Responders.selection(view).length != 0 {
+            Responders.copy_selection(view, Cocoa.lookup(c"BSPinNoteView"), sender)
+        } else if Responders.next(view) is .Some(next) {
+            let _ = Responders.perform(next, cmd, sender)
+        }
+    }
+}
+
+// Only the gap field hands S back to the ruler. Preserve input method text.
+@c_fn("bs_gap_key")
+pub fn gap_key(view: NativeView, cmd: Selector, event: Receiver) {
+    provide { Cocoa, Responders, TextKit, Bindings } {
+        if !Responders.marked(view) && tool_letter(event) is .Some(key) && TextKit.equal(key, tool_key(.Spacing)) {
+            Responders.key_down(Responders.content(Responders.window(view)), event)
+        } else {
+            Responders.text_input(view, Cocoa.lookup(c"BSGapFieldEditor"), event)
+        }
+    }
+}
+
+@export("bs_register_views")
+pub fn register_views() {
+    provide { Cocoa, Responders } {
+        let controls = subclass(c"NSView", c"BSControls")
+        override_method(controls, c"isFlipped", Responders.flipped())
+        override_method(controls, c"hitTest:", Responders.hit())
+        Cocoa.register(controls)
+
+        let pin = subclass(c"NSTextView", c"BSPinNoteView")
+        override_method(pin, c"drawRect:", Responders.draw())
+        override_method(pin, c"validateMenuItem:", Responders.validate())
+        override_method(pin, c"copy:", Responders.copy())
+        Cocoa.register(pin)
+
+        let gap = subclass(c"NSTextView", c"BSGapFieldEditor")
+        override_method(gap, c"keyDown:", Responders.key())
+        Cocoa.register(gap)
+    }
+    register_buttons()
+    register_marks()
+    register_pixel_cache()
+    register_animation()
+    register_flight()
+    register_location()
+    register_flow()
+    register_guide()
+    register_editor()
+}

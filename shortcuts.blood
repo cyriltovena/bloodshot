@@ -1,0 +1,162 @@
+namespace bloodshot
+
+// Keep the menu, welcome panel, settings and preference keys in agreement.
+// The indices also select the Carbon virtual key codes and modifier masks.
+struct Mode { name: str, title: str, icon: str, hint: str }
+
+const MODES: [Mode; 3] = [
+    Mode { name: "Full Screen", title: "Capture Full Screen", icon: "display", hint: "Capture the main display" }
+    Mode { name: "Area", title: "Capture Area", icon: "viewfinder", hint: "Drag to select an area" }
+    Mode { name: "Window", title: "Capture Window", icon: "macwindow", hint: "Click a window to capture it" }
+]
+
+const KEYS: [str; 18] = ["Off", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "S", "B", "A", "W", "F", "X", "P"]
+const MODIFIERS: [str; 6] = ["⇧⌘", "⌥⌘", "⌃⌘", "⌃⌥⌘", "⌃⇧⌘", "⌥⇧⌘"]
+
+@export("bs_mode_text")
+pub fn mode_text(index: u64, hint: bool) -> NativeString {
+    provide { Graphics } {
+        let mode = MODES[index]
+        native_label(if hint { mode.hint } else { mode.title })
+    }
+}
+
+@repr(C) @derive(Copy, Eq)
+pub struct Combo { key: i64, modifiers: i64 }
+
+priv fn valid_combo(combo: Combo) -> bool {
+    combo.key >= 0 && combo.key < KEYS.len().to_i64() &&
+        combo.modifiers >= 0 && combo.modifiers < MODIFIERS.len().to_i64()
+}
+
+@export("bs_preferred")
+pub fn preferred(mode: u64, key: i64, modifiers: i64) -> Combo {
+    let saved = Combo { key, modifiers }
+    if valid_combo(saved) { saved }
+    else { Combo { key: if mode < MODES.len() { mode.to_i64() + 1 } else { 0 }, modifiers: 0 } }
+}
+
+@repr(u32) @derive(Copy, Eq)
+pub enum Binding { Reject, Keep, Replace }
+
+@export("bs_binding")
+pub fn binding(mode: u64, desired: Combo, current: [Combo], registered: [bool]) -> Binding {
+    if mode >= current.len() || registered.len() != current.len() || !valid_combo(desired) { return .Reject }
+    if registered[mode] && desired == current[mode] { return .Keep }
+    for i in 0..current.len() {
+        if i != mode && registered[i] && desired == current[i] { return .Reject }
+    }
+    .Replace
+}
+
+@repr(C) @derive(Copy)
+pub struct ShortcutLabel {
+    title: [u8; 48] = [0; 48]
+    hint: [u8; 16] = [0; 16]
+}
+
+@repr(C)
+pub struct ShortcutLabels {
+    modes: [ShortcutLabel; 3] = [ShortcutLabel {}; 3]
+    warning: [u8; 128] = [0; 128]
+}
+
+fn shortcuts(current: [Combo], registered: [bool]) -> ShortcutLabels {
+    assert current.len() == MODES.len() && registered.len() == MODES.len()
+    let labels = ShortcutLabels {}
+    let unavailable = ""
+    for i in 0..MODES.len() {
+        let title = MODES[i].title
+        let combo = current[i]
+        if valid_combo(combo) && combo.key != 0 {
+            let text = "${MODIFIERS[combo.modifiers.to_u64()]}${KEYS[combo.key.to_u64()]}"
+            if registered[i] { c_text(mut labels.modes[i].hint, text) }
+            else {
+                if unavailable.len() != 0 { unavailable.push(", ") }
+                unavailable.push(text)
+                title = "$title (unavailable)"
+            }
+        }
+        c_text(mut labels.modes[i].title, title)
+    }
+    c_text(mut labels.warning, if unavailable.len() == 0 {
+        "Choose Off to disable a shortcut. Changes apply immediately."
+    } else { "Unavailable: $unavailable. Choose another shortcut." })
+    labels
+}
+
+// Read existing [key, modifiers] preferences. Treat each stored item as
+// an unknown object. Only send string messages to the trusted catalog.
+extern service Bindings {
+    @objc("arrayForKey:") fn read(d: Defaults, name: NativeString) -> Option<Titles>
+    @objc("setObject:forKey:") fn write(d: Defaults, values: Titles, name: NativeString)
+    @objc("count") fn count(items: Titles) -> u64
+    @objc("objectAtIndex:") fn item(items: Titles, i: u64) -> Receiver
+    @objc("isEqual:") fn equals(key: NativeString, value: Receiver) -> bool
+    @objc("lowercaseString") fn lower(text: NativeString) -> NativeString
+}
+
+priv fn choice(keys: [str], value: Receiver) -> i64 needs { Graphics, Bindings } {
+    for i in 0..keys.len() {
+        if Bindings.equals(native_label(keys[i]), value) { return i.to_i64() }
+    }
+    -1
+}
+
+@export("bs_load_combo")
+pub fn load_combo(mode: u64) -> Combo {
+    provide { Graphics, Preferences, Bindings } {
+        let saved = Bindings.read(defaults(), native_label(MODES[mode].title))
+        if saved is .Some(items) && Bindings.count(items) == 2 {
+            return preferred(mode, choice(KEYS, Bindings.item(items, 0)), choice(MODIFIERS, Bindings.item(items, 1)))
+        }
+        preferred(mode, -1, -1)
+    }
+}
+
+@export("bs_save_combo")
+pub fn save_combo(mode: u64, combo: Combo) {
+    if mode >= MODES.len() || !valid_combo(combo) { return }
+    provide { Graphics, Preferences, Controls, Bindings } {
+        let keys = [native_label(KEYS[combo.key.to_u64()]), native_label(MODIFIERS[combo.modifiers.to_u64()])]
+        Bindings.write(defaults(), Controls.labels(Graphics.arrays(), keys, keys.len()), native_label(MODES[mode].title))
+    }
+}
+
+@repr(C) @derive(Copy)
+pub struct CaptureMenus { tray: Menu, file: Menu, editor: Menu }
+
+@export("bs_shortcuts")
+pub fn refresh_shortcuts(menus: CaptureMenus, current: [Combo], registered: [bool], masks: [u64]) -> ShortcutLabels {
+    assert masks.len() == MODIFIERS.len()
+    let labels = shortcuts(current, registered)
+    provide { Menus, Graphics, Bindings } {
+        for i in 0..MODES.len() {
+            let combo = current[i]
+            let active = registered[i] && valid_combo(combo) && combo.key != 0
+            let key = if active { Bindings.lower(native_label(KEYS[combo.key.to_u64()])) } else { native_label("") }
+            let title = element_text(labels.modes[i].title)
+            let mask = if active { masks[combo.modifiers.to_u64()] } else { 0u64 }
+            for menu in [menus.tray, menus.file, menus.editor] {
+                let item = Menus.at(menu, i.to_i64())
+                Menus.title(item, title)
+                Menus.key(item, key)
+                Menus.modifiers(item, mask)
+            }
+        }
+    }
+    labels
+}
+
+test "defaults, disabled shortcuts, conflicts and rejected registrations stay distinct" {
+    let keys = [preferred(0, -1, 0), preferred(1, 900, 0), preferred(2, 0, 5)]
+    let on = [true, false, false]
+    assert keys[0] == (Combo { key: 1, modifiers: 0 }) && keys[1].key == 2 && keys[2].key == 0
+    assert binding(0, keys[0], keys, on) == .Keep
+    assert binding(1, keys[0], keys, on) == .Reject
+    assert binding(0, keys[1], keys, on) == .Replace
+    assert binding(1, Combo { key: 4, modifiers: -1 }, keys, on) == .Reject
+    let labels = shortcuts(keys, on)
+    assert labels.modes[0].hint[0] != 0 && labels.modes[1].hint[0] == 0 && labels.modes[2].hint[0] == 0
+    assert labels.warning[0] == 'U'
+}

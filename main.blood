@@ -1,0 +1,74 @@
+namespace bloodshot
+
+extern service Launch {
+    @objc("UTF8String") fn utf8(text: NativeString) -> std.ffi.CStr
+    fn puts(text: std.ffi.CStr) -> i32 = "puts"
+    @objc("pasteboardWithUniqueName") fn private_board(cls: NativeClass) -> Pasteboard
+    @objc("releaseGlobally") fn release(board: Pasteboard)
+}
+
+// Exercise the shipped executable without installing a status item, claiming
+// shortcuts, asking for access or touching the contents of the user's clipboard.
+@export("bs_smoke")
+pub fn smoke(owner: Receiver) -> bool {
+    provide { Cocoa, Application, Launch, Files, Graphics, Transfer, Frames, std.Unsafe } {
+        bootstrap(owner)
+        let view = app_editor(owner)
+        if app_window(owner, c"bsWindow") is .Some(_) { return false }
+        let sample = smoke_image()
+        if sample is .None { return false }
+        // Loading the first image must create the deferred editor itself.
+        editor_load(view, sample, Bounds {})
+        let .Some(window) = app_window(owner, c"bsWindow") else { return false }
+        let board = Launch.private_board(Cocoa.lookup(c"NSPasteboard"))
+        defer Launch.release(board)
+        keep_object(view.raw, c"bsClipboard", board.raw)
+        if !dispatch_button(view, .None, 112, false) || session(view).read().tool != .Pin { return false }
+        if !write_image(view) { return false }
+        let .Some(bytes) = Files.data(board, native_label("public.png")) else { return false }
+        if Transfer.size(bytes) == 0 || !import_board(view, board, .None) { return false }
+        let doc = session(view).read().doc
+        doc.width == 512 && doc.height == 512 && !Frames.visible(window) &&
+            held_object(owner.raw, c"bsStatusItem") == 0 && Application.policy(application()) == 1
+    }
+}
+
+@export("bs_smoke_image")
+pub fn smoke_image() -> Option<Image> {
+    provide { Cocoa, Rendered, Samples, Documents } {
+        let .Some(rep) = icon_bitmap(512, false) else { return .None }
+        let .Some(raster) = Rendered.raster(rep) else { return .None }
+        .Some(raster_image(raster))
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Jobs, Cocoa, Application, Desktop, Launch, Permission, Bundle, Graphics } {
+        let args = std.os.args()
+        let pool = Jobs.pool()
+        defer Jobs.drain(pool)
+        if args.len() == 1 && args[0] == "--check-screen-access" {
+            return if Permission.preflight() { 0 } else { 1 }
+        }
+        if args.len() == 1 && args[0] == "--version" {
+            let .Some(version) = running_version() else { return 1 }
+            let _ = Launch.puts(Launch.utf8(Graphics.append_text(native_label("Bloodshot "), version)))
+            return 0
+        }
+        let test_run = args.len() == 1 && args[0] == "--smoke"
+        let app = application()
+        if test_run { Desktop.finish(app) }
+        register_views()
+        register_app()
+        let owner = Cocoa.create(Cocoa.lookup(c"BSApp"))
+        defer Cocoa.release(owner.raw)
+        Desktop.delegate(app, owner)
+        if test_run {
+            if !smoke(owner) { std.sys.Stdio.eprintln("Bloodshot smoke test failed"); return 1 }
+            let _ = Launch.puts(c"Bloodshot private clipboard round trip OK")
+            return 0
+        }
+        Desktop.run(app)
+        0
+    }
+}

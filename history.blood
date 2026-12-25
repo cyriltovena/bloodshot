@@ -1,0 +1,107 @@
+namespace bloodshot
+
+// NSUndoManager retains one snapshot per change. The image and saved marks
+// are immutable. Copy the array, and replace a mark when an edit commits.
+extern service History {
+    @objc("registerUndoWithTarget:selector:object:")
+    fn record(manager: Receiver, target: NativeView, action: Selector, snapshot: Receiver)
+    @objc("removeAllActions") fn clear(manager: Receiver)
+    @objc("undo") fn undo(manager: Receiver)
+    @objc("redo") fn redo(manager: Receiver)
+    @objc("copy") fn copy(obj: Receiver) -> Receiver
+    @objc("mutableCopy") fn editable(obj: Receiver) -> Receiver
+    @objc("removeAllObjects") fn reset(list: MarkList)
+    @objc("addObject:") fn add(list: MarkList, mark: NativeMark)
+    @objc("replaceObjectAtIndex:withObject:") fn replace(list: MarkList, at: u64, mark: NativeMark)
+    @objc("indexOfObjectIdenticalTo:") fn index(list: MarkList, mark: NativeMark) -> u64
+    @objc("shape") fn shape(mark: NativeMark) -> Shape
+    @objc("setShape:") fn reshape(mark: NativeMark, move shape: Shape)
+    @objc("setText:") fn rename(mark: NativeMark, text: Option<NativeString>)
+    @objc("alignment") fn alignment(mark: NativeMark) -> i64
+    @objc("setAlignment:") fn align(mark: NativeMark, value: i64)
+    @objc("stop") fn stop(obj: NativeView)
+}
+
+fn close_preview(view: NativeView) needs { Cocoa, Workspace } {
+    let raw = held_object(view.raw, c"bsPreviewPanel")
+    if raw != 0 { Workspace.close(NativeWindow { raw }) }
+}
+
+fn save_mark(list: MarkList, before: Option<NativeMark>, after: NativeMark) needs { History, Marks } {
+    if before is .Some(old) {
+        let index = History.index(list, old)
+        native_check(index < Marks.count(list))
+        History.replace(list, index, after)
+    } else {
+        History.add(list, after)
+    }
+}
+
+fn clone_mark(view: NativeView, key: std.ffi.CStr, mark: NativeMark) -> NativeMark needs { Cocoa, History } {
+    let copy = History.copy(Receiver { raw: mark.raw })
+    keep_object(view.raw, key, copy.raw)
+    Cocoa.release(copy.raw)
+    NativeMark { raw: copy.raw }
+}
+
+@export("bs_message")
+pub fn editor_message(view: NativeView, text: Option<NativeString>) {
+    update_scene(view)
+    provide { Cocoa, Buttons, Controls, Graphics, std.Unsafe } {
+        if component(view, c"bsHint") is .Some(label) {
+            let value = match text {
+                .Some(message) => message
+                .None => if photo(view) is .Some(_) { mode_hint(session(view).read(), false) } else { native_label("") }
+            }
+            Controls.value(label, value)
+        }
+        Buttons.invalidate(view, true)
+    }
+}
+
+@export("bs_has_changes")
+pub fn has_changes(view: NativeView) -> bool {
+    provide { Cocoa, Workspace, std.Unsafe } {
+        unsaved(session(view).read(), can_undo(view))
+    }
+}
+
+@export("bs_checkpoint")
+pub fn checkpoint(view: NativeView) {
+    provide { Cocoa, Workspace, History, std.Unsafe } {
+        let s = session(view).read()
+        s.exported = false
+        session(view).write(s)
+        let .Some(manager) = Workspace.undo_manager(view) else { return }
+        let .Some(image) = photo(view) else { return }
+        let snapshot = Cocoa.create(Cocoa.lookup(c"BSDocumentSnapshot"))
+        defer Cocoa.release(snapshot.raw)
+        let marks = History.copy(Receiver { raw: saved_marks(view).raw })
+        defer Cocoa.release(marks.raw)
+        slot<Document>(snapshot.raw, c"_geometry").write(s.doc)
+        keep_object(snapshot.raw, c"bsPhoto", image.raw)
+        keep_object(snapshot.raw, c"bsMarks", marks.raw)
+        History.record(manager, view, Cocoa.sel(c"restoreSnapshot:"), snapshot)
+        update_scene(view)
+    }
+}
+
+@c_fn("bs_restore_snapshot")
+pub fn restore_snapshot(view: NativeView, cmd: Selector, snapshot: Receiver) {
+    provide { Cocoa, History, Workspace, std.Unsafe } {
+        if component(view, c"bsFlow") is .Some(flow) { History.stop(flow) }
+        checkpoint(view)
+        let marks = History.editable(Receiver { raw: held_object(snapshot.raw, c"bsMarks") })
+        defer Cocoa.release(marks.raw)
+        keep_object(view.raw, c"bsPhoto", held_object(snapshot.raw, c"bsPhoto"))
+        keep_object(view.raw, c"bsMarks", marks.raw)
+        keep_object(view.raw, c"bsPixels", 0)
+        keep_object(view.raw, c"bsPending", 0)
+        keep_object(view.raw, c"bsOriginal", 0)
+        let s = session(view).read()
+        restore(mut s, slot<Document>(snapshot.raw, c"_geometry").read())
+        session(view).write(s)
+        close_preview(view)
+        editor_message(view, .None)
+    }
+}

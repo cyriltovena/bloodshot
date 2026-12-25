@@ -1,0 +1,185 @@
+namespace bloodshot
+
+// A mark uses at most seven operations: two ruler passes plus a label,
+// or two connector lines, two discs, a number, a card and its text.
+@derive(Copy, Eq)
+enum Ink { Line, Fill, Frame, Highlight, Number, Note, Measure }
+
+@derive(Copy)
+struct Primitive {
+    kind: Ink = .Line, color: u32 = 0
+    bounds: Bounds = Bounds {}
+    to: Point = Point {}
+    size: f64 = 0.0
+}
+
+struct Drawing {
+    items: [Primitive; 7] = [Primitive {}; 7]
+    count: u64 = 0
+}
+
+priv fn append_ink(mut drawing: Drawing, item: Primitive) {
+    drawing.items[drawing.count] = item
+    drawing.count += 1
+}
+
+priv fn segment(mut drawing: Drawing, a: Point, b: Point, width: f64, color: u32) {
+    append_ink(mut drawing, Primitive { bounds: Bounds { x: a.x, y: a.y }, to: b, size: width, color })
+}
+
+fn inset(r: Bounds, x: f64, y: f64) -> Bounds {
+    Bounds { x: r.x + x, y: r.y + y, w: r.w - x * 2.0, h: r.h - y * 2.0 }
+}
+
+priv fn ruler_ink(mut drawing: Drawing, a: Point, b: Point, vertical: bool, scale: f64) {
+    let tick = if vertical { Point { x: 8.0 * scale } } else { Point { y: 8.0 * scale } }
+    for pass in 0..2 {
+        let color: u32 = if pass == 0 { 0x28090d } else { 0xff5945 }
+        let width = scale * (if pass == 0 { 4.0 } else { 2.0 })
+        segment(mut drawing, a, b, width, color)
+        for p in [b, a] {
+            segment(mut drawing, Point { x: p.x - tick.x, y: p.y - tick.y },
+                Point { x: p.x + tick.x, y: p.y + tick.y }, width, color)
+        }
+    }
+    append_ink(mut drawing, Primitive { kind: .Measure, bounds: between(a, b) })
+}
+
+priv fn pin_ink(mut drawing: Drawing, pin: Bounds, note: Bounds, number: i64, size: f64) {
+    if note.w > 0.0 && note.h > 0.0 {
+        let scale = size / 14.0
+        segment(mut drawing, center(pin), center(note), 3.5 * scale, 0xfff0df)
+        segment(mut drawing, center(pin), center(note), 2.0 * scale, 0xd81735)
+    }
+    let radius = pin.w / 2.0
+    let edge = if number == 0 { radius / 4.0 } else { radius * 2.0 / 15.0 }
+    append_ink(mut drawing, Primitive { kind: .Fill, bounds: pin, size: radius, color: 0xfff0df })
+    append_ink(mut drawing, Primitive { kind: .Fill, bounds: inset(pin, edge, edge), size: radius, color: 0xcc1020 })
+    if number != 0 {
+        let font = if number < 100 { radius } else { radius * 0.73 }
+        append_ink(mut drawing, Primitive { kind: .Number, bounds: pin, size: font, color: 0xffffff })
+    }
+}
+
+fn project(image: Bounds, p: Point, zoom: f64) -> Point {
+    Point { x: image.x + zoom * p.x, y: image.y + zoom * p.y }
+}
+
+// The editable NSTextView draws its own note. The pin and its connector
+// stay on the canvas, using the live frame until the edit is committed.
+fn paint(mark: Shape, image: Bounds, zoom: f64, card: Bounds, editing: bool) -> Drawing {
+    let drawing = Drawing {}
+    let a = project(image, mark.a, zoom)
+    let b = project(image, mark.b, zoom)
+    match mark.tool {
+        .Spacing => ruler_ink(mut drawing, a, b, mark.a.x == mark.b.x, mark_scale(image.w))
+        .Arrow => {
+            let angle = std.f64.atan2(b.y - a.y, b.x - a.x)
+            segment(mut drawing, a, b, 4.0, 0xff412e)
+            for offset in [-0.52f64, 0.52f64] {
+                let (s, c) = std.f64.sin_cos(angle + offset)
+                segment(mut drawing, b, Point { x: b.x - 17.0 * c, y: b.y - 17.0 * s }, 4.0, 0xff412e)
+            }
+        }
+        .Pin | .Text => {
+            let size = mark.text_size * zoom
+            if mark.tool == .Pin {
+                let pin = pin_bounds(image, mark.a.x * zoom, mark.a.y * zoom, mark.number == 0)
+                pin_ink(mut drawing, pin, card, mark.number, size)
+            }
+            if !editing && card.w > 0.0 && card.h > 0.0 {
+                append_ink(mut drawing, Primitive { kind: .Fill, bounds: card, size: size * 0.36, color: CARD_COLOR })
+                append_ink(mut drawing, Primitive { kind: .Note, bounds: card_text(card, size), size })
+            }
+        }
+        .Highlight => append_ink(mut drawing, Primitive { kind: .Highlight, bounds: between(a, b), size: 0.43, color: 0xffcf18 })
+        .Redact => append_ink(mut drawing, Primitive { kind: .Fill, bounds: between(a, b), color: 0 })
+        _ => append_ink(mut drawing, Primitive { kind: .Frame, bounds: between(a, b), size: 3.0, color: 0xff412e })
+    }
+    drawing
+}
+
+struct MoveOverlay {
+    visible: bool = false
+    translated: bool = false
+    handles: bool = false
+    hint: bool = false
+    scale: f64 = 1.0
+    source: Bounds = Bounds {}
+    target: Bounds = Bounds {}
+    photo: Bounds = Bounds {}
+    corners: [Bounds; 4] = [Bounds {}; 4]
+}
+
+@derive(Copy)
+struct Canvas { points: bool = false, proposal: bool = true, interactive: bool = false, tool: Tool = .Move }
+
+// Source and proposal share the same selection. Only the proposal can
+// include the hatched origin and the translated image, never the handles
+// in an exported frame.
+fn overlay(doc: Document, image: Bounds, canvas: Canvas) -> MoveOverlay {
+    let displaced = displaced(doc)
+    let handles = canvas.interactive && canvas.tool == .Move
+    if doc.source.w <= 0.0 || doc.source.h <= 0.0 || doc.width <= 0 || (!displaced && !handles) {
+        return MoveOverlay {}
+    }
+    let zoom = image.w / doc.width.to_f64()
+    let r = doc.source
+    let src = Bounds { x: image.x + r.x * zoom, y: image.y + r.y * zoom, w: r.w * zoom, h: r.h * zoom }
+    let plan = MoveOverlay { visible: true, translated: canvas.proposal && displaced, handles, hint: handles && !displaced,
+        source: src, target: src, photo: image, scale: mark_scale(image.w) }
+    if plan.translated {
+        let shift = project(Bounds {}, doc.offset, zoom)
+        plan.target.x += shift.x
+        plan.target.y += shift.y
+        plan.photo.x += shift.x
+        plan.photo.y += shift.y
+    }
+    if handles {
+        for i in 0..4 {
+            let x = plan.target.x + (if i % 2 == 0 { 0.0 } else { src.w })
+            let y = plan.target.y + (if i < 2 { 0.0 } else { src.h })
+            plan.corners[i] = Bounds { x: x - 3.0, y: y - 3.0, w: 6.0, h: 6.0 }
+        }
+    }
+    plan
+}
+
+test "typing a pin note retains its number and export adds only the card and text" {
+    let image = Bounds { w: 800.0, h: 600.0 }
+    let card = Bounds { x: 135.0, y: 35.0, w: 110.0, h: 30.0 }
+    let mark = Shape { tool: .Pin, a: Point { x: 100.0, y: 50.0 }, number: 7, text_size: 14.0 }
+    let live = paint(mark, image, 1.0, card, true)
+    assert live.count == 5 && live.items[4].kind == .Number
+    assert live.items[0].to.x == 190.0 && live.items[0].to.y == 50.0
+    let saved = paint(mark, image, 1.0, card, false)
+    assert saved.count == 7 && saved.items[4].kind == .Number && saved.items[6].kind == .Note
+    mark.number = 0
+    assert paint(mark, image, 1.0, Bounds {}, false).count == 2
+}
+
+test "ruler ticks and arrowheads use canvas coordinates" {
+    let image = Bounds { x: 18.0, y: 8.0, w: 1100.0, h: 820.0 }
+    let mark = Shape { tool: .Spacing, a: Point { x: 12.0, y: 8.0 }, b: Point { x: 12.0, y: 28.0 } }
+    let ruler = paint(mark, image, 0.5, Bounds {}, false)
+    assert ruler.count == 7 && ruler.items[6].kind == .Measure
+    assert ruler.items[1].bounds.x == 16.0 && ruler.items[1].to.x == 32.0 && ruler.items[1].to.y == 22.0
+    mark.tool = .Arrow
+    let arrow = paint(mark, image, 0.5, Bounds {}, false)
+    assert arrow.count == 3 && arrow.items[1].to.x < 24.0 && arrow.items[2].to.x > 24.0
+    assert arrow.items[1].to.y < 22.0
+}
+
+test "move overlay never includes editor handles in an export" {
+    let image = Bounds { x: 30.0, y: 10.0, w: 100.0, h: 80.0 }
+    let doc = Document { width: 200, height: 160, source: Bounds { x: 20.0, y: 8.0, w: 20.0, h: 20.0 } }
+    assert !overlay(doc, image, Canvas {}).visible
+    assert overlay(doc, image, Canvas { interactive: true }).hint
+    doc.offset = Point { x: 20.0, y: -4.0 }
+    let proposal = overlay(doc, image, Canvas {})
+    assert proposal.translated && !proposal.handles && !proposal.hint
+    assert proposal.photo.y == 8.0 && proposal.source.x == 40.0 && proposal.target.x == 50.0
+    assert !overlay(doc, image, Canvas { proposal: false }).translated
+    let canvas = overlay(doc, image, Canvas { interactive: true })
+    assert canvas.handles && canvas.corners[3].x == 57.0 && canvas.corners[3].y == 19.0
+}

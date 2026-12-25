@@ -14,21 +14,22 @@ stage=$(mktemp -d 'dist/.bloodshot.XXXXXXXX')
 trap 'rm -rf "$stage"' EXIT
 app="$stage/$name/Bloodshot.app"
 exe="$app/Contents/MacOS/Bloodshot"
-lib="$app/Contents/Frameworks/libBloodshot.dylib"
 
 make -B BUNDLE="$app" SIGN_IDENTITY=- test
 cp -X LICENSE "$stage/$name/"
 plutil -lint "$app/Contents/Info.plist"
-for binary in "$exe" "$lib"; do
-    for arch in arm64 x86_64; do
-        lipo "$binary" -verify_arch "$arch"
-        test "$(xcrun vtool -arch "$arch" -show-build "$binary" | awk '/minos/ {print $2}')" = "$minimum"
-        codesign -dv --arch "$arch" "$binary" 2>&1 | grep -q '^Signature=adhoc$'
-    done
-done
 for arch in arm64 x86_64; do
-    otool -arch "$arch" -L "$exe" | grep -Fq '@rpath/libBloodshot.dylib'
+    lipo "$exe" -verify_arch "$arch"
+    test "$(xcrun vtool -arch "$arch" -show-build "$exe" | awk '/minos/ {print $2}')" = "$minimum"
+    codesign -dv --arch "$arch" "$exe" 2>&1 | grep -q '^Signature=adhoc$'
+    if otool -arch "$arch" -L "$exe" | grep -Eq '@(rpath|loader_path|executable_path)'; then
+        echo "Unexpected non-system library in the $arch slice" >&2
+        exit 1
+    fi
 done
+test ! -d "$app/Contents/Frameworks"
+test -z "$(find "$app" -type l -print -quit)"
+test -f "$app/Contents/Resources/Licenses/Transfusion/LICENSE"
 test "$("$exe" --version)" = "Bloodshot $version"
 codesign --verify --all-architectures --deep --strict "$app"
 
@@ -47,6 +48,7 @@ gzip -n -9 "$stage/$name.tar"
     tar -xf "$name.tar.gz" -C verify
     codesign --verify --all-architectures --deep --strict "verify/$name/Bloodshot.app"
     diff -qr "$name" "verify/$name"
+    "verify/$name/Bloodshot.app/Contents/MacOS/Bloodshot" --smoke
 )
 mv "$stage/$name.tar.gz" "$stage/$name.tar.gz.sha256" dist/
 cat "dist/$name.tar.gz.sha256"
