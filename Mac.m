@@ -94,80 +94,22 @@ static const NSWindowStyleMask baseWindowStyle =
 
 static NSString *const closeOnCopyKey = @"CloseEditorAfterCopy";
 static bloodshot_Motion playback(void) {
-    return bs_motion(NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
+    return bs_playback();
 }
 static ShotEffects shotEffects(void) {
     bloodshot_Motion effect = playback();
     return (ShotEffects){effect.fly, effect.drips, effect.scale};
 }
 
-@interface EyeMotion : NSAnimation
-@property(weak) NSView *eye;
-@end
-@implementation EyeMotion
-- (void)setCurrentProgress:(NSAnimationProgress)progress {
-    [super setCurrentProgress:progress];
-    self.eye.needsDisplay = YES;
-}
-@end
-
-@interface EyeView : NSView {
-    EyeMotion *motion;
-}
+@interface EyeView : NSView
 - (void)play;
 - (void)stop;
 @end
-@implementation EyeView
-- (instancetype)initWithFrame:(NSRect)frame {
-    if (!(self = [super initWithFrame:frame]))
-        return nil;
-    self.wantsLayer = YES;
-    [self addTrackingArea:[[NSTrackingArea alloc]
-                              initWithRect:NSZeroRect
-                                   options:NSTrackingActiveInKeyWindow | NSTrackingMouseEnteredAndExited |
-                                           NSTrackingInVisibleRect
-                                     owner:self
-                                  userInfo:nil]];
-    return self;
-}
-- (void)play {
-    bloodshot_Motion effect = playback();
-    if (motion.isAnimating || !effect.eye)
-        return;
-    motion = [[EyeMotion alloc] initWithDuration:1.55 * effect.scale animationCurve:NSAnimationLinear];
-    motion.animationBlockingMode = NSAnimationNonblocking;
-    motion.frameRate = 60;
-    motion.eye = self;
-    [motion startAnimation];
-}
-- (void)stop {
-    [motion stopAnimation];
-    motion = nil;
-    self.needsDisplay = YES;
-}
-- (void)mouseEntered:(NSEvent *)event {
-    [self play];
-}
-- (void)drawRect:(NSRect)dirty {
-    drawBloodshotIcon(self.bounds, NO, motion.isAnimating ? motion.currentProgress : 1);
-}
-@end
 
 static CALayer *playPulse(NSView *view, NSRect rect, CALayer *pulse) {
-    bloodshot_Motion effect = playback();
-    if (!effect.pulse)
-        return pulse;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    if (!pulse) {
-        pulse = [CALayer layer];
-        [view.layer addSublayer:pulse];
-    }
     bloodshot_Bounds area = bloodRect(rect);
-    bs_pulse((__bridge bloodshot_Layer *)pulse, &area, effect.scale);
-    [CATransaction commit];
-    NSCAssert(!blood_last_trap_code(), @"Blood pulse: %s", blood_last_trap_msg());
-    return pulse;
+    return (__bridge CALayer *)bs_play_pulse((__bridge bloodshot_NativeView *)view, &area,
+                                              (__bridge bloodshot_Layer *)pulse);
 }
 
 typedef bloodshot_CaptureMode Shortcut;
@@ -399,8 +341,8 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
 }
 - (NSView *)customPeer:(const Element *)e {
     switch (e->action.part) {
-    case bloodshot_Part_WelcomeTitle: return welcomeEye = [EyeView new];
-    case bloodshot_Part_SidebarTitle: return sidebarEye = [EyeView new];
+    case bloodshot_Part_WelcomeTitle: return welcomeEye = (__bridge EyeView *)bs_eye();
+    case bloodshot_Part_SidebarTitle: return sidebarEye = (__bridge EyeView *)bs_eye();
     case bloodshot_Part_LoginOffer: return loginOffer = [NSView new];
     case bloodshot_Part_Alignment: return textAlignment;
     default: break;
@@ -586,12 +528,7 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
             [window setFrame:editorFrame(window.frame.size, shot, screen.visibleFrame) display:NO];
             [self layoutSubtreeIfNeeded];
             NSRect targetRect = [window convertRectToScreen:[self convertRect:self.imageRect toView:nil]];
-            arrival = [[ShotArrival alloc] initWithWindow:window
-                                                   screen:screen
-                                                    image:ref
-                                                   source:shot
-                                                   target:targetRect
-                                                  effects:shotEffects()];
+            arrival = newArrival(window, screen, ref, shot, targetRect, shotEffects());
             [arrival present];
         }
         [self show];
@@ -1525,7 +1462,7 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
               @"capture recovery");
     [self smokePixelLines];
     [self loadImage:sample()];
-    [ShotArrival smokeWithWindow:self.window image:[photo CGImageForProposedRect:NULL context:nil hints:nil]];
+    smokeArrival(self.window, [photo CGImageForProposedRect:NULL context:nil hints:nil]);
     CALayer *border = [CALayer layer];
     bloodshot_Bounds borderFrame = bloodRect(self.imageRect);
     bs_pulse((__bridge bloodshot_Layer *)border, &borderFrame, .7);
@@ -2244,12 +2181,7 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
     NSRect target = [settings convertRectToScreen:[previewEye convertRect:previewEye.bounds toView:nil]];
     NSRect source = R(NSMidX(settings.frame) - 92, NSMidY(settings.frame) - 92, 184, 184);
     CGImageRef icon = [NSApp.applicationIconImage CGImageForProposedRect:NULL context:nil hints:nil];
-    previewArrival = [[ShotArrival alloc] initWithWindow:nil
-                                                  screen:settings.screen
-                                                   image:icon
-                                                  source:source
-                                                  target:target
-                                                 effects:shotEffects()];
+    previewArrival = newArrival(nil, settings.screen, icon, source, target, shotEffects());
     [previewArrival present];
     [previewEye play];
     previewPulse = playPulse(settings.contentView, previewEye.frame, previewPulse);
@@ -2267,7 +2199,7 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
     bs_window_style((__bridge bloodshot_NativeWindow *)settings, bloodshot_WindowKind_Settings);
     settings.delegate = self;
     settings.contentView.wantsLayer = YES;
-    previewEye = [EyeView new];
+    previewEye = (__bridge EyeView *)bs_eye();
     preferences = bs_panel(&state, (__bridge bloodshot_Receiver *)self,
                            (__bridge bloodshot_NativeView *)settings.contentView,
                            (__bridge bloodshot_NativeView *)previewEye);

@@ -92,97 +92,18 @@ static NSRect windowAtPoint(NSPoint p) {
 }
 @end
 
-@implementation ShotArrival {
-    __weak NSWindow *editor;
-    NSPanel *overlay;
-    CALayer *tile, *edge;
-    CAGradientLayer *wash;
-    bloodshot_Bounds from, to;
+#import <objc/runtime.h>
+ShotArrival *newArrival(NSWindow *window, NSScreen *screen, CGImageRef image, NSRect source, NSRect target, ShotEffects effects) {
+    bloodshot_Bounds from = bloodRect(source), to = bloodRect(target);
+    return (__bridge ShotArrival *)bs_new_flight((__bridge bloodshot_NativeWindow *)window,
+        (__bridge bloodshot_Display *)screen, (bloodshot_Raster *)image, &from, &to, &effects);
 }
-- (instancetype)initWithWindow:(NSWindow *)window
-                        screen:(NSScreen *)screen
-                         image:(CGImageRef)image
-                        source:(NSRect)source
-                        target:(NSRect)target
-                       effects:(ShotEffects)effects {
-    if (!effects.screen && !effects.flight)
-        return nil;
-    if (!(self = [super initWithDuration:.52 * effects.durationScale animationCurve:NSAnimationLinear]))
-        return nil;
-    self.animationBlockingMode = NSAnimationNonblocking;
-    self.frameRate = 60;
-    editor = effects.flight ? window : nil;
-    NSRect frame = screen.frame;
-    from = bloodRect(NSOffsetRect(source, -NSMinX(frame), -NSMinY(frame)));
-    to = bloodRect(NSOffsetRect(target, -NSMinX(frame), -NSMinY(frame)));
-    overlay =
-        [[NSPanel alloc] initWithContentRect:frame
-                                   styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-                                     backing:NSBackingStoreBuffered
-                                       defer:NO];
-    overlay.opaque = NO;
-    overlay.backgroundColor = NSColor.clearColor;
-    overlay.hasShadow = NO;
-    overlay.ignoresMouseEvents = YES;
-    overlay.hidesOnDeactivate = NO;
-    overlay.releasedWhenClosed = NO;
-    overlay.level = NSStatusWindowLevel;
-    overlay.animationBehavior = NSWindowAnimationBehaviorNone;
-    overlay.collectionBehavior =
-        NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle |
-        NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    overlay.contentView.wantsLayer = YES;
-    CALayer *root = overlay.contentView.layer;
-    if (effects.screen) {
-        wash = [CAGradientLayer layer];
-        wash.frame = root.bounds;
-        wash.type = kCAGradientLayerRadial;
-        edge = [CAShapeLayer layer];
-        bs_wash((__bridge bloodshot_Layer *)wash, (__bridge bloodshot_Layer *)edge);
-        NSCAssert(!blood_last_trap_code(), @"Blood display effect: %s", blood_last_trap_msg());
-        [root addSublayer:wash];
-        [root addSublayer:edge];
-    }
-    if (effects.flight) {
-        tile = [CALayer layer];
-        tile.contents = (__bridge id)image;
-        bs_tile((__bridge bloodshot_Layer *)tile);
-        [root insertSublayer:tile atIndex:effects.screen ? 1 : 0];
-    }
-    return self;
+
+static id attachment(id obj, const char *name) {
+    return objc_getAssociatedObject(obj, sel_registerName(name));
 }
-- (void)setCurrentProgress:(NSAnimationProgress)phase {
-    [super setCurrentProgress:phase];
-    if (!overlay)
-        return;
-    if (phase >= 1) {
-        [self clear];
-        return;
-    }
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    editor.alphaValue = bs_transition((__bridge bloodshot_Layer *)wash, (__bridge bloodshot_Layer *)edge,
-                                      (__bridge bloodshot_Layer *)tile, &from, &to, phase);
-    [CATransaction commit];
-    NSCAssert(!blood_last_trap_code(), @"Blood transition: %s", blood_last_trap_msg());
-}
-- (void)present {
-    self.currentProgress = 0;
-    [overlay orderFrontRegardless];
-    [self startAnimation];
-}
-- (void)clear {
-    editor.alphaValue = 1;
-    [overlay orderOut:nil];
-    overlay = nil;
-    tile.contents = nil;
-}
-- (void)cancel {
-    if (self.animating)
-        [self stopAnimation];
-    [self clear];
-}
-+ (void)smokeWithWindow:(NSWindow *)window image:(CGImageRef)image {
+
+void smokeArrival(NSWindow *window, CGImageRef image) {
     NSSize pixels = NSMakeSize(400, 180);
     NSRect shot = NSMakeRect(-1300, 130, 400, 180);
     bloodshot_Selection backwards = selection(NSMakePoint(-901, 308), NSMakePoint(-1300, 130), YES);
@@ -225,45 +146,37 @@ static NSRect windowAtPoint(NSPoint p) {
                   @"use the release corner and the capture display's scale");
         NSRect placed = editorFrame(size, area, screen.visibleFrame);
         NSCAssert(NSContainsRect(screen.visibleFrame, placed), @"editor crosses the Dock or menu bar");
-        ShotArrival *run = [[ShotArrival alloc] initWithWindow:window
-                                                        screen:screen
-                                                         image:image
-                                                        source:area
-                                                        target:NSInsetRect(placed, 40, 40)
-                                                       effects:(ShotEffects){YES, YES, 1}];
+        ShotArrival *run = newArrival(window, screen, image, area, NSInsetRect(placed, 40, 40), (ShotEffects){YES, YES, 1});
+        NSPanel *overlay = attachment(run, "bsOverlay");
+        CALayer *tile = attachment(run, "bsTile");
+        CAGradientLayer *wash = attachment(run, "bsWash");
         run.currentProgress = .5;
-        NSCAssert(NSEqualRects(run->overlay.frame, screen.frame) && run->overlay.ignoresMouseEvents &&
+        NSCAssert(NSEqualRects(overlay.frame, screen.frame) && overlay.ignoresMouseEvents &&
                       window.alphaValue > 0 && window.alphaValue < 1,
                   @"display transition");
-        CAShapeLayer *rim = (CAShapeLayer *)run->edge;
+        CAShapeLayer *rim = (CAShapeLayer *)attachment(run, "bsEdge");
         CAShapeLayer *gloss = (CAShapeLayer *)rim.sublayers.firstObject;
-        NSCAssert(run->wash.colors.count == 3 && run->wash.locations.count == 3 &&
+        NSCAssert(wash.colors.count == 3 && wash.locations.count == 3 &&
                       rim.path && gloss.path && rim.position.y == NSHeight(screen.frame) &&
                       CGRectGetWidth(CGPathGetBoundingBox(rim.path)) == NSWidth(screen.frame) &&
-                      run->tile.borderWidth > 0 && run->tile.shadowRadius == 18,
+                      tile.borderWidth > 0 && tile.shadowRadius == 18,
                   @"missing edge, gradient, or tile");
         [run cancel];
-        NSCAssert(!run->overlay && !run->tile.contents && window.alphaValue == 1, @"interrupted transition");
+        NSCAssert(!attachment(run, "bsOverlay") && !tile.contents && window.alphaValue == 1, @"interrupted transition");
         for (int i = 0; i < 3; i++) {
             ShotEffects options = {i == 1, i == 2, .7};
-            ShotArrival *single = [[ShotArrival alloc] initWithWindow:window
-                                                               screen:screen
-                                                                image:image
-                                                               source:area
-                                                               target:placed
-                                                              effects:options];
+            ShotArrival *single = newArrival(window, screen, image, area, placed, options);
             if (!i) {
                 NSCAssert(!single, @"disabled effects must not create an overlay");
                 continue;
             }
             single.currentProgress = .5;
-            NSCAssert((single->tile != nil) == options.flight && (single->edge != nil) == options.screen &&
+            NSCAssert((attachment(single, "bsTile") != nil) == options.flight && (attachment(single, "bsEdge") != nil) == options.screen &&
                           (window.alphaValue < 1) == options.flight &&
                           fabs(single.duration - .52 * .7) < .001,
                       @"independent capture effects");
             single.currentProgress = 1;
-            NSCAssert(!single->overlay && window.alphaValue == 1, @"completed transition");
+            NSCAssert(!attachment(single, "bsOverlay") && window.alphaValue == 1, @"completed transition");
         }
     }
 }
-@end

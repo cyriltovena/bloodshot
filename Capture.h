@@ -10,19 +10,12 @@
 NSScreen *shotScreen(NSRect source);
 NSRect editorFrame(NSSize size, NSRect source, NSRect visible);
 
-typedef struct {
-    BOOL flight, screen;
-    CGFloat durationScale;
-} ShotEffects;
+#import "Bridge.h"
 
+typedef bloodshot_ShotEffects ShotEffects;
 @interface ShotArrival : NSAnimation
-- (instancetype)initWithWindow:(NSWindow *)window
-                        screen:(NSScreen *)screen
-                         image:(CGImageRef)image
-                        source:(NSRect)source
-                        target:(NSRect)target
-                       effects:(ShotEffects)effects;
 - (void)present;
 - (void)cancel;
-+ (void)smokeWithWindow:(NSWindow *)window image:(CGImageRef)image;
 @end
+ShotArrival *newArrival(NSWindow *window, NSScreen *screen, CGImageRef image, NSRect source, NSRect target, ShotEffects effects);
+void smokeArrival(NSWindow *window, CGImageRef image);
