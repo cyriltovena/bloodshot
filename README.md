@@ -77,7 +77,7 @@ open -R "$(brew --prefix cyriltovena/tap/bloodshot)/libexec/Bloodshot.app"
 
 **Measure a gap.** Press <kbd>S</kbd> and point at a gap. Click to pin the measurement or drag for a manual ruler. Tap <kbd>S</kbd> again to flip the live ruler, even during a drag. **↔** or **↕** shows the locked axis. Click **Spacing** to restore automatic detection. For a Retina capture, switch from pixels to points.
 
-**Show the desired gap.** Enter **44** in **Target gap** and press <kbd>Return</kbd>. Click a 21 px gap to mark it **21 → 44 px**. You can also double-click a gap to set its target. In the field, <kbd>S</kbd> keeps the value and flips the ruler. <kbd>Esc</kbd> cancels the edit.
+**Show the desired gap.** Enter **44** in **Target gap** and press <kbd>Return</kbd>. Click a 21 px gap to mark it **21 → 44 px**. You can also double-click just after you pin a gap to edit its target. In the field, <kbd>S</kbd> keeps the value and flips the ruler. <kbd>Esc</kbd> cancels the edit.
 
 **Attach a note.** Press <kbd>P</kbd> and click to drop a numbered pin. Type a note and press <kbd>Return</kbd>, or press <kbd>Esc</kbd> for the pin alone. The number stays visible in the editor and the exported image. Drag the note to reposition it. Drag the pin to move both. Click either to edit the note. Clear the text and press <kbd>Return</kbd> to remove just the note.
 
@@ -133,11 +133,18 @@ Use an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [B
 git clone https://github.com/cyriltovena/bloodshot.git
 cd bloodshot
 ~/.blood/bin/blood toolchain install 0.0.22
+export BLOOD_TOOLCHAIN=0.0.22
 make test
 make run
 ```
 
-Blood’s `ui.Scene` and `ui.View` define the [welcome screen and editor](interface.blood) and [Settings](settings.blood). The [AppKit backend](appkit.blood) connects the scene to native controls. Blood also handles [geometry](annotations.blood) and [pixel measurements](spacing.blood). AppKit handles windows, menus, capture, shortcuts, text input and the clipboard. Metal renders the optional pointer effects.
+The explicit toolchain selection applies to this shell. Newer Blood launchers can reject an older checkout pin without it.
+
+Blood’s `ui.Scene` and `ui.View` define the [editor](interface.blood), [Settings](settings.blood) and [screen access guide](access.blood). The [AppKit backend](appkit.blood) updates [native controls](peers.blood) by scene ID so a resize preserves keyboard focus and text selection.
+
+The [Blood session](session.blood) handles tool input, gestures and [ruler measurements](spacing.blood). The [canvas](canvas.blood) and [export path](export.blood) share the same drawing code. Blood also builds the [menus](menus.blood), draws the [eye](icon.blood), places the [capture](capture.blood) and submits the [Metal effects](metal.blood).
+
+The [Objective-C host](Mac.m) owns the macOS event loop, windows, image and text objects, and undo history. It calls the system screenshot tool, Vision, global hotkeys and login services. The [Metal shader](Flow.metal) runs on the GPU.
 
 <details>
 <summary><strong>Development builds, tests and packaging</strong></summary>
@@ -155,6 +162,8 @@ open ~/Applications/Bloodshot.app
 For later updates, quit Bloodshot and run `make install`. The Makefile reuses the installed development identity.
 
 `make test` runs Blood tests and an AppKit smoke test. It checks layout, tool actions, ruler direction, pins, markup, redaction, undo, text recognition, PNG export and both copy preferences. On a Metal device it checks the pointer trail, image mask and fade.
+
+See the [local benchmark guide](bench/README.md) to compare CPU time, memory, GPU time and app size across builds.
 
 Tests use synthetic images, simulated permission responses and a private clipboard. They do not capture your screen, register global shortcuts, change login items or send anything to a chat. The README shows the native editor and an exported image from the synthetic [Leech](https://github.com/cyriltovena/leech) example. To refresh them, inspect `build/editor.png` and `build/move.png` before you copy them to `docs/`.
 
