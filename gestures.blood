@@ -70,7 +70,7 @@ fn hit(mut g: Gesture, mark: Shape, image: Bounds, card: Bounds, cursor: Point, 
         if g.initial.number > 0 && mark.number > 0 { g.initial.number += 1 }
         return false
     }
-    g.initial = mark.clone()
+    g.initial = mark
     true
 }
 
@@ -140,7 +140,7 @@ test "drag selects then translates the moved box with a shift lock" {
     let doc = Document { width: 400, height: 240 }
     let g = begin(doc, .Move, Point { x: 30.0, y: 40.0 }, Click {})
     assert g.kind == .Select
-    let mark = g.initial.clone()
+    let mark = g.initial
     drag(mut doc, g, Point { x: 90.0, y: 100.0 }, false, 1.0, mut mark)
     g = begin(doc, .Move, Point { x: 50.0, y: 50.0 }, Click {})
     assert g.kind == .Translate
@@ -170,7 +170,7 @@ test "only numbered pins advance the sequence and a note drag keeps the anchor" 
 test "redact covers source pixels and never treats an empty rectangle as a crop" {
     let doc = Document { width: 400, height: 240 }
     let g = begin(doc, .Redact, Point { x: 50.0, y: 90.0 }, Click {})
-    let mark = g.initial.clone()
+    let mark = g.initial
     assert release(doc, g, mark).edit == .Ignore
     drag(mut doc, g, Point { x: -3.0, y: 35.0 }, false, 1.0, mut mark)
     let r = release(doc, g, mark)

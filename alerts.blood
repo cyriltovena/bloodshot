@@ -28,7 +28,7 @@ pub fn discard_alert(alert: Alert, quit: bool) {
 @export("bs_gap_alert")
 pub fn gap_alert(alert: Alert, mark: Shape, points: bool) -> NativeView {
     provide { Alerts, Controls, Graphics, EditorViews, Numbers } {
-        let measured = mark.clone()
+        let measured = mark
         measured.target = 0.0
         let label = dimension(measured, points)
         Alerts.title(alert, native_label("Set the target gap"))
