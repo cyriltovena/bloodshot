@@ -10,6 +10,26 @@ namespace bloodshot
 
 const IMAGE_LEADING: u64 = 7
 
+// NSText.h uses the iOS alignment values on Apple silicon and reverses
+// center and right on Intel. The segment order stays the same on both.
+fn text_alignments(arch: std.os.CpuArch) -> [i64; 3] {
+    match arch {
+        .Aarch64 => [0, 1, 2]
+        .X86_64 => [0, 2, 1]
+    }
+}
+
+fn native_alignments() -> [i64; 3] {
+    text_alignments(std.os.host_arch_raw() ?? std.os.CpuArch.Aarch64)
+}
+
+test "native text alignment tags follow the AppKit ABI" {
+    let arm = text_alignments(.Aarch64)
+    let intel = text_alignments(.X86_64)
+    assert arm[0] == 0 && arm[1] == 1 && arm[2] == 2
+    assert intel[0] == 0 && intel[1] == 2 && intel[2] == 1
+}
+
 extern service Controls {
     fn toggle() -> NativeView = "BSSwitch"
     fn divider() -> NativeView = "BSSeparator"
@@ -97,7 +117,7 @@ fn guide_view(owner: Receiver, card: NativeView, e: Element) -> NativeView needs
         }
         .GuideStatus => {
             let v = Controls.wrap(Controls.fields(), title)
-            Controls.align(v, 2) // NSTextAlignmentRight
+            Controls.align(v, native_alignments()[2])
             Controls.font(v, Controls.semibold(12.0))
             v
         }

@@ -56,9 +56,9 @@ pub fn alignment(owner: Receiver) -> NativeView {
         Controls.skip_focus(view, true)
         EditorViews.select(view, 0)
         Controls.segment_color(view, rgb(0xd81735))
+        let tags = native_alignments()
         for i in 0..names.len() {
-            // Left, center, right have the same indices as NSTextAlignment.
-            EditorViews.tag(view, i.to_i64(), i.to_i64())
+            EditorViews.tag(view, tags[i], i.to_i64())
             EditorViews.hint(view, native_label(names[i]), i.to_i64())
         }
         view
@@ -91,7 +91,7 @@ priv fn editor_field(owner: Receiver, e: Element, welcome: bool) -> NativeView n
             let v = field(element_text(e.text), if e.size == 0.0 { 12.0 } else { e.size.to_f64() }, false)
             Controls.ink(v, rgb(if e.ink == 0 { 0xe4c3c6 } else { e.ink }))
             EditorViews.truncate(v, TAIL)
-            if welcome { Controls.align(v, 1) }
+            if welcome { Controls.align(v, native_alignments()[1]) }
             v
         }
     }
