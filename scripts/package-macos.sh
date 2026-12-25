@@ -27,7 +27,9 @@ for arch in arm64 x86_64; do
         exit 1
     fi
 done
-test ! -e "$app/Contents/Frameworks/libBloodshot.dylib"
+test ! -d "$app/Contents/Frameworks"
+test -z "$(find "$app" -type l -print -quit)"
+test -f "$app/Contents/Resources/Licenses/Transfusion/LICENSE"
 test "$("$exe" --version)" = "Bloodshot $version"
 codesign --verify --all-architectures --deep --strict "$app"
 

@@ -24,6 +24,10 @@ extern service AppMethods {
     @c_symbol("bs_motion_changed") fn motion_changed() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
     @c_symbol("bs_toggle_motion") fn toggle_motion() -> std.ffi.CFn<fn(Receiver, Selector, NativeView) -> ()>
     @c_symbol("bs_preview_motion") fn preview_motion() -> std.ffi.CFn<fn(Receiver, Selector) -> ()>
+    @c_symbol("bs_check_updates") fn check_updates() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
+    @c_symbol("bs_poll_updates") fn poll_updates() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
+    @c_symbol("bs_close_updates") fn close_updates() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
+    @c_symbol("bs_view_release") fn view_release() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
 }
 
 @export("bs_register_app")
@@ -32,6 +36,8 @@ pub fn register_app() {
         let cls = subclass(c"NSObject", c"BSApp")
         add_slot<PanelControls>(cls, c"_preferences")
         add_slot<Consent>(cls, c"_consent")
+        add_slot<transfusion.Session>(cls, c"_updateSession")
+        add_slot<UpdateControls>(cls, c"_updates")
         add_slot<HotKeys>(cls, c"_hotKeys")
         conform(cls, c"NSApplicationDelegate")
         conform(cls, c"NSWindowDelegate")
@@ -60,6 +66,10 @@ pub fn register_app() {
         implement(cls, c"motionDidChange:", AppMethods.motion_changed(), c"v@:@")
         implement(cls, c"changeMotion:", AppMethods.toggle_motion(), c"v@:@")
         implement(cls, c"previewMotion", AppMethods.preview_motion(), c"v@:")
+        implement(cls, c"checkForUpdates:", AppMethods.check_updates(), c"v@:@")
+        implement(cls, c"pollUpdates:", AppMethods.poll_updates(), c"v@:@")
+        implement(cls, c"closeUpdates:", AppMethods.close_updates(), c"v@:@")
+        implement(cls, c"viewRelease:", AppMethods.view_release(), c"v@:@")
         Cocoa.register(cls)
     }
 }

@@ -905,6 +905,47 @@ static id<TestDelegate> testApp(void) {
     return app;
 }
 
+// Normal smoke tests never contact GitHub. The separate --live-updates
+// command tests the real menu target, main run loop, cancellation and retry.
+static void smokeUpdates(id<TestDelegate> owner, BOOL live) {
+    bloodshot_Receiver *app = (__bridge bloodshot_Receiver *)owner;
+    NSMenu *tray = held(owner, "bsTray");
+    NSMenu *appMenu = [NSApp.mainMenu itemAtIndex:0].submenu;
+    NSMenuItem *check = [appMenu itemWithTitle:@"Check for Updates…"];
+    NSMenuItem *other = [tray itemWithTitle:check.title];
+    NSCAssert(check.target == owner && check.action == NSSelectorFromString(@"checkForUpdates:") &&
+              other.target == owner && other.action == check.action, @"missing update command");
+    NSCAssert(!held(owner, "bsUpdates") && !held(owner, "bsUpdateTimer") && !bs_update_busy(app),
+              @"launch must not check for updates");
+    NSView *editor = held(owner, "bsEditor");
+    editorSession(editor)->capturing = true;
+    NSCAssert(bs_update_busy(app), @"the capture must veto an update");
+    editorSession(editor)->capturing = false;
+    if (!live) return;
+
+    NSCAssert([NSApp sendAction:check.action to:owner from:check], @"manual update action");
+    NSWindow *panel = held(owner, "bsUpdates");
+    NSTimer *first = held(owner, "bsUpdateTimer");
+    NSCAssert(first.valid && panel && !panel.visible, @"test must check without showing the panel");
+    [panel close];
+    NSCAssert(!first.valid && !held(owner, "bsUpdateTimer"), @"panel close did not cancel");
+    [NSApp sendAction:other.action to:owner from:other];
+    NSTimer *retry = held(owner, "bsUpdateTimer");
+    NSCAssert(retry.valid && retry != first, @"could not retry");
+    [NSApp sendAction:other.action to:owner from:other];
+    NSCAssert(retry == held(owner, "bsUpdateTimer"), @"duplicate check");
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:35];
+    while (retry.valid && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
+    NSURL *url = held(owner, "bsReleaseURL");
+    saveSnapshot(panel, @"build/release-notes.png");
+    NSCAssert(!retry.valid && !held(owner, "bsUpdateTimer") && !blood_last_trap_code() &&
+                  [url.absoluteString hasPrefix:@"https://github.com/cyriltovena/bloodshot/releases/tag/"],
+              @"manual check failed: %s", blood_last_trap_msg());
+    printf("Manual update, cancel, retry and release link OK (%s)\n", url.absoluteString.UTF8String);
+    [panel close];
+}
+
 static BOOL loginLaunch(NSAppleEventDescriptor *event) {
     return bs_login_launch((__bridge bloodshot_Receiver *)event);
 }
@@ -1094,11 +1135,14 @@ static void smokeMenus(id<TestDelegate> owner) {
 }
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (argc != 2 || strcmp(argv[1], "--smoke"))
+        BOOL live = argc == 2 && !strcmp(argv[1], "--live-updates");
+        if (!live && (argc != 2 || strcmp(argv[1], "--smoke")))
             return 2;
         [NSApplication sharedApplication];
         @try {
             id<TestDelegate> owner = testApp();
+            smokeUpdates(owner, live);
+            if (live) return 0;
             smokeMenus(owner);
             NSView *editor = held(owner, "bsEditor");
             NSCAssert(!held(owner, "bsWindow") && !editor.window, @"menu bar launch must defer the editor");

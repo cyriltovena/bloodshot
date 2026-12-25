@@ -35,14 +35,15 @@ build/Bloodshot.icns: $(SOURCES) build/packages
 	build/artwork
 	iconutil -c icns build/Bloodshot.iconset
 
-$(BIN): build/arm64/Bloodshot build/x86_64/Bloodshot build/Bloodshot.icns Flow.metal LICENSE $(NOTICES) Info.plist Makefile
-	mkdir -p $(APP)/Resources/Licenses/Blood $(APP)/MacOS
+$(BIN): build/arm64/Bloodshot build/x86_64/Bloodshot build/Bloodshot.icns Flow.metal LICENSE $(NOTICES) third-party/transfusion/LICENSE Info.plist Makefile
+	mkdir -p $(APP)/Resources/Licenses/Blood $(APP)/Resources/Licenses/Transfusion $(APP)/MacOS
 	# Remove the previous host's library on incremental builds.
 	rm -f $(APP)/Frameworks/$(LIB)
 	lipo -create build/arm64/Bloodshot build/x86_64/Bloodshot -output $@
 	cp -X build/Bloodshot.icns build/Status.png build/Status@2x.png Flow.metal $(APP)/Resources/
 	cp -X LICENSE $(APP)/Resources/Licenses/
 	cp -X $(NOTICES) $(APP)/Resources/Licenses/Blood/
+	cp -X third-party/transfusion/LICENSE $(APP)/Resources/Licenses/Transfusion/
 	cp -X Info.plist $(APP)/
 	@$(SIGN) $(BUNDLE)
 

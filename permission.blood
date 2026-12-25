@@ -107,6 +107,7 @@ pub fn access_decision(owner: Receiver, allowed: bool, event: AccessEvent) -> Ca
         storage.write(state)
         if decision == .Guide { show_access(owner, Cocoa.sel(c"showAccessGuide")) }
         if decision == .Capture {
+            if app_window(owner, c"bsUpdates") is .Some(panel) && Frames.visible(panel) { Workspace.close(panel) }
             if app_window(owner, c"bsCaptureHelp") is .Some(guide) { Workspace.close(guide) }
             if app_window(owner, c"bsSettings") is .Some(panel) && Frames.visible(panel) { Workspace.close(panel) }
         }

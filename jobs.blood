@@ -28,7 +28,11 @@ extern service Bundle {
     @objc("bundleURL") fn url(bundle: Receiver) -> Destination
     @objc("executableURL") fn executable(bundle: Receiver) -> Destination
     @objc("bundlePath") fn path(bundle: Receiver) -> NativeString
-    @objc("objectForInfoDictionaryKey:") fn value(bundle: Receiver, key: NativeString) -> NativeString
+    @objc("objectForInfoDictionaryKey:") fn value(bundle: Receiver, key: NativeString) -> Option<NativeString>
 }
 
 fn app_bundle() -> Receiver needs { Bundle } { Bundle.main(Bundle.bundles()) }
+
+fn running_version() -> Option<NativeString> needs { Bundle, Graphics } {
+    Bundle.value(app_bundle(), native_label("CFBundleShortVersionString"))
+}

@@ -1,6 +1,6 @@
 namespace bloodshot
 
-// AppKit owns each window and its delegate. Share the styling of the four
+// AppKit owns each window and its delegate. Share the styling of the
 // panels and the accessible menu bar icon with the rest of the Blood scene.
 @repr(transparent) @derive(Copy) pub struct NativeWindow { priv raw: u64 }
 @repr(transparent) @derive(Copy) struct Appearance { priv raw: u64 }
@@ -9,7 +9,7 @@ namespace bloodshot
 @repr(transparent) @derive(Copy) struct Constraint { priv raw: u64 }
 
 @repr(u32) @derive(Copy, Eq)
-pub enum WindowKind { Editor, Settings, Preview, Guide }
+pub enum WindowKind { Editor, Settings, Preview, Guide, Updates }
 
 extern service Windows {
     @objc_class("NSAppearance") fn appearances() -> NativeClass
@@ -63,6 +63,7 @@ pub fn window_style(window: NativeWindow, kind: WindowKind) {
                 "Preview"
             }
             .Settings => "Bloodshot Settings"
+            .Updates => "Bloodshot Updates"
             .Guide => {
                 Windows.movable(window, true)
                 Windows.hides(window, false)

@@ -124,12 +124,12 @@ While you edit a label, <kbd>⌘C</kbd> copies the selected text. If you have no
 
 - **Menu bar.** Close the window with <kbd>⌘W</kbd>. The shortcuts stay active. Enable **Open at Login** to start in the menu bar after a restart.
 - **Motion.** Adjust the capture transition, screen glow, border pulse, eye and pointer trail in **Settings**. The eye menu can disable all effects. Bloodshot respects **Reduce Motion**.
-- **Privacy.** Capture, markup and text recognition run on your Mac. Bloodshot needs no account or network connection. It takes still images without audio and removes its temporary capture folder when the screenshot tool exits.
+- **Privacy.** Capture, markup and text recognition run offline on your Mac. Bloodshot needs no account. It takes still images without audio and removes its temporary capture folder when the screenshot tool exits.
 - **Session.** Bloodshot keeps one image and its undo history in memory. Save important images before you quit with <kbd>⌘Q</kbd>.
 
 ## Build from source
 
-Use an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood). The project pins Blood **0.0.23**. The first build fetches the UI packages in [package.lock](package.lock).
+Use an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood). The project pins Blood **0.0.23**. The first build fetches the dependencies in [package.lock](package.lock).
 
 ```sh
 git clone https://github.com/cyriltovena/bloodshot.git
@@ -167,7 +167,9 @@ For later updates, quit Bloodshot and run `make install`. The Makefile reuses th
 
 See the [local benchmark guide](bench/README.md) to compare CPU time, memory, GPU time and app size across builds.
 
-Tests use synthetic images, simulated permission responses and a private clipboard. They do not capture your screen, register global shortcuts, change login items or send anything to a chat. The README shows the native editor and an exported image from the synthetic [Leech](https://github.com/cyriltovena/leech) example. To refresh them, inspect `build/editor.png` and `build/move.png` before you copy them to `docs/`.
+Tests use synthetic images, simulated permission responses and a private clipboard. They do not capture your screen, register global shortcuts, change login items or send anything to a chat. To also test a live GitHub check, cancellation and retry, run `build/test/Bloodshot.app/Contents/MacOS/Bloodshot --live-updates` after `make test`. This optional test never installs an update.
+
+The README shows the native editor and an exported image from the synthetic [Leech](https://github.com/cyriltovena/leech) example. To refresh them, inspect `build/editor.png` and `build/move.png` before you copy them to `docs/`.
 
 `make release` tests the app on the build Mac. It checks both architectures, deployment targets, signatures and the extracted bundle. It writes the archive and SHA-256 checksum to `dist/`. To test the extracted app on either architecture, run `Bloodshot.app/Contents/MacOS/Bloodshot --smoke` from its parent directory.
 
@@ -175,10 +177,12 @@ Tests use synthetic images, simulated permission responses and a private clipboa
 
 ## Update or uninstall
 
+**Check for updates.** Choose **Check for Updates…** from the Bloodshot menu or the menu bar. This is the only action that asks GitHub for the latest stable release. It sends no screenshots, annotations or clipboard data. Bloodshot uses [Transfusion](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.3) to check the release and shows the notes as plain text. **View Release** opens the release on GitHub. There are no automatic checks, installs or restarts.
+
 **Update.** Quit Bloodshot. Run `brew update` and then `brew upgrade cyriltovena/tap/bloodshot`. For a manual update, replace the app at its current location.
 
 **Uninstall.** Turn off **Open at Login**, save your work and quit. Run `brew uninstall cyriltovena/tap/bloodshot` or move a manual installation to the Trash. You can also remove its Screen Recording entry in System Settings.
 
 ## License
 
-[MIT](LICENSE) © 2026 Cyril Tovena. See the [Blood license](third-party/blood/LICENSE), [third-party notices](third-party/blood/THIRD-PARTY-NOTICES.md) and [Unicode license](third-party/blood/UNICODE-LICENSE.txt).
+[MIT](LICENSE) © 2026 Cyril Tovena. See the [Transfusion license](third-party/transfusion/LICENSE), [Blood license](third-party/blood/LICENSE), [third-party notices](third-party/blood/THIRD-PARTY-NOTICES.md) and [Unicode license](third-party/blood/UNICODE-LICENSE.txt).

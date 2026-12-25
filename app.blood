@@ -161,11 +161,15 @@ pub fn window_closed(owner: Receiver, cmd: Selector, note: Receiver) {
                 keep_object(owner.raw, c"bsPreviewFlow", 0)
             }
         }
+        let updates = closed == held_object(owner.raw, c"bsUpdates")
+        if updates { stop_update_check(owner) }
         if editor { suspend_editor(app_editor(owner)) }
         let guide = closed == held_object(owner.raw, c"bsCaptureHelp") || !is_visible(owner, c"bsCaptureHelp")
         if guide && (settings || !is_visible(owner, c"bsSettings")) {
             stop_access_checks(owner)
-            if editor || !is_visible(owner, c"bsWindow") { let _ = Application.change(application(), 1) }
+            if (editor || !is_visible(owner, c"bsWindow")) && (updates || !is_visible(owner, c"bsUpdates")) {
+                let _ = Application.change(application(), 1)
+            }
         }
     }
 }
@@ -175,7 +179,9 @@ pub fn app_terminate(owner: Receiver, cmd: Selector, app: Receiver) -> u64 {
     provide { Cocoa } {
         let view = app_editor(owner)
         finish_card(view, true)
-        if confirm_discard(view, true) { 1 } else { 0 }
+        if !confirm_discard(view, true) { return 0 }
+        stop_update_check(owner)
+        1
     }
 }
 

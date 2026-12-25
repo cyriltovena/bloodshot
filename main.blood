@@ -51,7 +51,7 @@ pub fn main() -> u8 {
             return if Permission.preflight() { 0 } else { 1 }
         }
         if args.len() == 1 && args[0] == "--version" {
-            let version = Bundle.value(app_bundle(), native_label("CFBundleShortVersionString"))
+            let .Some(version) = running_version() else { return 1 }
             let _ = Launch.puts(Launch.utf8(Graphics.append_text(native_label("Bloodshot "), version)))
             return 0
         }
