@@ -3,7 +3,20 @@ namespace bloodshot
 // Preserve fractional points through hit testing and rendering. At export
 // the same layout runs in source pixels, without a second rounding step.
 @repr(C) @derive(Copy)
-pub struct Bounds { x: f64, y: f64, w: f64, h: f64 }
+pub struct Bounds { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0 }
+
+@repr(C) @derive(Copy)
+pub struct Point { x: f64 = 0.0, y: f64 = 0.0 }
+
+fn center(r: Bounds) -> Point { Point { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 } }
+
+fn contains(r: Bounds, p: Point) -> bool {
+    p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h
+}
+
+fn between(a: Point, b: Point) -> Bounds {
+    Bounds { x: std.num.min(a.x, b.x), y: std.num.min(a.y, b.y), w: (b.x-a.x).abs(), h: (b.y-a.y).abs() }
+}
 
 fn fit_image(area: Bounds, w: i64, h: i64) -> Bounds {
     let wide = area.w * h.to_f64() <= area.h * w.to_f64()
@@ -63,9 +76,6 @@ pub fn place_label(image: Bounds, label: Label) -> Bounds {
 }
 
 fn mark_scale(width: f64) -> f64 { std.num.clamp(width / 1100.0, 1.0, 2.5) }
-
-@export("bs_mark_scale")
-pub fn scale_for_image(width: f64) -> f64 { mark_scale(width) }
 
 @export("bs_measurement")
 pub fn measurement(image: Bounds, mark: Bounds, text_width: f64, vertical: bool) -> Bounds {

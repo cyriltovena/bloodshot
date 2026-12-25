@@ -1,0 +1,151 @@
+namespace bloodshot
+
+// Same field order and byte offsets as Scene in Flow.metal. The renderer
+// can pass this block straight to Metal without retaining Blood memory.
+@repr(C) @derive(Copy)
+pub struct Pair { x: f32 = 0.0, y: f32 = 0.0 }
+
+@repr(C) @derive(Copy)
+pub struct Quad { x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0, w: f32 = 0.0 }
+
+@repr(C) @derive(Copy)
+pub struct FlowScene {
+    size: Pair = Pair {}, pixel: Pair = Pair {}
+    viewport: Quad = Quad {}, image: Quad = Quad {}
+    pool: Quad = Quad {}, contact: Quad = Quad {}
+    drops: [Quad; 8] = [Quad {}; 8]
+    ripples: [Quad; 4] = [Quad {}; 4]
+}
+
+@repr(C)
+pub struct Liquid {
+    scene: FlowScene = FlowScene {}
+    velocity: [Pair; 8] = [Pair {}; 8]
+    last: Pair = Pair {}
+    landed: [bool; 8] = [false; 8]
+    level: f32 = 0.0, rise: f32 = 0.0, travel: f32 = 0.0, energy: f32 = 0.0
+    waves: [f32; 2] = [0.0; 2]
+    bead: u32 = 0, ripple: u32 = 0
+    connected: bool = false
+}
+
+priv fn spring(x: f32, target: f32, mut speed: f32, frequency: f32, damping: f32, dt: f32) -> f32 {
+    speed += ((target - x) * frequency * frequency - speed * damping) * dt
+    x + speed * dt
+}
+
+priv fn follow(x: f32, target: f32, rate: f32, dt: f32) -> f32 {
+    x + (target - x) * (1.0 - std.f32.exp(-dt * rate))
+}
+
+priv fn falling(mut l: Liquid, delta: Pair, dt: f32, idle: f32) {
+    // Shed a drop by distance, independent of the number of pointer events.
+    let release = idle > 0.085 && l.travel > 34.0
+    if (release || l.travel > 108.0 + (l.bead % 3).to_f32() * 19.0) && l.last.y < l.scene.pool.x - 12.0 {
+        let i = 3 + (l.bead % 5).to_u64()
+        l.bead = l.bead.wrapping_add(1)
+        let tail = l.scene.drops[2]
+        l.scene.drops[i] = Quad { x: tail.x, y: tail.y, z: 3.4 + (i % 3).to_f32() * 0.95, w: 1.0 }
+        l.landed[i] = false
+        l.velocity[i] = Pair { x: std.num.clamp(delta.x / dt * 0.09, -95.0, 95.0), y: 12.0 }
+        l.travel = 0.0
+    }
+    for i in 0..4 { l.scene.ripples[i].y += dt }
+    for i in 3..8 {
+        let drop = l.scene.drops[i]
+        if drop.z <= 0.0 { continue }
+        l.velocity[i].y += 1900.0 * dt
+        drop.x += l.velocity[i].x * dt
+        drop.y += l.velocity[i].y * dt
+        drop.w = 1.0 + std.num.min(0.85, l.velocity[i].y * 0.0012)
+        if drop.y >= l.scene.pool.x && !l.landed[i] {
+            l.scene.ripples[(l.ripple % 4).to_u64()] = Quad { x: drop.x, z: drop.z * 0.19 }
+            l.ripple = l.ripple.wrapping_add(1)
+            l.landed[i] = true
+        }
+        if drop.y > l.scene.pool.x + 48.0 { drop.z = 0.0 }
+        l.scene.drops[i] = drop
+    }
+}
+
+// One call per frame. The editor stops after the cursor fades and never
+// runs the welcome screen's waves or falling drops.
+@export("bs_flow")
+pub fn advance(mut l: Liquid, size: Pair, point: Pair, image: Bounds, dt: f32, idle: f32) -> bool {
+    if size.x <= 0.0 || size.y <= 0.0 || dt <= 0.0 { return false }
+    let editor = image.w > 0.0 && image.h > 0.0
+    l.scene.size = size
+    l.scene.viewport = Quad { z: size.x, w: size.y }
+    l.scene.image = Quad { x: image.x.to_f32(), y: image.y.to_f32(), z: (image.x+image.w).to_f32(), w: (image.y+image.h).to_f32() }
+    if !l.connected {
+        l.scene.contact.x = point.x
+        l.last = point
+        l.travel = 0.0
+        for i in 0..3 {
+            l.scene.drops[i].x = point.x
+            l.scene.drops[i].y = point.y
+        }
+        l.connected = true
+    }
+    let delta = Pair { x: point.x-l.last.x, y: point.y-l.last.y }
+    let distance = std.f32.sqrt(delta.x * delta.x + delta.y * delta.y)
+    l.last = point
+    let pressure = std.num.clamp((0.25 - idle) * 5.0, 0.0, 1.0)
+    l.scene.pool.z += dt
+    l.scene.pool.w = std.num.clamp((1.06 - idle) / 0.64, 0.0, 1.0)
+    l.energy = std.num.max(l.energy * std.f32.exp(-dt * 2.7), std.num.clamp(distance / (dt * 370.0), 0.0, 1.0))
+    let radius = (if editor { 6.5 } else { 8.5 }) * pressure * (0.62 + 0.38 * l.energy)
+    for i in 0..3 {
+        let goal = if i == 0 { Quad { x: point.x, y: point.y + 5.0 + 9.0 * (1.0-pressure) } }
+            else { l.scene.drops[i-1] }
+        let rate: f32 = if i == 0 { 75.0 } else { 40.0 }
+        let old = l.scene.drops[i]
+        l.scene.drops[i] = Quad {
+            x: follow(old.x, goal.x, rate, dt), y: follow(old.y, goal.y, rate, dt)
+            z: radius * (1.0 - 0.27 * i.to_f32()), w: 1.0 + 0.10 * i.to_f32()
+        }
+    }
+    if editor { return idle < 0.25 }
+    let depth = std.num.min(108.0, size.y * 0.155)
+    let amplitude = std.num.min(15.0, size.y * 0.055)
+    let target: f32 = if idle < 0.38 { 0.18 + 0.82 * l.energy } else { 0.0 }
+    l.level = spring(l.level, target, mut l.rise, 10.0, 14.0, dt)
+    l.scene.pool.x = size.y - (depth + 12.0) * l.level + 12.0
+    l.scene.pool.y = amplitude * l.level
+    let near = std.num.clamp(1.0 - (point.y-l.scene.pool.x).abs() / 160.0, 0.0, 1.0)
+    let kick = std.num.clamp((delta.y + delta.x * 0.22) * 0.036, -1.5, 1.5)
+    let phase = std.f32.PI * point.x / size.x
+    l.waves[0] = std.num.clamp(l.waves[0] + kick * std.f32.cos(phase), -3.0, 3.0)
+    l.waves[1] = std.num.clamp(l.waves[1] + kick * std.f32.cos(2.0 * phase), -2.0, 2.0)
+    let contact = l.scene.contact
+    l.scene.contact = Quad {
+        x: follow(contact.x, point.x, 14.0, dt)
+        y: follow(contact.y, (0.44 + near * 0.88) * pressure, 19.0, dt)
+        z: spring(contact.z, 0.0, mut l.waves[0], 5.0, 3.0, dt)
+        w: spring(contact.w, 0.0, mut l.waves[1], 8.0, 4.0, dt)
+    }
+    l.travel += distance
+    falling(mut l, delta, dt, idle)
+    idle < 1.06
+}
+
+test "the editor only shows a short cursor trail and the welcome pool settles" {
+    let size = Pair { x: 320.0, y: 180.0 }
+    let dt: f32 = 1.0/60.0
+    for pass in 0..2 {
+        let liquid = Liquid {}
+        let image = if pass == 0 { Bounds {} } else { Bounds { x: 160.0, y: 35.0, w: 100.0, h: 92.0 } }
+        for i in 0..36 {
+            assert advance(mut liquid, size, Pair { x: 18.0 + 4.0*i.to_f32(), y: 65.0 }, image, dt, 0.0)
+        }
+        let last = liquid.last
+        assert liquid.scene.drops[0].z > 0.0
+        for i in 1..=64 {
+            let time = i.to_f32() / 60.0
+            let active = advance(mut liquid, size, last, image, dt, time)
+            assert active == (time < (if pass == 0 { 1.06 } else { 0.25 }))
+        }
+        assert liquid.scene.drops[0].z == 0.0 && liquid.scene.pool.w == 0.0
+        assert liquid.bead == (if pass == 0 { 1 } else { 0 }) && liquid.ripple == liquid.bead
+    }
+}

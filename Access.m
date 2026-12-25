@@ -88,12 +88,8 @@ static NSColor *accent(void) { return [NSColor colorWithSRGBRed:1 green:.22 blue
 @end
 
 static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
-    CGFloat left = NSMinX(settings) - panel.width - 12, right = NSMaxX(settings) + 12;
-    CGFloat x = left >= NSMinX(screen) ? left : right;
-    if (x + panel.width > NSMaxX(screen))
-        x = NSMinX(screen);
-    CGFloat y = NSMidY(settings) - panel.height / 2;
-    return NSMakePoint(x, MAX(NSMinY(screen), MIN(round(y), NSMaxY(screen) - panel.height)));
+    bloodshot_Bounds prefs = bloodRect(settings), visible = bloodRect(screen);
+    return nativePoint(bs_guide(&prefs, panel.width, panel.height, &visible));
 }
 
 @implementation AccessPanel {
@@ -128,45 +124,68 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
     self.level = NSFloatingWindowLevel;
     self.collectionBehavior =
         NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    NSTextField *heading = [self line:NSMakeRect(22, 255, 242, 29) size:21];
-    heading.font = [NSFont boldSystemFontOfSize:21];
-    heading.stringValue = @"Screen Recording";
-    status = [self line:NSMakeRect(246, 260, 121, 19) size:12];
-    status.alignment = NSTextAlignmentRight;
-    status.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
-    instruction = [self line:NSMakeRect(22, 212, 346, 39) size:13];
-    card = [[BundleCard alloc] initWithFrame:NSMakeRect(22, 127, 346, 76)];
-    [self.contentView addSubview:card];
-    detail = [self line:NSMakeRect(22, 77, 346, 39) size:12];
-    detail.textColor = NSColor.secondaryLabelColor;
-    checked = [self line:NSMakeRect(22, 14, 346, 16) size:11];
-    checked.textColor = NSColor.secondaryLabelColor;
-    NSButton *locate = [NSButton buttonWithTitle:@"Show in Finder" target:self action:@selector(reveal)];
-    locate.frame = NSMakeRect(20, 40, 135, 32);
-    [self.contentView addSubview:locate];
-    open = [NSButton buttonWithTitle:@"Open System Settings…"
-                              target:self
-                              action:@selector(openPrivacySettings)];
-    open.bezelColor = [NSColor colorWithSRGBRed:.85 green:.09 blue:.21 alpha:1];
-    open.frame = NSMakeRect(166, 40, 204, 32);
-    open.keyEquivalent = @"\r";
-    [self.contentView addSubview:open];
+    bloodshot_Model state = {.width = NSWidth(self.contentView.bounds), .height = NSHeight(self.contentView.bounds),
+                             .screen = bloodshot_Screen_Guide};
+    Element nodes[MaxElements];
+    NSUInteger count = presentScene(state, NULL, 0, nodes).count;
+    for (NSUInteger i = 0; i < count; i++) {
+        const Element *e = &nodes[i];
+        NSRect r = nativeRect(e->bounds);
+        r.origin.y = state.height - NSMaxY(r);
+        switch (e->action.part) {
+        case bloodshot_Part_Caption: {
+            NSTextField *heading = [self line:r size:e->size];
+            heading.font = [NSFont boldSystemFontOfSize:e->size];
+            heading.stringValue = uiText(e->text);
+            break;
+        }
+        case bloodshot_Part_GuideStatus:
+            status = [self line:r size:12];
+            status.alignment = NSTextAlignmentRight;
+            status.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+            break;
+        case bloodshot_Part_GuideIntro:
+            instruction = [self line:r size:13];
+            break;
+        case bloodshot_Part_GuideCard:
+            card = [[BundleCard alloc] initWithFrame:r];
+            [self.contentView addSubview:card];
+            break;
+        case bloodshot_Part_GuideDetail:
+            detail = [self line:r size:12];
+            detail.textColor = NSColor.secondaryLabelColor;
+            break;
+        case bloodshot_Part_GuideChecked:
+            checked = [self line:r size:11];
+            checked.textColor = NSColor.secondaryLabelColor;
+            break;
+        case bloodshot_Part_Reveal: {
+            NSButton *locate = [NSButton buttonWithTitle:uiText(e->text) target:self action:@selector(reveal)];
+            locate.frame = r;
+            [self.contentView addSubview:locate];
+            break;
+        }
+        case bloodshot_Part_Access:
+            open = [NSButton buttonWithTitle:uiText(e->text) target:self action:@selector(openPrivacySettings)];
+            open.bezelColor = [NSColor colorWithSRGBRed:.85 green:.09 blue:.21 alpha:1];
+            open.frame = r;
+            open.keyEquivalent = @"\r";
+            [self.contentView addSubview:open];
+            break;
+        default:
+            NSCAssert(NO, @"Missing native guide control");
+        }
+    }
     [self center];
     return self;
 }
-- (void)displayAccess:(ScreenAccess)access {
-    BOOL ready = access != AccessWaiting;
+- (void)displayAccess:(const bloodshot_AccessInfo *)info {
+    BOOL ready = info->allowed;
     card.ready = ready;
     status.textColor = ready ? NSColor.systemGreenColor : NSColor.systemOrangeColor;
-    status.stringValue = ready ? @"✓  Allowed" : @"●  Waiting";
-    instruction.stringValue =
-        ready ? @"macOS allows this copy of Bloodshot to capture your screen."
-              : @"Open Screen & System Audio Recording. Drag the app below into the list and turn it on.";
-    detail.stringValue =
-        !ready ? @"Already on? Remove the old Bloodshot entry first. Then drag this copy into the list."
-        : access == AccessRestart
-            ? @"Save your edits. Quit and reopen Bloodshot to use the new permission."
-            : @"Use a capture shortcut when you’re ready. Bloodshot only captures when you ask.";
+    status.stringValue = uiText(info->status);
+    instruction.stringValue = uiText(info->instruction);
+    detail.stringValue = uiText(info->detail);
     open.title = ready ? @"Done" : @"Open System Settings…";
     open.action = ready ? @selector(performClose:) : @selector(openPrivacySettings);
     NSString *time = [NSDateFormatter localizedStringFromDate:NSDate.date
@@ -213,7 +232,8 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
     }
 }
 - (void)smoke {
-    [self displayAccess:AccessWaiting];
+    bloodshot_AccessInfo info = bs_access(AccessWaiting);
+    [self displayAccess:&info];
     NSDraggingItem *item = [card itemAtPoint:NSMakePoint(90, 40)];
     id<NSPasteboardWriting> writer = item.item;
     NSString *url = [writer pasteboardPropertyListForType:NSPasteboardTypeFileURL];
@@ -227,9 +247,11 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
         NSCAssert(NSContainsRect(display, panel) && !NSIntersectsRect(panel, prefs),
                   @"guide must stay beside System Settings");
     }
-    [self displayAccess:AccessRestart];
+    info = bs_access(AccessRestart);
+    [self displayAccess:&info];
     NSCAssert([detail.stringValue containsString:@"reopen"], @"no restart instructions");
-    [self displayAccess:AccessReady];
+    info = bs_access(AccessReady);
+    [self displayAccess:&info];
     NSCAssert(card.ready && open.action == @selector(performClose:) &&
                   [checked.stringValue containsString:@"Verified"],
               @"missing access confirmation");

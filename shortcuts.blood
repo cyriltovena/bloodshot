@@ -1,0 +1,123 @@
+namespace bloodshot
+
+// Keep the menu, welcome panel, settings and preference keys in agreement.
+// The native host maps these indices to Carbon virtual key codes and flags.
+struct Mode { name: str, title: str, icon: str, hint: str }
+
+const MODES: [Mode; 3] = [
+    Mode { name: "Full Screen", title: "Capture Full Screen", icon: "display", hint: "Capture the main display" }
+    Mode { name: "Area", title: "Capture Area", icon: "viewfinder", hint: "Drag to select an area" }
+    Mode { name: "Window", title: "Capture Window", icon: "macwindow", hint: "Click a window to capture it" }
+]
+
+const KEYS: [str; 18] = ["Off", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "S", "B", "A", "W", "F", "X", "P"]
+const MODIFIERS: [str; 6] = ["⇧⌘", "⌥⌘", "⌃⌘", "⌃⌥⌘", "⌃⇧⌘", "⌥⇧⌘"]
+
+@repr(C) @derive(Copy)
+pub struct ModeInfo {
+    title: [u8; 32] = [0; 32]
+    icon: [u8; 16] = [0; 16]
+    hint: [u8; 48] = [0; 48]
+}
+
+@repr(C) @derive(Copy)
+pub struct Choice { name: [u8; 12] = [0; 12] }
+
+@repr(C)
+pub struct Catalog {
+    modes: [ModeInfo; 3] = [ModeInfo {}; 3]
+    keys: [Choice; 18] = [Choice {}; 18]
+    modifiers: [Choice; 6] = [Choice {}; 6]
+}
+
+@export("bs_catalog")
+pub fn catalog() -> Catalog {
+    let c = Catalog {}
+    for i in 0..MODES.len() {
+        c_text(mut c.modes[i].title, MODES[i].title)
+        c_text(mut c.modes[i].icon, MODES[i].icon)
+        c_text(mut c.modes[i].hint, MODES[i].hint)
+    }
+    for i in 0..KEYS.len() { c_text(mut c.keys[i].name, KEYS[i]) }
+    for i in 0..MODIFIERS.len() { c_text(mut c.modifiers[i].name, MODIFIERS[i]) }
+    c
+}
+
+@repr(C) @derive(Copy, Eq)
+pub struct Combo { key: i64, modifiers: i64 }
+
+priv fn valid_combo(combo: Combo) -> bool {
+    combo.key >= 0 && combo.key < KEYS.len().to_i64() &&
+        combo.modifiers >= 0 && combo.modifiers < MODIFIERS.len().to_i64()
+}
+
+@export("bs_preferred")
+pub fn preferred(mode: u64, key: i64, modifiers: i64) -> Combo {
+    let saved = Combo { key, modifiers }
+    if valid_combo(saved) { saved }
+    else { Combo { key: if mode < MODES.len() { mode.to_i64() + 1 } else { 0 }, modifiers: 0 } }
+}
+
+@repr(u32) @derive(Copy, Eq)
+pub enum Binding { Reject, Keep, Replace }
+
+@export("bs_binding")
+pub fn binding(mode: u64, desired: Combo, current: [Combo], registered: [bool]) -> Binding {
+    if mode >= current.len() || registered.len() != current.len() || !valid_combo(desired) { return .Reject }
+    if registered[mode] && desired == current[mode] { return .Keep }
+    for i in 0..current.len() {
+        if i != mode && registered[i] && desired == current[i] { return .Reject }
+    }
+    .Replace
+}
+
+@repr(C) @derive(Copy)
+pub struct ShortcutLabel {
+    title: [u8; 48] = [0; 48]
+    hint: [u8; 16] = [0; 16]
+}
+
+@repr(C)
+pub struct ShortcutLabels {
+    modes: [ShortcutLabel; 3] = [ShortcutLabel {}; 3]
+    warning: [u8; 128] = [0; 128]
+}
+
+@export("bs_shortcuts")
+pub fn shortcuts(current: [Combo], registered: [bool]) -> ShortcutLabels {
+    let labels = ShortcutLabels {}
+    let unavailable = ""
+    for i in 0..MODES.len() {
+        let title = MODES[i].title
+        let combo = current[i]
+        if valid_combo(combo) && combo.key != 0 {
+            let text = "${MODIFIERS[combo.modifiers.to_u64()]}${KEYS[combo.key.to_u64()]}"
+            if registered[i] { c_text(mut labels.modes[i].hint, text) }
+            else {
+                if unavailable.len() != 0 { unavailable.push(", ") }
+                unavailable.push(text)
+                title = "$title (unavailable)"
+            }
+        }
+        c_text(mut labels.modes[i].title, title)
+    }
+    c_text(mut labels.warning, if unavailable.len() == 0 {
+        "Choose Off to disable a shortcut. Changes apply immediately."
+    } else { "Unavailable: $unavailable. Choose another shortcut." })
+    labels
+}
+
+test "defaults, disabled shortcuts, conflicts and rejected registrations stay distinct" {
+    let keys = [preferred(0, -1, 0), preferred(1, 900, 0), preferred(2, 0, 5)]
+    let on = [true, false, false]
+    assert keys[0] == (Combo { key: 1, modifiers: 0 }) && keys[1].key == 2 && keys[2].key == 0
+    assert binding(0, keys[0], keys, on) == .Keep
+    assert binding(1, keys[0], keys, on) == .Reject
+    assert binding(0, keys[1], keys, on) == .Replace
+    assert binding(1, Combo { key: 4, modifiers: -1 }, keys, on) == .Reject
+    let labels = shortcuts(keys, on)
+    assert labels.modes[0].hint[0] != 0 && labels.modes[1].hint[0] == 0 && labels.modes[2].hint[0] == 0
+    assert labels.warning[0] == 'U'
+    let choices = catalog()
+    assert choices.keys[0].name[0] == 'O' && choices.keys[17].name[0] == 'P'
+}

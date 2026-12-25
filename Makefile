@@ -18,12 +18,13 @@ build/$(LIB): $(wildcard *.blood) package.lock Info.plist Makefile
 	"$(BLOOD)" pkg fetch --frozen
 	BLOOD_CPU=generic MACOSX_DEPLOYMENT_TARGET=$(MIN_MACOS) "$(BLOOD)" build bloodshot \
 		--release --emit cdylib --emit-header build/bs.h -o $@
-build/Bloodshot.icns: Icon.m Icon.h IconTool.m
+build/Bloodshot.icns: Icon.m Icon.h IconTool.m Bridge.h build/$(LIB) Makefile
 	mkdir -p build/Bloodshot.iconset
-	xcrun clang -Wall -Wextra -fobjc-arc IconTool.m Icon.m -framework AppKit -o build/icon
+	xcrun clang -Wall -Wextra -fobjc-arc -Ibuild IconTool.m Icon.m build/$(LIB) \
+		-Wl,-rpath,@executable_path -framework AppKit -o build/icon
 	build/icon
 	iconutil -c icns build/Bloodshot.iconset
-$(BIN): Mac.m Access.m Access.h Icon.m Icon.h Capture.m Capture.h Flow.m Flow.h Flow.metal build/$(LIB) Info.plist build/Bloodshot.icns LICENSE $(NOTICES) Makefile
+$(BIN): Mac.m Bridge.h Access.m Access.h Icon.m Icon.h Capture.m Capture.h Flow.m Flow.h Flow.metal build/$(LIB) Info.plist build/Bloodshot.icns LICENSE $(NOTICES) Makefile
 	mkdir -p $(APP)/Resources/Licenses/Blood $(APP)/MacOS $(APP)/Frameworks
 	cp -X build/$(LIB) $(APP)/Frameworks/
 	@$(SIGN) $(APP)/Frameworks/$(LIB)

@@ -1,5 +1,8 @@
 namespace bloodshot
 
+@repr(u32) @derive(Copy, Eq)
+pub enum Screen { Main, Settings, Guide }
+
 // AppKit owns the windows, their first responders and the image buffers. The
 // scene describes the visible controls and routes activations by stable UI id.
 @repr(C) @derive(Copy)
@@ -10,7 +13,7 @@ pub struct Model {
     axis: Axis = .Auto
     displaced: bool = false, points: bool = false, writing: bool = false
     offer_login: bool = false, capturing: bool = false, can_undo: bool = false
-    settings: bool = false
+    screen: Screen = .Main
     dot_pins: bool = false
 }
 
@@ -22,6 +25,7 @@ pub enum Part {
     Target, Units, ResetMove, Alignment, TogglePinStyle, Backdrop, Canvas, Hint, Copy
     Login, LoginItems, LoginHint, CloseOnCopy, ScreenHint, Reveal, Access
     Modifiers, Letter, Warning, Animations, Effect, Speed, PreviewEye, MotionHint, PreviewMotion
+    GuideStatus, GuideIntro, GuideCard, GuideDetail, GuideChecked
 }
 
 @repr(C) @derive(Copy, Eq)
@@ -31,9 +35,10 @@ pub struct Action { part: Part = .None, tool: Tool = .Move, index: u32 = 0 }
 struct State { model: Model, action: Action = Action {} }
 
 // Native surfaces keep the field editor, selection and undo chain across frames.
-const SURFACES: [Part; 16] = [
+const SURFACES: [Part; 21] = [
     .WelcomeTitle, .SidebarTitle, .Target, .Alignment, .Backdrop, .Canvas, .Hint, .LoginOffer,
-    .LoginHint, .ScreenHint, .Modifiers, .Letter, .Warning, .Speed, .PreviewEye, .MotionHint
+    .LoginHint, .ScreenHint, .Modifiers, .Letter, .Warning, .Speed, .PreviewEye, .MotionHint,
+    .GuideStatus, .GuideIntro, .GuideCard, .GuideDetail, .GuideChecked
 ]
 
 fn surface(mut v: ui.View<Action>, key: str, part: Part, w: ui.Sizing, h: ui.Sizing) {
@@ -86,14 +91,13 @@ fn welcome(m: Model, mut v: ui.View<Action>) {
             surface(mut v, "title", .WelcomeTitle, .Fixed(160.0), .Fixed(157.0))
             v.spacer("brandGap", .Fill, .Fixed(24.0))
             v.row("modes", ui.Box { w: .Hug, h: .Fixed(102.0), gap: 12.0 }) { mut v =>
-                let modes = ["Full Screen", "Area", "Window"]
-                for i in 0..modes.len() {
+                for i in 0..MODES.len() {
                     let style = v.style(ui.Style {
                         radius: 17.0, font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
                         color: .Some(ink(0xfff7f5))
                         bg: if i == 1 { .Some(ink(0xf42143)) } else { .None }
                     })
-                    v.button_box(modes[i], modes[i], .Fixed(138.0), .Fixed(102.0), style,
+                    v.button_box(MODES[i].name, MODES[i].name, .Fixed(138.0), .Fixed(102.0), style,
                         Action { part: .CaptureChoice, index: i.to_u32() })
                     if m.capturing { v.describe(ui.DISABLED, "") }
                 }
@@ -148,8 +152,8 @@ fn sidebar(m: Model, mut v: ui.View<Action>) {
             v.describe(if selected { ui.SELECTED } else { 0 }, t.hint)
             if !m.writing {
                 let shortcut = match t.tool {
-                    .Spacing if selected => Action { part: .FlipRuler }
-                    .Pin if selected => Action { part: .TogglePinStyle }
+                    .Spacing if selected => Action { part: .FlipRuler, tool: t.tool }
+                    .Pin if selected => Action { part: .TogglePinStyle, tool: t.tool }
                     _ => action
                 }
                 v.key(.Char { ch: t.key.to_u32() }, ui.Mods {}, shortcut)
@@ -162,7 +166,7 @@ fn sidebar(m: Model, mut v: ui.View<Action>) {
 
 fn toolbar(m: Model, mut v: ui.View<Action>) {
     v.row("toolbar", ui.Box { h: .Fixed(50.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
-        icon(mut v, "capture", "viewfinder", "Capture Area", .Capture, 32.0, m.capturing)
+        icon(mut v, "capture", MODES[1].icon, MODES[1].title, .Capture, 32.0, m.capturing)
         v.spacer("arrowGap", .Fixed(1.0), .Fill)
         icon(mut v, "more", "chevron.down", "More Capture Options", .CaptureMenu, 21.0, m.capturing)
         v.spacer("openGap", .Fixed(4.0), .Fill)
@@ -228,19 +232,28 @@ fn editor(m: Model, mut v: ui.View<Action>) {
 }
 
 fn draw(s: State, mut v: ui.View<Action>) {
-    if s.model.settings { settings(mut v) }
+    if s.model.screen == .Settings { settings(mut v) }
+    else if s.model.screen == .Guide { access_guide(mut v) }
     else if s.model.image_w > 0 { editor(s.model, mut v) }
     else { welcome(s.model, mut v) }
 }
 
-fn on(mut s: State, move action: Action, move cmds: ui.Cmds<Action>) -> ui.Cmds<Action> {
-    s.action = action
+fn apply(mut model: Model, action: Action) {
     match action.part {
-        .SelectTool => { s.model.tool = action.tool }
-        .Units => { s.model.points = !s.model.points }
-        .TogglePinStyle => { s.model.dot_pins = !s.model.dot_pins }
+        .SelectTool => {
+            model.tool = action.tool
+            model.axis = .Auto
+            model.dot_pins = false
+        }
+        .Units => { model.points = !model.points }
+        .TogglePinStyle => { model.dot_pins = !model.dot_pins }
         _ => ()
     }
+}
+
+fn on(mut s: State, move action: Action, move cmds: ui.Cmds<Action>) -> ui.Cmds<Action> {
+    s.action = action
+    apply(mut s.model, action)
     move cmds
 }
 

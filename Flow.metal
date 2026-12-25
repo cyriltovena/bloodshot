@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// Matches Scene in Flow.m. All lengths are in AppKit points, with y increasing downwards.
+// Matches FlowScene in flow.blood. All lengths are in AppKit points, with y increasing downwards.
 struct Scene {
     float2 size, pixel;
     float4 viewport;    // origin and size of the Metal view in the editor

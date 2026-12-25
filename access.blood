@@ -1,0 +1,98 @@
+namespace bloodshot
+
+// macOS can run a nested event loop inside the permission dialog. Only
+// the response from that dialog may move the session out of Asking.
+@repr(u32) @derive(Copy, Eq)
+pub enum Consent { Fresh, Asking, Answered }
+
+@repr(u32) @derive(Copy, Eq)
+pub enum CaptureDecision { Ignore, Request, Guide, Capture }
+
+@export("bs_authorize")
+pub fn authorize(mut state: Consent, allowed: bool, response: bool) -> CaptureDecision {
+    if response {
+        if state != .Asking { return .Ignore }
+        state = .Answered
+    } else if state == .Asking { return .Ignore }
+    if allowed { return .Capture }
+    if state == .Answered { return .Guide }
+    state = .Asking
+    .Request
+}
+
+@repr(u32) @derive(Copy, Eq)
+pub enum ScreenAccess { Waiting, Ready, Restart }
+
+@repr(C)
+pub struct AccessInfo {
+    allowed: bool
+    action: [u8; 32] = [0; 32]
+    hint: [u8; 128] = [0; 128]
+    status: [u8; 24] = [0; 24]
+    instruction: [u8; 128] = [0; 128]
+    detail: [u8; 128] = [0; 128]
+}
+
+// Settings and the floating guide must agree when a grant applies only
+// to the next launch of the signed app.
+@export("bs_access")
+pub fn access_info(access: ScreenAccess) -> AccessInfo {
+    let view = AccessInfo { allowed: access != .Waiting }
+    c_text(mut view.action, if view.allowed { "View Access…" } else { "Set Up Access…" })
+    c_text(mut view.status, if view.allowed { "✓  Allowed" } else { "●  Waiting" })
+    c_text(mut view.instruction, if view.allowed {
+        "macOS allows this copy of Bloodshot to capture your screen."
+    } else {
+        "Open Screen & System Audio Recording. Drag the app below into the list and turn it on."
+    })
+    c_text(mut view.hint, match access {
+        .Ready => "✓  Allowed for this copy of Bloodshot."
+        .Restart => "✓  Allowed. Save your edits, then quit and reopen Bloodshot."
+        .Waiting => "Open the guide to drag this copy into System Settings. Bloodshot checks for access automatically."
+    })
+    c_text(mut view.detail, match access {
+        .Ready => "Use a capture shortcut when you’re ready. Bloodshot only captures when you ask."
+        .Restart => "Save your edits. Quit and reopen Bloodshot to use the new permission."
+        .Waiting => "Already on? Remove the old Bloodshot entry first. Then drag this copy into the list."
+    })
+    view
+}
+
+fn access_guide(mut v: ui.View<Action>) {
+    v.col("guide", ui.Box { h: .Fill, pad: ui.Insets { left: 20.0, right: 20.0, top: 42.0 } }) { mut v =>
+        v.col("steps", ui.Box { pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+            v.row("header", ui.Box { h: .Fixed(29.0), align: .Center }) { mut v =>
+                let style = v.style(ui.Style { font: ui.Font.sized(21.0, ui.FACE_BOLD) })
+                v.text_box("heading", "Screen Recording", .Fixed(224.0), .Fill, style)
+                surface(mut v, "state", .GuideStatus, .Fixed(121.0), .Fixed(19.0))
+            }
+            v.spacer("introGap", .Fill, .Fixed(4.0))
+            surface(mut v, "intro", .GuideIntro, .Fill, .Fixed(39.0))
+            v.spacer("cardGap", .Fill, .Fixed(9.0))
+            surface(mut v, "app", .GuideCard, .Fill, .Fixed(76.0))
+            v.spacer("detailGap", .Fill, .Fixed(11.0))
+            surface(mut v, "detail", .GuideDetail, .Fill, .Fixed(39.0))
+        }
+        v.spacer("buttonsGap", .Fill, .Fixed(5.0))
+        v.row("actions", ui.Box { h: .Fixed(32.0), gap: 11.0 }) { mut v =>
+            v.button_box("reveal", "Show in Finder", .Fixed(135.0), .Fill, ui.StyleId.none(), Action { part: .Reveal })
+            v.button_box("open", "Open System Settings…", .Fill, .Fill, accent(mut v), Action { part: .Access })
+        }
+        v.spacer("checkedGap", .Fill, .Fixed(10.0))
+        v.row("footer", ui.Box { h: .Fixed(16.0), pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+            surface(mut v, "checked", .GuideChecked, .Fill, .Fill)
+        }
+    }
+}
+
+test "screen access asks only once, ignores reentry and rechecks the grant" {
+    let state: Consent = .Fresh
+    assert authorize(mut state, true, false) == .Capture && state == .Fresh
+    assert authorize(mut state, false, false) == .Request && state == .Asking
+    assert authorize(mut state, true, false) == .Ignore && state == .Asking
+    assert authorize(mut state, false, true) == .Guide && state == .Answered
+    assert authorize(mut state, false, false) == .Guide
+    assert authorize(mut state, true, false) == .Capture
+    assert authorize(mut state, true, true) == .Ignore
+    assert !access_info(.Waiting).allowed && access_info(.Restart).allowed && access_info(.Ready).allowed
+}

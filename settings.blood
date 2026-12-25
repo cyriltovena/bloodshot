@@ -42,11 +42,10 @@ fn settings(mut v: ui.View<Action>) {
         v.spacer("headGap", .Fill, .Fixed(10.0))
         heading(mut v, "Global Shortcuts")
         v.spacer("shortcutsGap", .Fill, .Fixed(6.0))
-        let titles = ["Capture Full Screen", "Capture Area", "Capture Window"]
         v.col("shortcuts", ui.Box { gap: 7.0 }) { mut v =>
-            for i in 0..titles.len() {
-                v.row(titles[i], ui.Box { h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
-                    v.text_box("title", titles[i], .Fill, .Fixed(16.0), ui.StyleId.none())
+            for i in 0..MODES.len() {
+                v.row(MODES[i].title, ui.Box { h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
+                    v.text_box("title", MODES[i].title, .Fill, .Fixed(16.0), ui.StyleId.none())
                     indexed_surface(mut v, "mods", .Modifiers, i, .Fixed(122.0), .Fill)
                     indexed_surface(mut v, "key", .Letter, i, .Fixed(108.0), .Fill)
                 }
@@ -82,4 +81,78 @@ fn settings(mut v: ui.View<Action>) {
             v.button_box("play", "Preview", .Fixed(114.0), .Fixed(30.0), accent(mut v), Action { part: .PreviewMotion })
         }
     }
+}
+
+@repr(C)
+pub struct LoginView {
+    offer: bool
+    title: [u8; 32] = [0; 32]
+    hint: [u8; 80] = [0; 80]
+}
+
+@export("bs_login")
+pub fn login_view(enabled: bool, review: bool, dismissed: bool) -> LoginView {
+    // macOS may report NotFound until it creates a login item record.
+    let view = LoginView { offer: !enabled && !review && !dismissed }
+    c_text(mut view.title, if review { "Review Login Items…" } else { "Open at Login" })
+    c_text(mut view.hint, if review {
+        "Allow Bloodshot in System Settings → Login Items."
+    } else { "Start in the menu bar without opening the editor." })
+    view
+}
+
+@repr(C) @derive(Copy)
+pub struct MotionOptions {
+    enabled: bool = true, reduced: bool = false, speed: i64 = 1
+    fly: bool = true, drips: bool = true, pulse: bool = true, eye: bool = true, flow: bool = true
+}
+
+@repr(C)
+pub struct Motion {
+    speed: i64, scale: f64
+    adjustable: bool, preview: bool
+    fly: bool, drips: bool, pulse: bool, eye: bool, flow: bool
+    hint: [u8; 64] = [0; 64]
+}
+
+// Respect Reduce Motion without losing the user's individual effect choices.
+@export("bs_motion")
+pub fn motion(options: MotionOptions) -> Motion {
+    let o = options
+    let any = o.fly || o.drips || o.pulse || o.eye || o.flow
+    let play = o.enabled && any && !o.reduced
+    let m = Motion {
+        speed: if o.speed < 0 || o.speed > 2 { 1 } else { o.speed }
+        scale: match o.speed { 0 => 1.5, 2 => 0.65, _ => 1.0 }
+        adjustable: o.enabled && any, preview: play
+        fly: play && o.fly, drips: play && o.drips, pulse: play && o.pulse, eye: play && o.eye, flow: play && o.flow
+    }
+    c_text(mut m.hint, if o.reduced { "Reduce Motion is on in macOS." }
+        else if !o.enabled { "Animations are off." }
+        else if !any { "Select an effect to preview it." }
+        else if o.flow { "Move the pointer to see the blood trail." }
+        else { "Preview uses the app icon." })
+    m
+}
+
+test "login approval and dismissal suppress the login offer" {
+    assert login_view(false, false, false).offer
+    assert !login_view(true, false, false).offer && !login_view(false, true, false).offer
+    assert !login_view(false, false, true).offer
+}
+
+test "Reduce Motion stops every effect and preserves speed and selection" {
+    let options = MotionOptions { reduced: true, speed: 2 }
+    let off = motion(options)
+    assert !off.preview && off.adjustable && off.scale == 0.65
+    assert !off.fly && !off.drips && !off.pulse && !off.eye && !off.flow
+    options.reduced = false
+    options.flow = false
+    let play = motion(options)
+    assert play.preview && play.fly && play.drips && play.pulse && play.eye && !play.flow
+    options.enabled = false
+    options.speed = -1
+    assert motion(options).speed == 1 && !motion(options).adjustable
+    let none = MotionOptions { fly: false, drips: false, pulse: false, eye: false, flow: false }
+    assert !motion(none).adjustable && !motion(none).preview
 }
