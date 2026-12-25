@@ -52,7 +52,7 @@ pub fn tool_key(tool: Tool) -> NativeString {
 
 // Pixel operations read the source. Pins and markup go on the proposal.
 @export("bs_original")
-pub fn show_original(s: Session) -> bool { original(s.tool, displaced(s.doc)) }
+pub fn show_original(s: Session) -> bool { original(s.tool, displaced(live_document(s))) }
 
 fn original(tool: Tool, displaced: bool) -> bool {
     displaced && match tool {

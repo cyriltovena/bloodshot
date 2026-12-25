@@ -22,6 +22,12 @@ pub struct ViewState {
 
 fn displaced(doc: Document) -> bool { doc.offset.x != 0.0 || doc.offset.y != 0.0 }
 
+// Only the canvas sees an in-progress Move. Export and undo always use
+// the committed geometry until the user releases the mouse.
+fn live_document(s: Session) -> Document {
+    if s.gesture.kind == .Select || s.gesture.kind == .Translate { s.gesture.preview } else { s.doc }
+}
+
 // Until mouse-up, the black rectangle is only a canvas overlay. The source
 // and both export panels still contain the pixels underneath it.
 @export("bs_can_export")
@@ -34,7 +40,7 @@ fn can_export(s: Session) -> bool {
 fn view_model(s: Session, view: ViewState) -> Model {
     Model {
         width: view.width, height: view.height, image_w: s.doc.width, image_h: s.doc.height
-        tool: s.tool, axis: s.axis, points: s.points, dot_pins: s.dot_pins, displaced: displaced(s.doc)
+        tool: s.tool, axis: s.axis, points: s.points, dot_pins: s.dot_pins, displaced: displaced(live_document(s))
         writing: view.writing, can_undo: view.can_undo, can_export: can_export(s)
         offer_login: s.offer_login, capturing: s.capturing
     }
@@ -165,12 +171,19 @@ pub fn units_changed(mut s: Session, marks: MarkList) {
 pub fn drag_to(mut s: Session, p: Point, shift: bool, image_width: f64, mut mark: Shape) {
     if s.doc.width <= 0 { return }
     let zoom = image_width / s.doc.width.to_f64()
-    drag(mut s.doc, s.gesture, p, shift, zoom, mut mark)
+    let preview = s.doc
+    drag(mut preview, s.gesture, p, shift, zoom, mut mark)
+    s.gesture.preview = preview
 }
 
 @export("bs_release")
 pub fn finish_gesture(mut s: Session, mark: Shape, pending: bool) -> Commit {
     let result = if pending { release(s.doc, s.gesture, mark) } else { Commit {} }
+    let proposal = live_document(s)
+    if proposal.source.w > 0.0 && proposal.source.h > 0.0 &&
+        (proposal.source != s.doc.source || !same(proposal.offset, s.doc.offset)) {
+        result = Commit { edit: .Move, proposal }
+    }
     s.gesture.kind = .Idle
     result
 }
@@ -209,14 +222,41 @@ test "only visible session changes invalidate the native scene" {
     assert !refresh_model(s, view, mut previous)
     load_image(mut s, 1440, 900)
     assert refresh_model(s, view, mut previous)
-    s.gesture.kind = .Select
+    s.gesture = begin(s.doc, .Move, pt(1.0, 1.0), Click {})
     assert !refresh_model(s, view, mut previous)
+    s.gesture.kind = .Idle
     s.doc.offset = pt(10.0, 0.0)
     assert refresh_model(s, view, mut previous)
     s.doc.offset.x = 20.0
     assert !refresh_model(s, view, mut previous)
     view.writing = true
     assert refresh_model(s, view, mut previous)
+}
+
+test "move commits a changed selection or translation only on release" {
+    let s = Session { doc: Document { width: 200, height: 100 }, exported: true }
+    let m = Shape {}
+    let start = pt(10.0, 20.0)
+    s.gesture = begin(s.doc, .Move, start, Click {})
+    assert finish_gesture(mut s, m, false).edit == .Ignore
+    s.gesture = begin(s.doc, .Move, start, Click {})
+    drag_to(mut s, pt(30.0, 20.0), false, 200.0, mut m)
+    assert finish_gesture(mut s, m, false).edit == .Ignore
+    s.gesture = begin(s.doc, .Move, start, Click {})
+    drag_to(mut s, pt(60.0, 55.0), false, 200.0, mut m)
+    assert live_document(s).source.w == 50.0 && s.doc.source.w == 0.0
+    let box = finish_gesture(mut s, m, false)
+    assert box.edit == .Move && s.doc.source.w == 0.0 && s.exported
+    s.doc = box.proposal
+    s.gesture = begin(s.doc, .Move, start, Click {})
+    drag_to(mut s, pt(30.0, 25.0), false, 200.0, mut m)
+    assert displaced(live_document(s)) && !displaced(s.doc)
+    drag_to(mut s, start, false, 200.0, mut m)
+    assert finish_gesture(mut s, m, false).edit == .Ignore
+    s.gesture = begin(s.doc, .Move, start, Click {})
+    drag_to(mut s, pt(30.0, 25.0), true, 200.0, mut m)
+    let moved = finish_gesture(mut s, m, false)
+    assert moved.edit == .Move && same(moved.proposal.offset, pt(20.0, 0.0))
 }
 
 test "loading a photo cancels the gesture and stale OCR but preserves the units" {

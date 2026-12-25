@@ -65,6 +65,7 @@ pub fn arrow(s: Session, key: ArrowKey) -> ArrowEdit {
         return ArrowEdit { command: .SetAxis, axis: axis_key(s.axis, key.direction) }
     }
     if tool != .Move || doc.source.w <= 0.0 || doc.source.h <= 0.0 { return ArrowEdit {} }
+    if s.gesture.kind != .Idle { return ArrowEdit { command: .Consume } }
     let next = doc
     let step = if key.shift { 10.0 } else { 1.0 }
     let delta = match key.direction {
@@ -75,6 +76,7 @@ pub fn arrow(s: Session, key: ArrowKey) -> ArrowEdit {
     }
     let prev = doc.offset
     translate(mut next, prev.x + delta.x, prev.y + delta.y, false)
+    if same(prev, next.offset) { return ArrowEdit { command: .Consume } }
     ArrowEdit { command: .Nudge, offset: next.offset }
 }
 
@@ -119,6 +121,11 @@ test "held arrow keys repeat nudges but never alternate a ruler lock" {
     let r = arrow(s, ArrowKey { direction: .Right, shift: true, repeated: true })
     assert r.command == .Nudge && r.offset.x == 10.0 && doc.offset.x == 0.0
     assert arrow(s, ArrowKey { direction: .Up, shift: true }).offset.y == -7.0
+    s.doc.offset.y = -7.0
+    assert arrow(s, ArrowKey { direction: .Up }).command == .Consume
+    s.gesture.kind = .Translate
+    assert arrow(s, ArrowKey { direction: .Down }).command == .Consume
+    s.gesture.kind = .Idle
     s.tool = .Pin
     assert arrow(s, ArrowKey { direction: .Right }).command == .Pass
     s.tool = .Spacing

@@ -1050,7 +1050,6 @@ typedef struct {
     }
     case bloodshot_Drag_Select:
     case bloodshot_Drag_Translate:
-        [self checkpoint];
         [self message:nil];
         return;
     case bloodshot_Drag_Ruler:
@@ -1154,6 +1153,12 @@ typedef struct {
     bloodshot_Commit change = bs_release(&session, &shape, m != nil);
     if (change.edit == bloodshot_Edit_Ignore) {
         [self updateScene];
+        return;
+    }
+    if (change.edit == bloodshot_Edit_Move) {
+        [self checkpoint];
+        session.doc = change.proposal;
+        [self message:nil];
         return;
     }
     if (change.edit == bloodshot_Edit_Write) {
@@ -1270,6 +1275,9 @@ typedef struct {
     [self undoEdit];
 }
 - (void)redo:(id)sender {
+    // Restoring a snapshot would detach the open draft from its pin.
+    if (writer)
+        return;
     [self.window.undoManager redo];
     [self updateScene];
 }
@@ -1284,7 +1292,7 @@ typedef struct {
     if (action == @selector(undo:))
         return self.window.undoManager.canUndo;
     if (action == @selector(redo:))
-        return self.window.undoManager.canRedo;
+        return !writer && self.window.undoManager.canRedo;
     return action == @selector(show) || bs_can_export(&session);
 }
 - (void)openFile {
@@ -1755,6 +1763,9 @@ typedef struct {
     [self.window setContentSize:initialSize];
     [self layoutSubtreeIfNeeded];
     [self choose:tools[Move]];
+    [self dragFrom:P(124, 22) to:P(124, 22)];
+    NSCAssert(!undoButton.enabled && !self.hasUnsavedChanges && self.window.undoManager.canRedo,
+              @"a click with Move must preserve the undo and redo stacks");
     [self dragFrom:P(124, 22) to:P(360, 108)];
     NSCAssert(NSEqualRects(self.source, R(124, 22, 236, 86)), @"move selection missed the source");
     bloodshot_Commit read = {.edit = bloodshot_Edit_Recognize, .area = {500, 0, 600, 130}};
@@ -2046,6 +2057,14 @@ typedef struct {
     NSCAssert(!writer && [marks.lastObject.text isEqual:@"Align here"], @"Return must apply the label");
     [self undoEdit];
     NSCAssert([self.png isEqual:withPin], @"undo must restore the numbered pin");
+    [self dragFrom:P(750, 105) to:P(750, 105)];
+    [writer insertText:@"Draft" replacementRange:writer.selectedRange];
+    NSMenuItem *redo = [[NSApp.mainMenu itemWithTitle:@"Edit"].submenu itemWithTitle:@"Redo"];
+    NSCAssert(redo && ![self validateUserInterfaceItem:redo], @"Redo must pause while editing a pin");
+    [self redo:nil];
+    NSCAssert(writer && original == marks[count - 2] && marks.count == count && self.window.undoManager.canRedo,
+              @"Redo must not detach the draft or consume history");
+    [self finishCard:NO];
     [self redo:nil];
     NSCAssert([marks.lastObject.text isEqual:@"Align here"], @"redo must restore the pin label");
     [self undoEdit];

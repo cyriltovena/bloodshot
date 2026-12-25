@@ -172,7 +172,7 @@ pub fn draw_canvas(s: Session, photo: Image, image: Bounds, saved: MarkList, ori
     let marks = VisibleMarks { saved, original, draft, pending, card }
     provide { Graphics, Marks } {
         let mode = Canvas { points: s.points, tool: s.tool, interactive: true, proposal: !show_original(s) }
-        draw_capture(s.doc, photo, image, mode, marks)
+        draw_capture(live_document(s), photo, image, mode, marks)
         true
     }
 }

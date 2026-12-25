@@ -20,6 +20,7 @@ pub struct Gesture {
     start: Point = Point {}
     offset: Point = Point {}
     initial: Shape = Shape {}
+    preview: Document = Document { width: 0, height: 0 }
 }
 
 @repr(C) @derive(Copy)
@@ -31,6 +32,7 @@ fn begin(doc: Document, tool: Tool, p: Point, click: Click) -> Gesture {
     let g = Gesture { start: p, initial: Shape { tool, a: p, b: p } }
     g.kind = match tool {
         .Move => {
+            g.preview = doc
             g.offset = doc.offset
             let hit = Point { x: p.x - g.offset.x, y: p.y - g.offset.y }
             if contains(doc.source, hit) { .Translate } else { .Select }
@@ -97,13 +99,14 @@ fn drag(mut doc: Document, g: Gesture, p: Point, shift: bool, zoom: f64, mut mar
 }
 
 @repr(u32) @derive(Copy, Eq)
-pub enum Edit { Ignore, Write, Replace, Append, AddPin, Measure, Recognize, Cover, Crop }
+pub enum Edit { Ignore, Move, Write, Replace, Append, AddPin, Measure, Recognize, Cover, Crop }
 
 @repr(C)
 pub struct Commit {
     edit: Edit = .Ignore
     area: Bounds = Bounds {}
     mask: Bounds = Bounds {}
+    proposal: Document = Document { width: 0, height: 0 }
 }
 
 fn same(a: Point, b: Point) -> bool { a.x == b.x && a.y == b.y }
