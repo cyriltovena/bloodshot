@@ -1251,6 +1251,8 @@ int main(int argc, const char *argv[]) {
             smokeMenus(owner);
             NSView *editor = held(owner, "bsEditor");
             NSCAssert(!held(owner, "bsWindow") && !editor.window, @"menu bar launch must defer the editor");
+            smokeCaptureCancel(editor);
+            NSCAssert(!held(owner, "bsWindow") && !editor.window, @"cancel at login must leave the window deferred");
             [owner prepareEditor];
             NSCAssert(!blood_last_trap_code(), @"Blood editor: %s", blood_last_trap_msg());
             smokeShortcut(editor);

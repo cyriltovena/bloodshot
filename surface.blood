@@ -3,6 +3,7 @@ namespace bloodshot
 // The content view owns its session and last rendered scene. AppKit can call
 // back synchronously on a focus change. Publish mutations before changing focus.
 extern service Workspace {
+    @objc("window") fn window(v: NativeView) -> Option<NativeWindow>
     @objc("undoManager") fn undo_manager(v: NativeView) -> Option<Receiver>
     @objc("canUndo") fn can_undo(manager: Receiver) -> bool
     @objc("canRedo") fn can_redo(manager: Receiver) -> bool

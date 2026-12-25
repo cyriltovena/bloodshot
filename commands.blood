@@ -205,11 +205,11 @@ pub fn capture_action(view: NativeView, cmd: Selector, sender: Receiver) {
 
 @c_fn("bs_editor_validate")
 pub fn editor_validate(view: NativeView, cmd: Selector, item: MenuItem) -> bool {
-    provide { Cocoa, Responders, Workspace, KeyEvents, MetalView, std.Unsafe } {
+    provide { Cocoa, Responders, Workspace, KeyEvents, std.Unsafe } {
         let action = Responders.action(item).raw
         let s = session(view).read()
         if action == Cocoa.sel(c"choose:").raw {
-            let .Some(window) = MetalView.window(view) else { return false }
+            let .Some(window) = Workspace.window(view) else { return false }
             let first = Workspace.focused(window)
             return s.doc.width > 0 && KeyEvents.key_window(window) &&
                 (first == 0 || !KeyEvents.kind(Receiver { raw: first }, Cocoa.lookup(c"NSTextView")))

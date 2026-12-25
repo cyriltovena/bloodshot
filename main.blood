@@ -11,18 +11,18 @@ extern service Launch {
 // shortcuts, asking for access or touching the contents of the user's clipboard.
 @export("bs_smoke")
 pub fn smoke(owner: Receiver) -> bool {
-    provide { Cocoa, Application, Launch, Files, Graphics, Transfer, Documents, Frames, Workspace, std.Unsafe } {
+    provide { Cocoa, Application, Launch, Files, Graphics, Transfer, Frames, std.Unsafe } {
         bootstrap(owner)
         let view = app_editor(owner)
         if app_window(owner, c"bsWindow") is .Some(_) { return false }
-        Documents.prepare(owner)
+        let sample = smoke_image()
+        if sample is .None { return false }
+        // Loading the first image must create the deferred editor itself.
+        editor_load(view, sample, Bounds {})
         let .Some(window) = app_window(owner, c"bsWindow") else { return false }
         let board = Launch.private_board(Cocoa.lookup(c"NSPasteboard"))
         defer Launch.release(board)
         keep_object(view.raw, c"bsClipboard", board.raw)
-        let sample = smoke_image()
-        if sample is .None { return false }
-        editor_load(view, sample, Bounds {})
         if !dispatch_button(view, .None, 112, false) || session(view).read().tool != .Pin { return false }
         if !write_image(view) { return false }
         let .Some(bytes) = Files.data(board, native_label("public.png")) else { return false }

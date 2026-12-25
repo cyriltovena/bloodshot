@@ -103,7 +103,7 @@ pub fn capture_done(task: Receiver) {
 @export("bs_start_capture")
 pub fn start_capture(view: NativeView, mode: CaptureMode, task: Receiver) {
     provide { Cocoa, Screenshot, Graphics, Workspace, Jobs, Preferences, Numbers, Documents, Application, Frames,
-              Responders, Panels, Events, objc.BlockSys, objc.DarwinBlockRuntime, std.Unsafe } {
+              Panels, Events, objc.BlockSys, objc.DarwinBlockRuntime, std.Unsafe } {
         cancel_arrival(view)
         close_preview(view)
         let .Some(dir) = capture_directory() else {
@@ -113,11 +113,14 @@ pub fn start_capture(view: NativeView, mode: CaptureMode, task: Receiver) {
         let path = Screenshot.append(dir, native_label("capture.png"))
         finish_card(view, true)
         set_capturing(view, true)
-        let window = Responders.window(view)
-        let visibility = Visibility { shown: Frames.visible(window), active: Screenshot.active(application()) }
+        // At login the menu and shortcuts work before the editor has a window.
+        // Leave it uncreated when the user cancels the picker.
+        let window = Workspace.window(view)
+        let shown = window is .Some(w) && Frames.visible(w)
+        let visibility = Visibility { shown, active: Screenshot.active(application()) }
         let plan = capture_plan(mode, visibility)
         slot<CapturePlan>(view.raw, c"_plan").write(plan)
-        Panels.hide(window, 0)
+        if window is .Some(w) { Panels.hide(w, 0) }
         let file = Screenshot.file(Cocoa.lookup(c"NSURL"), native_label("/usr/sbin/screencapture"))
         Screenshot.executable(task, file)
         Screenshot.arguments(task, capture_arguments(plan, path))
@@ -144,8 +147,8 @@ pub fn start_capture(view: NativeView, mode: CaptureMode, task: Receiver) {
 
 @export("bs_capture_mode")
 pub fn capture_mode(view: NativeView, index: u64) {
-    provide { Cocoa, Screenshot, Application, MetalView, std.Unsafe } {
-        let sheet = MetalView.window(view) is .Some(window) && Screenshot.sheet(window) != 0
+    provide { Cocoa, Screenshot, Application, Workspace, std.Unsafe } {
+        let sheet = Workspace.window(view) is .Some(window) && Screenshot.sheet(window) != 0
         if !can_capture(session(view).read(), index, sheet || Application.modal(application()) is .Some(_)) { return }
         let .Some(delegate) = Application.delegate(application()) else { return }
         if !Screenshot.prepare(delegate) { return }
