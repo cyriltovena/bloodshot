@@ -143,6 +143,47 @@ static inline void *valueSlot(id view, const char *name) {
     return (char *)(__bridge void *)view + ivar_getOffset(ivar);
 }
 static bloodshot_Session *editorSession(NSView *view) { return valueSlot(view, "_session"); }
+// Exercise NSTask completion and private-folder cleanup without a live capture.
+@interface CaptureStub : NSObject
+@property(copy) NSURL *executableURL;
+@property(copy) NSArray<NSString *> *arguments;
+@property(copy) void (^terminationHandler)(id);
+@property BOOL failLaunch;
+@end
+
+@implementation CaptureStub
+- (BOOL)launchAndReturnError:(NSError **)error {
+    NSCAssert([self.executableURL.path isEqual:@"/usr/sbin/screencapture"], @"wrong capture tool");
+    NSString *dir = self.arguments.lastObject.stringByDeletingLastPathComponent;
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:dir error:nil];
+    NSCAssert(attrs.filePosixPermissions == 0700, @"capture folder must be private");
+    if (self.failLaunch) return NO;
+    self.terminationHandler(self);
+    return YES;
+}
+@end
+
+static void waitUntil(BOOL (^finished)(void)) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (!finished() && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    NSCAssert(finished() && !blood_last_trap_code(), @"callback failed: %s", blood_last_trap_msg());
+}
+
+static void smokeCaptureCancel(NSView *view) {
+    for (NSNumber *failed in @[@NO, @YES]) {
+        CaptureStub *task = [CaptureStub new];
+        task.failLaunch = failed.boolValue;
+        bs_start_capture(peer(view), bloodshot_CaptureMode_Area, (__bridge bloodshot_Receiver *)task);
+        NSCAssert(!blood_last_trap_code(), @"capture failed: %s", blood_last_trap_msg());
+        waitUntil(^BOOL{ return !editorSession(view)->capturing; });
+        NSString *dir = task.arguments.lastObject.stringByDeletingLastPathComponent;
+        NSCAssert(dir && ![NSFileManager.defaultManager fileExistsAtPath:dir] &&
+                  !held(view, "bsTask") && !held(task, "bsEditor") && !view.window.visible,
+                  @"failed or cancelled capture leaked state");
+    }
+}
+
 static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     return (__bridge NSArray *)bs_capture_arguments(&plan, (__bridge bloodshot_NativeString *)path);
 }
@@ -821,6 +862,7 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     NSCAssert([self.png isEqual:withPin], @"undo must restore the numbered pin");
     [self dragFrom:P(750, 105) to:P(750, 105)];
     [self.bsWriter insertText:@"Draft" replacementRange:self.bsWriter.selectedRange];
+    NSCAssert(bs_update_busy((__bridge bloodshot_Receiver *)NSApp.delegate), @"do not interrupt a draft");
     NSMenuItem *redo = [[NSApp.mainMenu itemWithTitle:@"Edit"].submenu itemWithTitle:@"Redo"];
     NSCAssert(redo && ![self validateUserInterfaceItem:redo], @"Redo must pause while editing a pin");
     [self redo:nil];
@@ -844,6 +886,21 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
                                                               usingBlock:^(__unused NSNotification *note) {
                                                                   closes++;
                                                               }];
+    // Drive the real background Vision request, including the main-thread
+    // change-count check. The test only ever writes its private board.
+    for (NSNumber *changed in @[@NO, @YES]) {
+        bs_recognize(peer(self), (__bridge bloodshot_Image *)crop);
+        NSCAssert([self.bsHint.stringValue hasPrefix:@"Reading"], @"OCR did not start");
+        if (changed.boolValue) {
+            [pb clearContents];
+            [pb setString:@"Later copy" forType:NSPasteboardTypeString];
+        }
+        waitUntil(^BOOL{ return ![self.bsHint.stringValue hasPrefix:@"Reading"]; });
+        NSString *expected = changed.boolValue ? @"Later copy" : recognized;
+        NSCAssert([[pb stringForType:NSPasteboardTypeString] isEqual:expected],
+                  @"unexpected OCR pasteboard write: %@", self.bsHint.stringValue);
+    }
+
     // Override only this test process. Never write the user's preference.
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSDictionary *arguments = [defaults volatileDomainForName:NSArgumentDomain];
@@ -1150,6 +1207,7 @@ int main(int argc, const char *argv[]) {
             NSCAssert(!blood_last_trap_code(), @"Blood editor: %s", blood_last_trap_msg());
             [FlowChecks smoke];
             [editor smoke];
+            smokeCaptureCancel(editor);
             [FlowChecks checkView];
             NSCAssert(NSApp.activationPolicy == NSApplicationActivationPolicyAccessory && !held(owner, "bsStatusItem"),
                       @"tests must stay out of the Dock and menu bar");
