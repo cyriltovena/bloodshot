@@ -3,6 +3,7 @@ namespace bloodshot
 // AppKit calls these methods on its own objects. Use the superclass's type
 // encoding for overrides, including BOOL and struct returns on Intel.
 extern service Cocoa {
+    fn find(name: std.ffi.CStr) -> Option<NativeClass> = "objc_lookUpClass"
     fn lookup(name: std.ffi.CStr) -> NativeClass = "objc_getClass"
     fn allocate(parent: NativeClass, name: std.ffi.CStr, extra: u64) -> NativeClass = "objc_allocateClassPair"
     fn register(cls: NativeClass) = "objc_registerClassPair"

@@ -1,0 +1,34 @@
+namespace bloodshot
+
+// Every job owns its input across the queue boundary. The receiver releases
+// that reference on completion, even if its window closed in the meantime.
+extern service Jobs {
+    @c_symbol("_dispatch_main_q") fn ui() -> std.ffi.Ptr<u8>
+    fn background(qos: i64, flags: u64) -> std.ffi.Ptr<u8> = "dispatch_get_global_queue"
+    fn submit(queue: std.ffi.Ptr<u8>, context: Receiver, task: std.ffi.CFn<fn(Receiver) -> ()>) = "dispatch_async_f"
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(token: u64) = "objc_autoreleasePoolPop"
+    fn enter(obj: u64) -> i32 = "objc_sync_enter"
+    fn leave(obj: u64) -> i32 = "objc_sync_exit"
+}
+
+fn schedule(raw: u64, callback: std.ffi.CFn<fn(Receiver) -> ()>, main: bool) needs { Cocoa, Jobs } {
+    let queue = if main { Jobs.ui() } else { Jobs.background(25, 0) }
+    let obj = Receiver { raw: Cocoa.retain(raw) }
+    Jobs.submit(queue, obj, callback)
+}
+
+extern service Bundle {
+    @objc_class("NSBundle") fn bundles() -> NativeClass
+    @objc("mainBundle") fn main(cls: NativeClass) -> Receiver
+    @objc("URLForResource:withExtension:")
+    fn resource(bundle: Receiver, name: NativeString, ext: NativeString) -> Option<Destination>
+    @objc("stringWithContentsOfURL:encoding:error:")
+    fn text(cls: NativeClass, url: Destination, encoding: u64, error: u64) -> Option<NativeString>
+    @objc("bundleURL") fn url(bundle: Receiver) -> Destination
+    @objc("executableURL") fn executable(bundle: Receiver) -> Destination
+    @objc("bundlePath") fn path(bundle: Receiver) -> NativeString
+    @objc("objectForInfoDictionaryKey:") fn value(bundle: Receiver, key: NativeString) -> NativeString
+}
+
+fn app_bundle() -> Receiver needs { Bundle } { Bundle.main(Bundle.bundles()) }

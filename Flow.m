@@ -19,166 +19,49 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
 - (id<MTLCommandBuffer>)render:(Scene)scene into:(id<MTLTexture>)texture;
 @end
 
+// Adapter for the offscreen Metal test and the cross-revision benchmark.
 @implementation FlowRenderer {
-    id<MTLRenderPipelineState> pipeline;
-    id<MTLCommandQueue> queue;
+    bloodshot_Receiver *_renderer;
 }
 + (instancetype)shared {
-    static FlowRenderer *renderer;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        renderer = [FlowRenderer new];
-    });
-    return renderer;
-}
-- (instancetype)init {
-    if (!(self = [super init]))
-        return nil;
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-    NSURL *url = [NSBundle.mainBundle URLForResource:@"Flow" withExtension:@"metal"];
-    NSError *error = nil;
-    NSString *source =
-        url ? [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:&error] : nil;
-    id<MTLLibrary> library = source ? [device newLibraryWithSource:source options:nil error:&error] : nil;
-    if (library) {
-        MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
-        desc.vertexFunction = [library newFunctionWithName:@"triangle"];
-        desc.fragmentFunction = [library newFunctionWithName:@"illuminate"];
-        desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
-        pipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
-        queue = [device newCommandQueueWithMaxCommandBufferCount:2];
+    static FlowRenderer *shared;
+    if (!shared) {
+        bs_register_flow();
+        bloodshot_Receiver *obj = bs_renderer();
+        if (!obj)
+            return nil;
+        shared = [FlowRenderer new];
+        shared->_renderer = obj;
     }
-    if (!pipeline || !queue) {
-        NSLog(@"Blood Flow unavailable: %@", error.localizedDescription ?: @"missing Metal device or shader");
-        return nil;
-    }
-    return self;
+    return shared;
 }
 - (id<MTLCommandBuffer>)render:(Scene)scene into:(id<MTLTexture>)texture {
-    return (__bridge id<MTLCommandBuffer>)bs_encode(&scene, (__bridge bloodshot_Texture *)texture,
-                                                   (__bridge bloodshot_Queue *)queue,
-                                                   (__bridge bloodshot_Pipeline *)pipeline);
+    return (__bridge id<MTLCommandBuffer>)bs_render_flow(_renderer, &scene, (__bridge bloodshot_Texture *)texture);
 }
 @end
 
-@implementation BloodFlow {
-    FlowRenderer *renderer;
-    bloodshot_Trail trail;
-}
-+ (instancetype)underControlsOf:(NSView *)view {
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-    if (!device)
-        return nil;
-    BloodFlow *flow = [[self alloc] initWithFrame:view.bounds device:device];
-    flow.paused = YES;
-    flow.hidden = YES;
-    flow.durationScale = 1;
-    flow.preferredFramesPerSecond = 60;
-    flow.autoResizeDrawable = NO;
-    flow.layer.opaque = NO;
-    ((CAMetalLayer *)flow.layer).maximumDrawableCount = 2;
-    flow.accessibilityElement = NO;
-    flow.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [view addSubview:flow positioned:NSWindowBelow relativeTo:nil];
-    // Compile once off the UI thread. Disabled effects need no shader or render loop.
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        FlowRenderer *ready = [FlowRenderer shared];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            flow->renderer = ready;
-            if (ready && flow->trail.last_move)
-                [flow start];
-        });
-    });
-    return flow;
-}
-- (BOOL)isOpaque {
-    return NO;
-}
-- (NSView *)hitTest:(NSPoint)p {
-    return nil;
-}
-- (void)viewWillMoveToWindow:(NSWindow *)window {
-    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    if (self.window) {
-        [self stop];
-        [center removeObserver:self name:NSWindowDidResignKeyNotification object:self.window];
-        [center removeObserver:self name:NSWindowWillCloseNotification object:self.window];
-    }
-    [super viewWillMoveToWindow:window];
-    if (window) {
-        [center addObserver:self
-                   selector:@selector(windowInactive:)
-                       name:NSWindowDidResignKeyNotification
-                     object:window];
-        [center addObserver:self
-                   selector:@selector(windowInactive:)
-                       name:NSWindowWillCloseNotification
-                     object:window];
-    }
-}
-- (void)windowInactive:(NSNotification *)note {
-    [self stop];
-}
-- (void)setFrameSize:(NSSize)size {
-    if (trail.last_move && !NSEqualSizes(size, self.frame.size))
-        [self stop];
-    [super setFrameSize:size];
-}
-- (void)stop {
-    self.paused = YES;
-    self.hidden = YES;
-    trail = (bloodshot_Trail){0};
-}
-- (void)start {
-    if (!renderer || !self.paused || !self.window || NSIsEmptyRect(self.bounds))
-        return;
-    bloodshot_Bounds bounds = bloodRect(self.bounds);
-    bloodshot_Point size = bs_texture(&bounds, self.window.backingScaleFactor);
-    self.drawableSize = CGSizeMake(size.x, size.y);
-    self.hidden = NO;
-    self.paused = NO;
-}
-- (void)moveTo:(NSPoint)p avoiding:(NSRect)image {
-    bloodshot_Point cursor = bloodPoint(p);
-    bloodshot_Bounds mask = bloodRect(image), frame = bloodRect(self.frame), view = bloodRect(self.superview.bounds);
-    NSRect tile = nativeRect(bs_cursor_tile(&cursor, &mask, &frame, &view));
-    if (NSIsEmptyRect(tile)) {
-        [self lift];
-        return;
-    }
-    if (!NSEqualRects(tile, self.frame)) {
-        self.autoresizingMask = NSViewNotSizable;
-        self.frame = tile;
-    }
-    bs_track(&trail, &cursor, &mask, CACurrentMediaTime());
-    [self start];
-}
-- (void)lift {
-    trail.lifted = YES;
-}
-- (void)preview {
-    [self stop];
-    trail.preview = trail.last_move = CACurrentMediaTime();
-    [self start];
-}
-- (void)drawRect:(NSRect)rect {
-    if (self.paused)
-        return;
-    bloodshot_Bounds view = bloodRect(self.superview.bounds), frame = bloodRect(self.frame);
-    if (!bs_tick(&trail, &view, &frame, CACurrentMediaTime(), self.durationScale)) {
-        [self stop];
-        return;
-    }
-    id<CAMetalDrawable> drawable = self.currentDrawable;
-    if (!drawable)
-        return;
-    id<MTLCommandBuffer> commands = [renderer render:trail.liquid.scene into:drawable.texture];
-    if (!commands) {
-        [self stop];
-        return;
-    }
-    [commands presentDrawable:drawable];
-    [commands commit];
+@implementation FlowChecks
++ (void)checkView {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 960, 600)
+                                                  styleMask:NSWindowStyleMaskBorderless
+                                                    backing:NSBackingStoreBuffered defer:NO];
+    NSView *parent = window.contentView;
+    BloodFlow *view = (__bridge BloodFlow *)bs_hover_view((__bridge bloodshot_NativeView *)parent);
+    NSCAssert(view && view.paused && view.hidden && !view.opaque && ![view hitTest:NSMakePoint(10, 10)],
+              @"inactive Metal view must not draw or intercept clicks");
+    view.durationScale = 1;
+    [view moveTo:NSMakePoint(50, 180) avoiding:NSMakeRect(190, 10, 670, 490)];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+    while (view.paused && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    NSCAssert(!view.paused && !view.hidden && !window.visible &&
+                  NSEqualSizes(view.frame.size, NSMakeSize(256, 256)), @"cursor did not start the Metal tile");
+    [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification object:window];
+    NSCAssert(view.paused && view.hidden, @"background window kept the display link active");
+    [view preview];
+    NSCAssert(!view.paused, @"animation preview did not start");
+    [view removeFromSuperview];
+    NSCAssert(view.paused && view.hidden, @"detached Metal view kept drawing");
 }
 + (void)checkHover:(NSRect)image output:(id<MTLTexture>)output {
     BOOL editor = !NSIsEmptyRect(image);
@@ -224,6 +107,7 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
         puts("Metal unavailable, skipped hover render");
         return;
     }
+    [self checkView];
     NSCAssert(FlowRenderer.shared, @"Metal pipeline failed");
     MTLTextureDescriptor *desc =
         [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm

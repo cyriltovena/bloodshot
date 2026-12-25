@@ -117,4 +117,5 @@ pub fn register_views() {
     register_animation()
     register_flight()
     register_location()
+    register_flow()
 }

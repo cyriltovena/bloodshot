@@ -2,7 +2,7 @@ namespace bloodshot
 
 // AppKit provides pointer events and display times. The animation clock
 // and the simulation both stop when the last visible effect has faded.
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct Trail {
     liquid: Liquid = Liquid {}
     point: Pair = Pair {}

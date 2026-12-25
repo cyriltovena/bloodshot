@@ -1,0 +1,63 @@
+namespace bloodshot
+
+// The two windows share a single pipeline. Compilation runs on a worker.
+// The draw loop only uses a published renderer and never takes the lock.
+extern service Device {
+    fn system() -> Option<Receiver> = "MTLCreateSystemDefaultDevice"
+    @objc("newLibraryWithSource:options:error:")
+    fn library(device: Receiver, source: NativeString, options: u64, error: u64) -> Option<Receiver>
+    @objc("newFunctionWithName:") fn shader(lib: Receiver, name: NativeString) -> Option<Receiver>
+    @objc_class("MTLRenderPipelineDescriptor") fn descriptors() -> NativeClass
+    @objc("setVertexFunction:") fn vertex(descriptor: Receiver, function: Receiver)
+    @objc("setFragmentFunction:") fn fragment(descriptor: Receiver, function: Receiver)
+    @objc("colorAttachments") fn colors(descriptor: Receiver) -> Targets
+    @objc("setPixelFormat:") fn format(target: Target, format: u64)
+    @objc("newRenderPipelineStateWithDescriptor:error:")
+    fn pipeline(device: Receiver, descriptor: Receiver, error: u64) -> Option<Pipeline>
+    @objc("newCommandQueueWithMaxCommandBufferCount:") fn queue(device: Receiver, count: u64) -> Option<Queue>
+}
+
+@export("bs_renderer")
+pub fn renderer() -> Option<Receiver> {
+    provide { Cocoa, Device, Jobs, Graphics, Bundle, Metal } {
+        let cls = Cocoa.lookup(c"BSBloodFlow")
+        native_check(cls.raw != 0 && Jobs.enter(cls.raw) == 0)
+        defer { let _ = Jobs.leave(cls.raw) }
+        let cached = held_object(cls.raw, c"bsRenderer")
+        if cached != 0 { return .Some(Receiver { raw: cached }) }
+        let .Some(device) = Device.system() else { return .None }
+        defer Cocoa.release(device.raw)
+        let .Some(url) = Bundle.resource(app_bundle(), native_label("Flow"), native_label("metal")) else { return .None }
+        let .Some(source) = Bundle.text(Graphics.strings(), url, 4, 0) else { return .None }
+        let .Some(lib) = Device.library(device, source, 0, 0) else { return .None }
+        defer Cocoa.release(lib.raw)
+        let .Some(vertex) = Device.shader(lib, native_label("triangle")) else { return .None }
+        defer Cocoa.release(vertex.raw)
+        let .Some(fragment) = Device.shader(lib, native_label("illuminate")) else { return .None }
+        defer Cocoa.release(fragment.raw)
+        let desc = Cocoa.create(Device.descriptors())
+        defer Cocoa.release(desc.raw)
+        Device.vertex(desc, vertex)
+        Device.fragment(desc, fragment)
+        Device.format(Metal.target(Device.colors(desc), 0), 80) // MTLPixelFormatBGRA8Unorm
+        let .Some(state) = Device.pipeline(device, desc, 0) else { return .None }
+        defer Cocoa.release(state.raw)
+        let .Some(queue) = Device.queue(device, 2) else { return .None }
+        defer Cocoa.release(queue.raw)
+        let result = Cocoa.create(Cocoa.lookup(c"NSObject"))
+        defer Cocoa.release(result.raw)
+        keep_object(result.raw, c"bsPipeline", state.raw)
+        keep_object(result.raw, c"bsQueue", queue.raw)
+        keep_object(cls.raw, c"bsRenderer", result.raw)
+        .Some(result)
+    }
+}
+
+@export("bs_render_flow")
+pub fn render_flow(obj: Receiver, mut scene: FlowScene, texture: Texture) -> Option<Commands> {
+    provide { Cocoa } {
+        let queue = Queue { raw: held_object(obj.raw, c"bsQueue") }
+        let pipeline = Pipeline { raw: held_object(obj.raw, c"bsPipeline") }
+        encode(mut scene, texture, queue, pipeline)
+    }
+}

@@ -665,7 +665,7 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
         NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
         NSRect image = self.imageRect;
         if (!flow && !NSPointInRect(p, image)) {
-            flow = [BloodFlow underControlsOf:self];
+            flow = (__bridge BloodFlow *)bs_hover_view((__bridge bloodshot_NativeView *)self);
             flow.durationScale = playback().scale;
             flowEnabled = flow != nil;
         }
@@ -2172,7 +2172,7 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
     bloodshot_Motion effect = playback();
     if (effect.flow) {
         if (!previewFlow) {
-            previewFlow = [BloodFlow underControlsOf:settings.contentView];
+            previewFlow = (__bridge BloodFlow *)bs_hover_view((__bridge bloodshot_NativeView *)settings.contentView);
             previewFlow.frame = R(0, 0, NSWidth(settings.contentView.bounds), 70);
         }
         previewFlow.durationScale = effect.scale;
@@ -2435,7 +2435,7 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
             [self smokeMenus];
             NSCAssert(!window && !editor.window, @"menu bar launch must defer the editor");
             [self prepareEditor];
-            [BloodFlow smoke];
+            [FlowChecks smoke];
             [editor smoke];
             NSCAssert(NSApp.activationPolicy == NSApplicationActivationPolicyAccessory && !statusItem,
                       @"tests must stay out of the Dock and menu bar");
