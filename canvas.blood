@@ -142,11 +142,15 @@ pub fn draw_canvas(s: Session, photo: Image, image: Bounds, marks: [Annotation])
     }
 }
 
-// A failed export returns false to the bitmap owner. It must discard the
-// incomplete surface, especially when the requested edit covers source pixels.
+// Publish the bitmap only when every draw succeeds. A failed export must
+// never expose an incomplete surface, especially during redaction.
 @export("bs_render_sheet")
-pub fn render_sheet(s: Session, photo: Image, plan: Sheet, marks: [Annotation]) -> bool {
+pub fn render_sheet(s: Session, photo: Image, comparison: bool, marks: [Annotation]) -> Option<Bitmap> {
+    let plan = sheet(s.doc, comparison)
     provide { Graphics } {
+        Graphics.save(Graphics.contexts())
+        defer Graphics.restore(Graphics.contexts())
+        let .Some(image) = surface_bitmap(plan.width, plan.height) else { return .None }
         if plan.count == 2 {
             fill(rounded(rect(0.0, 0.0, plan.width.to_f64(), plan.height.to_f64()), 0.0), rgb(0x202024))
         }
@@ -158,7 +162,7 @@ pub fn render_sheet(s: Session, photo: Image, plan: Sheet, marks: [Annotation]) 
             }
             draw_capture(s.doc, photo, panel.image, Canvas { proposal: panel.proposal, points: s.points }, marks)
         }
-        true
+        .Some(image)
     }
 }
 
@@ -181,9 +185,12 @@ priv fn valid_region(doc: Document, edit: Commit) -> bool {
 }
 
 @export("bs_render_region")
-pub fn render_region(doc: Document, photo: Image, edit: Commit, marks: [Annotation]) -> bool {
-    if !valid_region(doc, edit) { return false }
+pub fn render_region(doc: Document, photo: Image, edit: Commit, marks: [Annotation]) -> Option<Bitmap> {
+    if !valid_region(doc, edit) { return .None }
     provide { Graphics } {
+        Graphics.save(Graphics.contexts())
+        defer Graphics.restore(Graphics.contexts())
+        let .Some(image) = surface_bitmap(edit.area.w.to_i64(), edit.area.h.to_i64()) else { return .None }
         let dest = rect(-edit.area.x, -edit.area.y, doc.width.to_f64(), doc.height.to_f64())
         Graphics.image(photo, dest, Bounds {}, 1, 1.0, true, 0)
         match edit.edit {
@@ -195,7 +202,7 @@ pub fn render_region(doc: Document, photo: Image, edit: Commit, marks: [Annotati
             .Cover => fill(rounded(edit.mask, 0.0), rgb(0))
             _ => {}
         }
-        true
+        .Some(image)
     }
 }
 

@@ -116,12 +116,12 @@ priv fn same_view(a: Element, b: Element) -> bool {
 
 // Both masks refer to the caller's 64-slot frame buffers. A control that
 // moved in the list can keep its native view and first responder by id.
-@repr(C) @derive(Copy)
-pub struct Changes { count: u64, update: u64 = 0, hide: u64 = 0 }
+@derive(Copy)
+struct Changes { update: u64 = 0, hide: u64 = 0 }
 
 priv fn changes(before: [Element], after: [Element]) -> Changes {
     assert before.len() <= 64 && after.len() <= 64
-    let result = Changes { count: after.len() }
+    let result = Changes {}
     for i in 0..before.len() { result.hide |= 1u64 << i }
     for i in 0..after.len() {
         let changed = true
@@ -135,13 +135,6 @@ priv fn changes(before: [Element], after: [Element]) -> Changes {
         if changed { result.update |= 1u64 << i }
     }
     result
-}
-
-@export("bs_frame")
-pub fn render(model: Model, previous: [Element], mut out: [Element]) -> Changes {
-    let count = frame(model, mut out)
-    if count > out.len() { return Changes { count } }
-    changes(previous, out[0..count])
 }
 
 // Use only actions from the displayed scene. AppKit updates the frame before

@@ -14,17 +14,6 @@ static inline NSString *uiText(const uint8_t *bytes) {
 
 typedef bloodshot_Element Element;
 enum { MaxElements = 64 };
-static inline bloodshot_Changes presentScene(bloodshot_Model model, const Element *previous, size_t count,
-                                             Element *elements) {
-    // The Blood ABI validates enum and bool fields even in output slices.
-    memset(elements, 0, MaxElements * sizeof(Element));
-    bloodshot_Changes changes = bs_frame(&model, previous, count, elements, MaxElements);
-    NSCAssert(changes.count && changes.count <= MaxElements, @"Blood UI frame: %llu nodes, %s",
-              changes.count, blood_last_trap_msg());
-    if (changes.count > MaxElements)
-        changes.count = 0;
-    return changes;
-}
 
 // The content view retains the controls for as long as the panel exists.
 static inline id panelControl(const bloodshot_PanelControls *panel, bloodshot_Part part, uint32_t index) {

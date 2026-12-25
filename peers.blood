@@ -65,40 +65,34 @@ pub fn alignment(owner: Receiver) -> NativeView {
     }
 }
 
-@export("bs_login_offer")
-pub fn login_offer(v: NativeView) {
-    provide { Layers, Graphics } {
-        let l = panel_layer(v, Graphics.alpha(rgb(0x250711), 0.85), 16.0)
-        Layers.width(l, 1.0)
-        Layers.border(l, Layers.color(Graphics.alpha(Graphics.white(Graphics.colors()), 0.12)))
-    }
+priv fn login_offer(v: NativeView) needs { Layers, Graphics } {
+    let l = panel_layer(v, Graphics.alpha(rgb(0x250711), 0.85), 16.0)
+    Layers.width(l, 1.0)
+    Layers.border(l, Layers.color(Graphics.alpha(Graphics.white(Graphics.colors()), 0.12)))
 }
 
-@export("bs_field")
-pub fn editor_field(owner: Receiver, e: Element, welcome: bool) -> NativeView {
-    provide { Controls, Graphics, EditorViews } {
-        match e.action.part {
-            .LoginIcon => {
-                let image = Graphics.symbol(Graphics.images(), element_text(e.text), native_label("Menu Bar"))
-                let v = EditorViews.icon(EditorViews.icons(), image)
-                Controls.tint(v, rgb(e.ink))
-                v
-            }
-            .Target => {
-                let v = EditorViews.input(Controls.fields(), native_label(""))
-                EditorViews.bezel(v, ROUNDED_FIELD)
-                EditorViews.placeholder(v, native_label("Target gap"))
-                EditorViews.delegate(v, owner)
-                v
-            }
-            _ => {
-                assert e.action.part == .Caption || e.action.part == .Hint
-                let v = field(element_text(e.text), if e.size == 0.0 { 12.0 } else { e.size.to_f64() }, false)
-                Controls.ink(v, rgb(if e.ink == 0 { 0xe4c3c6 } else { e.ink }))
-                EditorViews.truncate(v, TAIL)
-                if welcome { Controls.align(v, 1) }
-                v
-            }
+priv fn editor_field(owner: Receiver, e: Element, welcome: bool) -> NativeView needs { Controls, Graphics, EditorViews } {
+    match e.action.part {
+        .LoginIcon => {
+            let image = Graphics.symbol(Graphics.images(), element_text(e.text), native_label("Menu Bar"))
+            let v = EditorViews.icon(EditorViews.icons(), image)
+            Controls.tint(v, rgb(e.ink))
+            v
+        }
+        .Target => {
+            let v = EditorViews.input(Controls.fields(), native_label(""))
+            EditorViews.bezel(v, ROUNDED_FIELD)
+            EditorViews.placeholder(v, native_label("Target gap"))
+            EditorViews.delegate(v, owner)
+            v
+        }
+        _ => {
+            assert e.action.part == .Caption || e.action.part == .Hint
+            let v = field(element_text(e.text), if e.size == 0.0 { 12.0 } else { e.size.to_f64() }, false)
+            Controls.ink(v, rgb(if e.ink == 0 { 0xe4c3c6 } else { e.ink }))
+            EditorViews.truncate(v, TAIL)
+            if welcome { Controls.align(v, 1) }
+            v
         }
     }
 }
@@ -129,82 +123,139 @@ priv fn icon_button(v: NativeView, e: Element, image: Image, help: NativeString)
     }
 }
 
-@export("bs_button")
-pub fn editor_button(v: NativeView, e: Element) {
-    provide { Controls, Graphics, EditorViews, Layers } {
-        let title = element_text(e.text)
-        let help = element_text(e.help)
-        Controls.title(v, title)
-        if e.help[0] != 0 { Controls.tooltip(v, help) }
-        match e.action.part {
-            .CaptureChoice => {
-                let mode = MODES[e.action.index.to_u64()]
-                Controls.tag(v, e.action.index.to_i64())
-                Controls.name(v, native_label(mode.title))
-                let white = Graphics.stops(Graphics.arrays(), [Graphics.white(Graphics.colors())], 1)
-                let ink = Controls.palette(Controls.configurations(), white)
-                let style = EditorViews.apply(EditorViews.size(22.0, false), ink)
-                Controls.image(v, Controls.configure(symbol(mode.icon, mode.title), style))
-            }
-            .Open | .Paste => {
-                let open = e.action.part == .Open
-                Controls.image(v, if open { symbol("folder", "Open Image (⌘O)") } else { symbol("doc.on.clipboard", "Paste Image (⌘V)") })
-                Controls.position(v, IMAGE_LEADING)
-            }
-            .SelectTool => {
-                EditorViews.bordered(v, false)
-                Controls.align(v, 0)
-                let i = tool_index(e.action.tool)
-                let t = TOOLS[i]
-                Controls.tag(v, i.to_i64())
-                Controls.image(v, EditorViews.glyph(symbol(t.icon, t.name)))
-                Controls.position(v, IMAGE_LEADING)
-                let key = std.text.from_utf8_lossy([std.text.ascii_upper(t.key)])
-                Controls.tooltip(v, native_label("${t.hint}  ($key)"))
-            }
-            .Copy => {
-                EditorViews.bordered(v, false)
-                let _ = panel_layer(v, rgb(e.background), e.radius.to_f64())
-                Controls.tint(v, rgb(e.ink))
-                Controls.font(v, Controls.semibold(e.size.to_f64()))
-                Controls.image(v, symbol("doc.on.doc", "Copy"))
-                Controls.position(v, IMAGE_LEADING)
-                EditorViews.hug(v, true)
-                Controls.name(v, native_label("Copy"))
-            }
-            .TogglePinStyle => {
-                EditorViews.kind(v, SWITCH)
-                Controls.skip_focus(v, true)
-            }
-            .EnableLogin | .Units | .ResetMove => {}
-            _ => icon_button(v, e, Graphics.symbol(Graphics.images(), title, help), help)
+priv fn editor_button(v: NativeView, e: Element) needs { Controls, Graphics, EditorViews, Layers } {
+    let title = element_text(e.text)
+    let help = element_text(e.help)
+    Controls.title(v, title)
+    if e.help[0] != 0 { Controls.tooltip(v, help) }
+    match e.action.part {
+        .CaptureChoice => {
+            let mode = MODES[e.action.index.to_u64()]
+            Controls.tag(v, e.action.index.to_i64())
+            Controls.name(v, native_label(mode.title))
+            Controls.tooltip(v, native_label(mode.hint))
+            let white = Graphics.stops(Graphics.arrays(), [Graphics.white(Graphics.colors())], 1)
+            let ink = Controls.palette(Controls.configurations(), white)
+            let style = EditorViews.apply(EditorViews.size(22.0, false), ink)
+            Controls.image(v, Controls.configure(symbol(mode.icon, mode.title), style))
         }
+        .Open | .Paste => {
+            let open = e.action.part == .Open
+            Controls.image(v, if open { symbol("folder", "Open Image (⌘O)") } else { symbol("doc.on.clipboard", "Paste Image (⌘V)") })
+            Controls.position(v, IMAGE_LEADING)
+        }
+        .SelectTool => {
+            EditorViews.bordered(v, false)
+            Controls.align(v, 0)
+            let i = tool_index(e.action.tool)
+            let t = TOOLS[i]
+            Controls.tag(v, i.to_i64())
+            Controls.image(v, EditorViews.glyph(symbol(t.icon, t.name)))
+            Controls.position(v, IMAGE_LEADING)
+            let key = std.text.from_utf8_lossy([std.text.ascii_upper(t.key)])
+            Controls.tooltip(v, native_label("${t.hint}  ($key)"))
+        }
+        .Copy => {
+            EditorViews.bordered(v, false)
+            let _ = panel_layer(v, rgb(e.background), e.radius.to_f64())
+            Controls.tint(v, rgb(e.ink))
+            Controls.font(v, Controls.semibold(e.size.to_f64()))
+            Controls.image(v, symbol("doc.on.doc", "Copy"))
+            Controls.position(v, IMAGE_LEADING)
+            EditorViews.hug(v, true)
+            Controls.name(v, native_label("Copy"))
+        }
+        .TogglePinStyle => {
+            EditorViews.kind(v, SWITCH)
+            Controls.skip_focus(v, true)
+        }
+        .EnableLogin | .Units | .ResetMove => {}
+        _ => icon_button(v, e, Graphics.symbol(Graphics.images(), title, help), help)
     }
 }
 
-@export("bs_refresh")
-pub fn refresh(v: NativeView, e: Element) {
-    provide { Controls, Graphics, EditorViews } {
-        Controls.hide(v, false)
-        let bounds = e.bounds
-        if e.action.part == .WelcomeTitle || e.action.part == .SidebarTitle {
-            let fit = EditorViews.fit(v)
-            let mid = center(bounds)
-            bounds = rect(std.f64.round(mid.x - fit.x / 2.0), std.f64.round(mid.y - fit.y / 2.0), fit.x, fit.y)
+priv fn refresh(v: NativeView, e: Element) needs { Controls, Graphics, EditorViews } {
+    Controls.hide(v, false)
+    let bounds = e.bounds
+    if e.action.part == .WelcomeTitle || e.action.part == .SidebarTitle {
+        let fit = EditorViews.fit(v)
+        let mid = center(bounds)
+        bounds = rect(std.f64.round(mid.x - fit.x / 2.0), std.f64.round(mid.y - fit.y / 2.0), fit.x, fit.y)
+    }
+    if EditorViews.frame(v) != bounds { Controls.place(v, bounds) }
+    if e.clickable { Controls.enable(v, !e.disabled) }
+    match e.action.part {
+        .SelectTool => {
+            Controls.tint(v, rgb(e.ink))
+            let size = e.size.to_f64()
+            Controls.font(v, if e.selected { Controls.medium(size) } else { Controls.regular(Controls.fonts(), size) })
+            EditorViews.selected(v, e.selected)
         }
-        if EditorViews.frame(v) != bounds { Controls.place(v, bounds) }
-        if e.clickable { Controls.enable(v, !e.disabled) }
-        match e.action.part {
-            .SelectTool => {
-                Controls.tint(v, rgb(e.ink))
-                let size = e.size.to_f64()
-                Controls.font(v, if e.selected { Controls.medium(size) } else { Controls.regular(Controls.fonts(), size) })
-                EditorViews.selected(v, e.selected)
-            }
-            .Units => Controls.title(v, element_text(e.text))
-            .TogglePinStyle => Controls.state(v, if e.selected { 1 } else { 0 })
-            .Caption => Controls.value(v, element_text(e.text))
-            _ => {}
+        .Units => Controls.title(v, element_text(e.text))
+        .TogglePinStyle => Controls.state(v, if e.selected { 1 } else { 0 })
+        .Caption => Controls.value(v, element_text(e.text))
+        _ => {}
+    }
+}
+
+// The host owns the NSView subclasses and their strong references. It
+// copies any data it needs from the borrowed element before returning.
+extern service Host {
+    @objc("scenePeer:") fn peer(owner: Receiver, id: u64) -> Option<NativeView>
+    @objc("customPeer:") fn custom(owner: Receiver, e: Element) -> NativeView
+    @objc("mountPeer:element:") fn mount(owner: Receiver, v: NativeView, e: Element)
+}
+
+priv fn create_peer(owner: Receiver, e: Element, welcome: bool) -> NativeView needs { Host, Controls, Graphics, Layers, EditorViews, Windows } {
+    let v = match e.action.part {
+        .WelcomeTitle | .SidebarTitle => app_title(Host.custom(owner, e), e.action.part == .SidebarTitle)
+        .LoginOffer => {
+            let v = Host.custom(owner, e)
+            login_offer(v)
+            v
+        }
+        .LoginIcon | .Hint | .Caption | .Target => editor_field(owner, e, welcome)
+        .Alignment => Host.custom(owner, e)
+        _ => {
+            let v = Host.custom(owner, e)
+            editor_button(v, e)
+            v
         }
     }
+    Host.mount(owner, v, e)
+    v
+}
+
+@repr(C)
+pub struct Layout { count: u64, canvas: Bounds = Bounds {} }
+
+// Reuse controls by scene id across tool changes. Replacing a focused text
+// field here would discard its selection and the native field editor.
+@export("bs_present")
+pub fn present_editor(owner: Receiver, model: Model, previous: [Element], mut out: [Element]) -> Layout {
+    let count = frame(model, mut out)
+    let layout = Layout { count }
+    if count > out.len() { return layout }
+    let delta = changes(previous, out[0..count])
+    provide { Host, Controls, Graphics, Layers, EditorViews, Windows } {
+        for i in 0..previous.len() {
+            if (delta.hide & (1u64 << i)) == 0 { continue }
+            if Host.peer(owner, previous[i].id) is .Some(v) { Controls.hide(v, true) }
+        }
+        for i in 0..count {
+            let e = out[i]
+            match e.action.part {
+                .Canvas => { layout.canvas = e.bounds; continue }
+                .Backdrop | .Rule => continue
+                _ => {}
+            }
+            if (delta.update & (1u64 << i)) == 0 { continue }
+            let v = match Host.peer(owner, e.id) {
+                .Some(view) => view
+                .None => create_peer(owner, e, model.image_w == 0)
+            }
+            refresh(v, e)
+        }
+    }
+    layout
 }

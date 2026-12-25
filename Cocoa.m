@@ -108,3 +108,16 @@ NSTextField *BSWordmark(NSFont *font, CGFloat spacing, NSColor *text, NSColor *a
     [title addAttribute:NSForegroundColorAttributeName value:accent range:[title.string rangeOfString:@"Blood"]];
     return [NSTextField labelWithAttributedString:title];
 }
+
+NSBitmapImageRep *BSBitmap(NSInteger w, NSInteger h) {
+    return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                 pixelsWide:w
+                                                 pixelsHigh:h
+                                              bitsPerSample:8
+                                            samplesPerPixel:4
+                                                   hasAlpha:YES
+                                                   isPlanar:NO
+                                             colorSpaceName:NSDeviceRGBColorSpace
+                                                bytesPerRow:0
+                                               bitsPerPixel:0];
+}

@@ -44,32 +44,12 @@ static void drop(CGFloat x, CGFloat y, CGFloat size) {
     [NSGraphicsContext restoreGraphicsState];
 }
 
-static NSBitmapImageRep *newBitmap(int w, int h) {
-    return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
-                                                 pixelsWide:w
-                                                 pixelsHigh:h
-                                              bitsPerSample:8
-                                            samplesPerPixel:4
-                                                   hasAlpha:YES
-                                                   isPlanar:NO
-                                             colorSpaceName:NSDeviceRGBColorSpace
-                                                bytesPerRow:0
-                                               bitsPerPixel:0];
-}
-// Use a top-left origin for the canvas, sample and exported PNG alike.
+// Synthetic fixtures use the same surface as the real export.
 static NSBitmapImageRep *bitmap(int w, int h, void (^paint)(void)) {
-    NSBitmapImageRep *rep = newBitmap(w, h);
-    if (!rep)
-        return nil;
     [NSGraphicsContext saveGraphicsState];
-    NSGraphicsContext *g = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:g.CGContext
-                                                                               flipped:YES];
-    NSAffineTransform *t = [NSAffineTransform transform];
-    [t translateXBy:0 yBy:h];
-    [t scaleXBy:1 yBy:-1];
-    [t concat];
-    paint();
+    NSBitmapImageRep *rep = (__bridge NSBitmapImageRep *)bs_surface(w, h);
+    if (rep)
+        paint();
     [NSGraphicsContext restoreGraphicsState];
     return rep;
 }
@@ -418,8 +398,8 @@ typedef struct {
     if (!image)
         return nil;
     cache = bs_lines(CGImageGetWidth(image), CGImageGetHeight(image));
-    row = newBitmap((int)cache.width, 1);
-    column = newBitmap((int)cache.stripe, (int)cache.height);
+    row = (__bridge NSBitmapImageRep *)bs_bitmap(cache.width, 1);
+    column = (__bridge NSBitmapImageRep *)bs_bitmap(cache.stripe, cache.height);
     if (!row || !column)
         return nil;
     horizontal = [NSGraphicsContext graphicsContextWithBitmapImageRep:row];
@@ -592,67 +572,52 @@ typedef struct {
     }
     return YES;
 }
-- (SceneButton *)buttonForElement:(const Element *)e {
-    bloodshot_Part part = e->action.part;
-    SceneButton *b = part == bloodshot_Part_CaptureChoice ? [CaptureChoice new] : [SceneButton new];
+- (NSView *)scenePeer:(uint64_t)sceneID {
+    return peers[@(sceneID)];
+}
+- (NSView *)customPeer:(const Element *)e {
+    switch (e->action.part) {
+    case bloodshot_Part_WelcomeTitle: return welcomeEye = [EyeView new];
+    case bloodshot_Part_SidebarTitle: return sidebarEye = [EyeView new];
+    case bloodshot_Part_LoginOffer: return loginOffer = [NSView new];
+    case bloodshot_Part_Alignment: return textAlignment;
+    default: break;
+    }
+    SceneButton *b = e->action.part == bloodshot_Part_CaptureChoice ? [CaptureChoice new] : [SceneButton new];
     b.target = self;
     b.action = @selector(performControl:);
     b.sceneID = e->id;
-    bs_button((__bridge bloodshot_NativeView *)b, e);
-    NSCAssert(!blood_last_trap_code(), @"Blood button: %s", blood_last_trap_msg());
-    switch (part) {
+    return b;
+}
+- (void)mountPeer:(NSView *)view element:(const Element *)e {
+    peers[@(e->id)] = view;
+    [controls addSubview:view];
+    switch (e->action.part) {
+    case bloodshot_Part_WelcomeTitle: welcome = (NSStackView *)view; break;
+    case bloodshot_Part_SidebarTitle: sidebarTitle = (NSStackView *)view; break;
+    case bloodshot_Part_Hint: hint = (NSTextField *)view; break;
+    case bloodshot_Part_Target: target = (NSTextField *)view; break;
+    case bloodshot_Part_Caption:
+        if (photo)
+            dimensions = (NSTextField *)view;
+        break;
     case bloodshot_Part_CaptureChoice: {
-        Shortcut i = e->action.index;
-        CaptureChoice *choice = (CaptureChoice *)b;
-        launchButtons[i] = choice;
-        choice.style = *e;
-        [self setShortcutHint:@"" forMode:i];
+        CaptureChoice *button = (CaptureChoice *)view;
+        launchButtons[e->action.index] = button;
+        button.style = *e;
         break;
     }
     case bloodshot_Part_Capture:
-        captureButton = b;
-        [self setShortcutHint:launchButtons[Area].shortcut forMode:Area];
+        captureButton = (NSButton *)view;
+        captureButton.toolTip = [launchButtons[Area].toolTip stringByAppendingString:@"  (Space selects a window)"];
         break;
-    case bloodshot_Part_SelectTool: [tools addObject:b]; break;
-    case bloodshot_Part_Copy: copyButton = b; break;
-    case bloodshot_Part_Units: units = b; break;
-    case bloodshot_Part_TogglePinStyle: pinStyle = b; break;
-    case bloodshot_Part_Undo: undoButton = b; break;
-    case bloodshot_Part_Settings: settingsButton = b; break;
+    case bloodshot_Part_SelectTool: [tools addObject:(SceneButton *)view]; break;
+    case bloodshot_Part_Copy: copyButton = (NSButton *)view; break;
+    case bloodshot_Part_Units: units = (NSButton *)view; break;
+    case bloodshot_Part_TogglePinStyle: pinStyle = (NSButton *)view; break;
+    case bloodshot_Part_Undo: undoButton = (NSButton *)view; break;
+    case bloodshot_Part_Settings: settingsButton = (NSButton *)view; break;
     default: break;
-    }
-    return b;
-}
-- (NSView *)viewForElement:(const Element *)e {
-    switch (e->action.part) {
-    case bloodshot_Part_WelcomeTitle:
-        welcomeEye = [EyeView new];
-        return welcome = (__bridge NSStackView *)bs_app_title((__bridge bloodshot_NativeView *)welcomeEye, false);
-    case bloodshot_Part_SidebarTitle:
-        sidebarEye = [EyeView new];
-        return sidebarTitle = (__bridge NSStackView *)bs_app_title((__bridge bloodshot_NativeView *)sidebarEye, true);
-    case bloodshot_Part_LoginOffer:
-        loginOffer = [NSView new];
-        bs_login_offer((__bridge bloodshot_NativeView *)loginOffer);
-        return loginOffer;
-    case bloodshot_Part_LoginIcon:
-    case bloodshot_Part_Hint:
-    case bloodshot_Part_Caption:
-    case bloodshot_Part_Target: {
-        NSView *view = (__bridge NSView *)bs_field((__bridge bloodshot_Receiver *)self, e, !photo);
-        NSCAssert(view, @"Blood field: %s", blood_last_trap_msg());
-        if (e->action.part == bloodshot_Part_Hint)
-            hint = (NSTextField *)view;
-        else if (e->action.part == bloodshot_Part_Target)
-            target = (NSTextField *)view;
-        else if (e->action.part == bloodshot_Part_Caption && photo)
-            dimensions = (NSTextField *)view;
-        return view;
-    }
-    case bloodshot_Part_Alignment:
-        return textAlignment;
-    default:
-        return [self buttonForElement:e];
     }
 }
 - (void)updateScene {
@@ -663,36 +628,17 @@ typedef struct {
     bloodshot_Model model = lastModel;
     if (!bs_model(&session, &state, &model) && elementCount)
         return;
-    Element next[MaxElements];
-    bloodshot_Changes changes = presentScene(model, elements, elementCount, next);
-    if (!changes.count)
+    // Blood validates the enum and bool fields even in output slices.
+    Element next[MaxElements] = {0};
+    bloodshot_Layout layout = bs_present((__bridge bloodshot_Receiver *)self, &model, elements, elementCount,
+                                         next, MaxElements);
+    NSCAssert(layout.count && layout.count <= MaxElements, @"Blood scene: %s", blood_last_trap_msg());
+    if (!layout.count || layout.count > MaxElements)
         return;
-    for (NSUInteger i = 0; i < elementCount; i++)
-        if (changes.hide & (UINT64_C(1) << i))
-            peers[@(elements[i].id)].hidden = YES;
     lastModel = model;
-    elementCount = changes.count;
+    canvas = nativeRect(layout.canvas);
+    elementCount = layout.count;
     memcpy(elements, next, elementCount * sizeof(Element));
-    for (NSUInteger i = 0; i < elementCount; i++) {
-        if (!(changes.update & (UINT64_C(1) << i)))
-            continue;
-        const Element *e = &elements[i];
-        if (e->action.part == bloodshot_Part_Canvas) {
-            canvas = nativeRect(e->bounds);
-            continue;
-        }
-        if (e->action.part == bloodshot_Part_Backdrop || e->action.part == bloodshot_Part_Rule)
-            continue;
-        NSNumber *key = @(e->id);
-        NSView *view = peers[key];
-        if (!view) {
-            view = [self viewForElement:e];
-            peers[key] = view;
-            [controls addSubview:view];
-        }
-        bs_refresh((__bridge bloodshot_NativeView *)view, e);
-        NSCAssert(!blood_last_trap_code(), @"Blood control: %s", blood_last_trap_msg());
-    }
     self.needsDisplay = YES;
 }
 - (void)buildControls {
@@ -1171,13 +1117,12 @@ typedef struct {
 }
 - (NSImage *)renderRegion:(bloodshot_Commit)change {
     NSData *items = change.edit == bloodshot_Edit_Crop ? [self annotations:NO] : nil;
-    NSSize size = NSMakeSize(change.area.w, change.area.h);
-    __block BOOL complete = NO;
-    NSBitmapImageRep *rep = bitmap(size.width, size.height, ^{
-        complete = bs_render_region(&self->session.doc, (__bridge bloodshot_Image *)self->photo, &change,
-                                    items.bytes, items.length / sizeof(bloodshot_Annotation));
-    });
-    return complete ? [[NSImage alloc] initWithCGImage:rep.CGImage size:size] : nil;
+    NSBitmapImageRep *rep = (__bridge NSBitmapImageRep *)bs_render_region(
+        &session.doc, (__bridge bloodshot_Image *)photo, &change, items.bytes, items.length / sizeof(bloodshot_Annotation));
+    CGImageRef rendered = rep.CGImage;
+    if (!rendered)
+        return nil;
+    return [[NSImage alloc] initWithCGImage:rendered size:NSMakeSize(rep.pixelsWide, rep.pixelsHigh)];
 }
 - (NSString *)recognizedText:(CGImageRef)ref {
     VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
@@ -1460,16 +1405,9 @@ typedef struct {
 - (NSBitmapImageRep *)renderSheet:(BOOL)comparison {
     if (!photo)
         return nil;
-    bloodshot_Sheet plan = bs_sheet(&session.doc, comparison);
-    if (!plan.count)
-        return nil;
     NSData *items = [self annotations:NO];
-    __block BOOL complete = NO;
-    NSBitmapImageRep *rep = bitmap((int)plan.width, (int)plan.height, ^{
-        complete = bs_render_sheet(&self->session, (__bridge bloodshot_Image *)self->photo, &plan,
-                                   items.bytes, items.length / sizeof(bloodshot_Annotation));
-    });
-    return complete ? rep : nil;
+    return (__bridge NSBitmapImageRep *)bs_render_sheet(&session, (__bridge bloodshot_Image *)photo, comparison,
+                                                         items.bytes, items.length / sizeof(bloodshot_Annotation));
 }
 - (NSBitmapImageRep *)sheet {
     return [self renderSheet:YES];
@@ -1478,7 +1416,7 @@ typedef struct {
     return [self renderSheet:NO];
 }
 - (NSData *)png {
-    return [self.annotated representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    return (__bridge NSData *)bs_png((__bridge bloodshot_Bitmap *)self.annotated);
 }
 - (BOOL)writeImage {
     [self finishCard:YES];
@@ -1539,9 +1477,8 @@ typedef struct {
         panel.accessoryView = comparison;
     if ([panel runModal] != NSModalResponseOK)
         return;
-    NSData *png = comparison.state == NSControlStateValueOn
-                      ? [self.sheet representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
-                      : self.png;
+    NSBitmapImageRep *rep = [self renderSheet:comparison.state == NSControlStateValueOn];
+    NSData *png = (__bridge NSData *)bs_png((__bridge bloodshot_Bitmap *)rep);
     BOOL saved = bs_save_image(&session, (__bridge bloodshot_Encoded *)png,
                                (__bridge bloodshot_Destination *)panel.URL);
     [self message:saved ? @"Saved PNG." : @"Could not save PNG."];
@@ -1623,6 +1560,19 @@ typedef struct {
                   marks.lastObject.shape.number == 2,
               @"a new pin must be ready for an optional note");
     [writer insertText:@"Round this" replacementRange:writer.selectedRange];
+    NSSize initialSize = self.bounds.size;
+    NSTextView *active = writer;
+    NSDictionary *mounted = peers.copy;
+    NSRange selection = NSMakeRange(1, 4);
+    writer.selectedRange = selection;
+    for (NSValue *size in @[ [NSValue valueWithSize:self.window.contentMinSize], [NSValue valueWithSize:initialSize] ]) {
+        [self.window setContentSize:size.sizeValue];
+        [self layoutSubtreeIfNeeded];
+        NSCAssert(writer == active && self.window.firstResponder == writer &&
+                      NSEqualRanges(selection, writer.selectedRange) && [writer.string isEqual:@"Round this"] &&
+                      [peers isEqual:mounted] && NSContainsRect(self.imageRect, card.frame),
+                  @"resizing the editor must preserve the pin draft, selection and native controls");
+    }
     [self textView:writer doCommandBySelector:@selector(insertNewline:)];
     NSData *noted = self.png;
     NSCAssert(!writer && !card && marks.count == 4 && [marks.lastObject.text isEqual:@"Round this"] &&
@@ -1845,7 +1795,13 @@ typedef struct {
     [self choose:tools[Redact]];
     NSCAssert(self.showsOriginal, @"redaction must target original pixels");
     [self choose:tools[Move]];
-    NSBitmapImageRep *result = self.sheet;
+    __block NSBitmapImageRep *result;
+    bitmap(16, 16, ^{
+        NSGraphicsContext *outside = NSGraphicsContext.currentContext;
+        result = self.sheet;
+        NSCAssert(outside && outside == NSGraphicsContext.currentContext,
+                  @"an export must restore the previous drawing context");
+    });
     NSCAssert(result.pixelsHigh == 676, @"missing comparison");
     NSCAssert([[result representationUsingType:NSBitmapImageFileTypePNG
                                     properties:@{}] writeToFile:@"build/sheet.png" atomically:YES],

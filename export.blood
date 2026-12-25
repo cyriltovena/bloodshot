@@ -1,22 +1,65 @@
 namespace bloodshot
 
-@repr(C) @derive(Copy)
-pub struct Panel {
+extern service Bitmaps {
+    fn create(width: i64, height: i64) -> Option<Bitmap> = "BSBitmap"
+    @objc("graphicsContextWithBitmapImageRep:") fn context(cls: NativeClass, image: Bitmap) -> Option<Context>
+    @objc("CGContext") fn quartz(ctx: Context) -> Option<Quartz>
+    @objc("graphicsContextWithCGContext:flipped:") fn flipped(cls: NativeClass, ctx: Quartz, flip: bool) -> Option<Context>
+    @objc("setCurrentContext:") fn activate(cls: NativeClass, ctx: Context)
+    @objc_class("NSDictionary") fn dictionaries() -> NativeClass
+    @objc("dictionary") fn empty(cls: NativeClass) -> Dictionary
+    @objc("representationUsingType:properties:") fn encode(rep: Bitmap, kind: u64, options: Dictionary) -> Option<Encoded>
+}
+
+@export("bs_bitmap")
+pub fn bitmap(width: i64, height: i64) -> Option<Bitmap> {
+    if width <= 0 || height <= 0 { return .None }
+    provide { Bitmaps } { Bitmaps.create(width, height) }
+}
+
+// The caller saves and restores the current graphics state. Flipping the
+// context and its coordinate system keeps text and source pixels upright.
+@export("bs_surface")
+pub fn surface_bitmap(width: i64, height: i64) -> Option<Bitmap> {
+    let .Some(image) = bitmap(width, height) else { return .None }
+    provide { Bitmaps, Graphics } {
+        let cls = Graphics.contexts()
+        let .Some(ctx) = Bitmaps.context(cls, image) else { return .None }
+        let .Some(quartz) = Bitmaps.quartz(ctx) else { return .None }
+        let .Some(flipped) = Bitmaps.flipped(cls, quartz, true) else { return .None }
+        Bitmaps.activate(cls, flipped)
+        let t = Graphics.transform(Graphics.transforms())
+        Graphics.translate(t, 0.0, height.to_f64())
+        Graphics.scale(t, 1.0, -1.0)
+        Graphics.concat(t)
+        .Some(image)
+    }
+}
+
+@export("bs_png")
+pub fn encode_png(rep: Option<Bitmap>) -> Option<Encoded> {
+    let .Some(image) = rep else { return .None }
+    provide { Bitmaps } {
+        let png = 4u64 // NSBitmapImageFileTypePNG
+        Bitmaps.encode(image, png, Bitmaps.empty(Bitmaps.dictionaries()))
+    }
+}
+
+@derive(Copy)
+struct Panel {
     image: Bounds = Bounds {}
     label: Point = Point {}
     proposal: bool = true
 }
 
-@repr(C)
-pub struct Sheet {
+struct Sheet {
     width: i64, height: i64, count: u64
     panels: [Panel; 2] = [Panel {}; 2]
 }
 
 // Copy, preview and ordinary saves use one original-size proposal. A file
 // can also contain a comparison when the document actually has a move.
-@export("bs_sheet")
-pub fn sheet(doc: Document, comparison: bool) -> Sheet {
+fn sheet(doc: Document, comparison: bool) -> Sheet {
     let both = comparison && displaced(doc)
     let plan = Sheet {
         width: doc.width, height: if both { 2 * doc.height + 76 } else { doc.height }
@@ -71,4 +114,9 @@ test "preview fits width without enlarging small images and scrolls tall images"
     assert tall.zoom == 0.5 && tall.window.h == 700.0 && tall.viewport.h == 654.0
     let wide = preview(16500.0, 980.0)
     assert wide.minimum < wide.zoom && wide.zoom < 0.1
+}
+
+test "an empty export surface cannot produce a PNG" {
+    assert surface_bitmap(0, 40).is_none() && bitmap(1, -2).is_none()
+    assert encode_png(.None).is_none()
 }

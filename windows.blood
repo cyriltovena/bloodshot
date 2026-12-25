@@ -68,22 +68,19 @@ pub fn status_button(button: NativeView) {
     }
 }
 
-@export("bs_app_title")
-pub fn app_title(eye: NativeView, compact: bool) -> NativeView {
-    provide { Windows, Controls, Graphics } {
-        let size: f64 = if compact { 36.0 } else { 116.0 }
-        Windows.enable(Windows.equal(Windows.width(eye), size), true)
-        Windows.enable(Windows.equal(Windows.height(eye), size), true)
-        Windows.accessible(eye, false)
-        let font = Controls.bold(Controls.fonts(), if compact { 16.0 } else { 34.0 })
-        let label = Windows.wordmark(font, if compact { -0.45 } else { -1.0 }, rgb(0xfff3ef), rgb(0xff5869))
-        let items = Windows.views(Graphics.arrays(), [eye, label], 2)
-        let stack = Windows.stack(Windows.stacks(), items)
-        // NSStackView centers the cross axis when switching orientation.
-        Windows.orient(stack, if compact { 0 } else { 1 })
-        Windows.gap(stack, if compact { 4.0 } else { 0.0 })
-        stack
-    }
+fn app_title(eye: NativeView, compact: bool) -> NativeView needs { Windows, Controls, Graphics } {
+    let size: f64 = if compact { 36.0 } else { 116.0 }
+    Windows.enable(Windows.equal(Windows.width(eye), size), true)
+    Windows.enable(Windows.equal(Windows.height(eye), size), true)
+    Windows.accessible(eye, false)
+    let font = Controls.bold(Controls.fonts(), if compact { 16.0 } else { 34.0 })
+    let label = Windows.wordmark(font, if compact { -0.45 } else { -1.0 }, rgb(0xfff3ef), rgb(0xff5869))
+    let items = Windows.views(Graphics.arrays(), [eye, label], 2)
+    let stack = Windows.stack(Windows.stacks(), items)
+    // NSStackView centers the cross axis when switching orientation.
+    Windows.orient(stack, if compact { 0 } else { 1 })
+    Windows.gap(stack, if compact { 4.0 } else { 0.0 })
+    stack
 }
 
 extern service Scrolling {
