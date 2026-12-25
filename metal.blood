@@ -11,10 +11,10 @@ namespace bloodshot
 @repr(transparent) @derive(Copy) struct Target { priv raw: u64 }
 @repr(transparent) @derive(Copy) struct Encoder { priv raw: u64 }
 
-@repr(C)
+@repr(C) @derive(Copy)
 struct Scissor { x: u64, y: u64, width: u64, height: u64 }
 
-@repr(C)
+@repr(C) @derive(Copy)
 struct ClearColor { red: f64 = 0.0, green: f64 = 0.0, blue: f64 = 0.0, alpha: f64 = 0.0 }
 
 extern service Metal {

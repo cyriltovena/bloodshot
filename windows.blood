@@ -15,6 +15,11 @@ extern service Windows {
     fn dark() -> Appearance = "BSDarkAppearance"
     @objc("setAppearance:") fn appearance(window: NativeWindow, style: Appearance)
     @objc("setTitle:") fn title(window: NativeWindow, title: NativeString)
+    @objc("setContentMinSize:") fn minimum(window: NativeWindow, move size: Point)
+    @objc("setAcceptsMouseMovedEvents:") fn track(window: NativeWindow, enabled: bool)
+    @objc("setMovableByWindowBackground:") fn movable(window: NativeWindow, value: bool)
+    @objc("setHidesOnDeactivate:") fn hides(window: NativeWindow, value: bool)
+    @objc("setFloatingPanel:") fn floating(window: NativeWindow, value: bool)
     @objc("setTitlebarAppearsTransparent:") fn transparent(window: NativeWindow, clear: bool)
     @objc("setTitlebarSeparatorStyle:") fn separator(window: NativeWindow, style: i64)
     @objc("setTitleVisibility:") fn visibility(window: NativeWindow, style: i64)
@@ -40,10 +45,22 @@ extern service Windows {
 pub fn window_style(window: NativeWindow, kind: WindowKind) {
     provide { Windows, Graphics } {
         let title = match kind {
-            .Editor => "Bloodshot"
-            .Preview => "Preview"
+            .Editor => {
+                Windows.minimum(window, pt(780.0, 520.0))
+                Windows.track(window, true)
+                "Bloodshot"
+            }
+            .Preview => {
+                Windows.minimum(window, pt(400.0, 240.0))
+                "Preview"
+            }
             .Settings => "Bloodshot Settings"
-            .Guide => "Bloodshot Screen Recording"
+            .Guide => {
+                Windows.movable(window, true)
+                Windows.hides(window, false)
+                Windows.floating(window, true)
+                "Bloodshot Screen Recording"
+            }
         }
         Windows.title(window, native_label(title))
         Windows.dispose(window, false)

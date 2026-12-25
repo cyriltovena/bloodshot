@@ -11,6 +11,23 @@ pub struct Annotation {
     card: Bounds
 }
 
+// AppKit retains the immutable marks in its undo snapshots. Read them
+// directly during a synchronous draw instead of copying every mark first.
+@repr(transparent) @derive(Copy) pub struct MarkList { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct NativeMark { priv raw: u64 }
+
+extern service Marks {
+    @objc("count") fn count(items: MarkList) -> u64
+    @objc("objectAtIndex:") fn at(items: MarkList, index: u64) -> NativeMark
+    @objc("annotation") fn annotation(mark: NativeMark) -> Annotation
+}
+
+struct VisibleMarks {
+    saved: MarkList
+    original: Option<NativeMark> = .None, draft: Option<NativeMark> = .None, pending: Option<NativeMark> = .None
+    card: Bounds = Bounds {}
+}
+
 @export("bs_card")
 pub fn note_frame(mark: Shape, image: Bounds, zoom: f64, text: NativeString, editing: bool) -> Card {
     provide { Graphics } { measure_card(mark, image, zoom, text, editing) }
@@ -114,7 +131,7 @@ priv fn draw_move(plan: MoveOverlay, photo: Image) needs { Graphics } {
     Graphics.restore(Graphics.contexts())
 }
 
-priv fn draw_capture(doc: Document, photo: Image, image: Bounds, mode: Canvas, marks: [Annotation]) needs { Graphics } {
+priv fn draw_capture(doc: Document, photo: Image, image: Bounds, mode: Canvas, marks: VisibleMarks) needs { Graphics, Marks } {
     Graphics.image(photo, image, Bounds {}, 2, 1.0, true, 0)
     let plan = overlay(doc, image, mode)
     if plan.visible {
@@ -125,7 +142,23 @@ priv fn draw_capture(doc: Document, photo: Image, image: Bounds, mode: Canvas, m
     Graphics.save(Graphics.contexts())
     Graphics.clip_rect(image)
     let zoom = image.w / doc.width.to_f64()
-    for mark in marks { draw_annotation(mark, image, zoom, mode.points) }
+    for i in 0..Marks.count(marks.saved) {
+        let mark = Marks.at(marks.saved, i)
+        if marks.original is .Some(old) && old.raw == mark.raw { continue }
+        draw_annotation(Marks.annotation(mark), image, zoom, mode.points)
+    }
+    if marks.draft is .Some(draft) {
+        let note = Marks.annotation(draft)
+        if note.shape.tool == .Pin {
+            note.editing = true
+            note.card = marks.card
+            draw_annotation(note, image, zoom, mode.points)
+        }
+    }
+    if marks.pending is .Some(pending) {
+        let item = Marks.annotation(pending)
+        if item.shape.tool != .Text { draw_annotation(item, image, zoom, mode.points) }
+    }
     Graphics.restore(Graphics.contexts())
     if plan.handles {
         for corner in plan.corners { fill(rounded(corner, 0.0), rgb(0xffc7ad)) }
@@ -134,8 +167,10 @@ priv fn draw_capture(doc: Document, photo: Image, image: Bounds, mode: Canvas, m
 }
 
 @export("bs_canvas")
-pub fn draw_canvas(s: Session, photo: Image, image: Bounds, marks: [Annotation]) -> bool {
-    provide { Graphics } {
+pub fn draw_canvas(s: Session, photo: Image, image: Bounds, saved: MarkList, original: Option<NativeMark>,
+                   draft: Option<NativeMark>, pending: Option<NativeMark>, card: Bounds) -> bool {
+    let marks = VisibleMarks { saved, original, draft, pending, card }
+    provide { Graphics, Marks } {
         let mode = Canvas { points: s.points, tool: s.tool, interactive: true, proposal: !show_original(s) }
         draw_capture(s.doc, photo, image, mode, marks)
         true
@@ -145,9 +180,9 @@ pub fn draw_canvas(s: Session, photo: Image, image: Bounds, marks: [Annotation])
 // Publish the bitmap only when every draw succeeds. A failed export must
 // never expose an incomplete surface, especially during redaction.
 @export("bs_render_sheet")
-pub fn render_sheet(s: Session, photo: Image, comparison: bool, marks: [Annotation]) -> Option<Bitmap> {
+pub fn render_sheet(s: Session, photo: Image, comparison: bool, marks: MarkList) -> Option<Bitmap> {
     let plan = sheet(s.doc, comparison)
-    provide { Graphics } {
+    provide { Graphics, Marks } {
         Graphics.save(Graphics.contexts())
         defer Graphics.restore(Graphics.contexts())
         let .Some(image) = surface_bitmap(plan.width, plan.height) else { return .None }
@@ -160,7 +195,8 @@ pub fn render_sheet(s: Session, photo: Image, comparison: bool, marks: [Annotati
                 let title = native_label(if panel.proposal { "Proposed" } else { "Original" })
                 Graphics.label(title, panel.label, Graphics.medium(15.0, rgb(0xffffff)))
             }
-            draw_capture(s.doc, photo, panel.image, Canvas { proposal: panel.proposal, points: s.points }, marks)
+            draw_capture(s.doc, photo, panel.image, Canvas { proposal: panel.proposal, points: s.points },
+                         VisibleMarks { saved: marks })
         }
         .Some(image)
     }
@@ -185,16 +221,17 @@ priv fn valid_region(doc: Document, edit: Commit) -> bool {
 }
 
 @export("bs_render_region")
-pub fn render_region(doc: Document, photo: Image, edit: Commit, marks: [Annotation]) -> Option<Bitmap> {
+pub fn render_region(doc: Document, photo: Image, edit: Commit, marks: MarkList) -> Option<Bitmap> {
     if !valid_region(doc, edit) { return .None }
-    provide { Graphics } {
+    provide { Graphics, Marks } {
         Graphics.save(Graphics.contexts())
         defer Graphics.restore(Graphics.contexts())
         let .Some(image) = surface_bitmap(edit.area.w.to_i64(), edit.area.h.to_i64()) else { return .None }
         let dest = rect(-edit.area.x, -edit.area.y, doc.width.to_f64(), doc.height.to_f64())
         Graphics.image(photo, dest, Bounds {}, 1, 1.0, true, 0)
         match edit.edit {
-            .Crop => for item in marks {
+            .Crop => for i in 0..Marks.count(marks) {
+                let item = Marks.annotation(Marks.at(marks, i))
                 if item.shape.tool != .Pin && item.shape.tool != .Spacing {
                     draw_annotation(item, dest, 1.0, false)
                 }

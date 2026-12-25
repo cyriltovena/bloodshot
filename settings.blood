@@ -92,6 +92,22 @@ pub struct LoginView {
 @repr(u32) @derive(Copy, Eq)
 pub enum Login { Off, Enabled, Review }
 
+@repr(u32) @derive(Copy, Eq)
+pub enum LoginChange { Failed, Register, Unregister, Review, Done }
+
+@repr(u32) @derive(Copy, Eq)
+pub enum LoginPhase { Request, Result }
+
+// Approval is a system state. Never register again while approval is pending,
+// and never treat a failed change as a dismissal of the login offer.
+@export("bs_login_change")
+pub fn login_change(state: Login, desired: bool, phase: LoginPhase) -> LoginChange {
+    if state == .Review { return .Review }
+    if (state == .Enabled) == desired { return .Done }
+    if phase == .Result { return .Failed }
+    if desired { .Register } else { .Unregister }
+}
+
 fn login_view(state: Login, dismissed: bool) -> LoginView {
     let review = state == .Review
     // macOS may report NotFound until it creates a login item record.
@@ -158,4 +174,17 @@ test "Reduce Motion stops every effect and preserves speed and selection" {
     assert motion(options).speed == 1 && !motion(options).adjustable
     let none = MotionOptions { fly: false, drips: false, pulse: false, eye: false, flow: false }
     assert !motion(none).adjustable && !motion(none).preview
+}
+
+test "Open at Login waits for macOS approval and never retries a failed write" {
+    assert login_change(.Off, true, .Request) == .Register
+    assert login_change(.Enabled, false, .Request) == .Unregister
+    for desired in [false, true] {
+        assert login_change(.Review, desired, .Request) == .Review
+        assert login_change(.Review, desired, .Result) == .Review
+        let actual: Login = if desired { .Enabled } else { .Off }
+        assert login_change(actual, desired, .Request) == .Done
+        assert login_change(actual, desired, .Result) == .Done
+        assert login_change(actual, !desired, .Result) == .Failed
+    }
 }

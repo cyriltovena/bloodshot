@@ -609,7 +609,7 @@ typedef struct {
     }
     case bloodshot_Part_Capture:
         captureButton = (NSButton *)view;
-        captureButton.toolTip = [launchButtons[Area].toolTip stringByAppendingString:@"  (Space selects a window)"];
+        [self updateCaptureHint];
         break;
     case bloodshot_Part_SelectTool: [tools addObject:(SceneButton *)view]; break;
     case bloodshot_Part_Copy: copyButton = (NSButton *)view; break;
@@ -664,6 +664,9 @@ typedef struct {
                                     atLocation:P(NSMinX(captureButton.frame), NSMaxY(button.frame) + 2)
                                         inView:controls];
 }
+- (void)updateCaptureHint {
+    captureButton.toolTip = [launchButtons[Area].toolTip stringByAppendingString:@"  (Space selects a window)"];
+}
 - (void)setShortcutHint:(NSString *)shortcut forMode:(Shortcut)mode {
     CaptureChoice *button = launchButtons[mode];
     button.shortcut = shortcut;
@@ -671,7 +674,7 @@ typedef struct {
     NSString *action = (__bridge NSString *)bs_mode_text(mode, YES);
     button.toolTip = shortcut.length ? [action stringByAppendingFormat:@"  %@", shortcut] : action;
     if (mode == Area)
-        captureButton.toolTip = [button.toolTip stringByAppendingString:@"  (Space selects a window)"];
+        [self updateCaptureHint];
 }
 - (BOOL)hasUnsavedChanges {
     return bs_unsaved(&session, self.window.undoManager.canUndo);
@@ -791,37 +794,15 @@ typedef struct {
 - (NSString *)offsetLabel {
     return (__bridge NSString *)bs_offset(&session.doc);
 }
-// The mark objects own the strings. This buffer is read synchronously,
-// before any draw can return to the event loop or change the document.
-- (NSData *)annotations:(BOOL)interactive {
-    NSMutableData *data = [NSMutableData dataWithCapacity:(marks.count + 2) * sizeof(bloodshot_Annotation)];
-    for (Mark *mark in marks) {
-        if (interactive && mark == original)
-            continue;
-        bloodshot_Annotation item = mark.annotation;
-        [data appendBytes:&item length:sizeof item];
-    }
-    if (interactive && draft && draft.shape.tool == Pin) {
-        bloodshot_Annotation item = draft.annotation;
-        item.editing = YES;
-        item.card = bloodRect(card.frame);
-        [data appendBytes:&item length:sizeof item];
-    }
-    if (interactive && pending && pending.shape.tool != Text) {
-        bloodshot_Annotation item = pending.annotation;
-        [data appendBytes:&item length:sizeof item];
-    }
-    return data;
-}
 - (void)drawRect:(NSRect)dirty {
     bloodshot_Bounds bounds = bloodRect(self.bounds);
     bs_backdrop(&bounds, elements, elementCount);
     if (!photo)
         return;
-    NSData *items = [self annotations:YES];
-    bloodshot_Bounds image = bloodRect(self.imageRect);
+    bloodshot_Bounds image = bloodRect(self.imageRect), note = bloodRect(card.frame);
     BOOL complete = bs_canvas(&session, (__bridge bloodshot_Image *)photo, &image,
-                              items.bytes, items.length / sizeof(bloodshot_Annotation));
+                              (__bridge bloodshot_MarkList *)marks, (__bridge bloodshot_NativeMark *)original,
+                              (__bridge bloodshot_NativeMark *)draft, (__bridge bloodshot_NativeMark *)pending, &note);
     NSCAssert(complete, @"Blood canvas: %s", blood_last_trap_msg());
 }
 - (bloodshot_Point)pixelAt:(NSPoint)location {
@@ -871,9 +852,7 @@ typedef struct {
     }
 }
 - (void)unitsDidChange {
-    for (Mark *m in marks)
-        if (m.shape.tool == Spacing)
-            session.exported = NO;
+    bs_units_changed(&session, (__bridge bloodshot_MarkList *)marks);
     target.stringValue = @"";
     pending = nil;
     [self message:nil];
@@ -922,8 +901,9 @@ typedef struct {
     pending.shape = result.mark;
 }
 - (bloodshot_Hover)trackPointer:(NSEvent *)e {
-    bloodshot_Point location = bloodPoint(e.locationInWindow);
-    return bs_hover(&session, &location, writer != nil, flowEnabled);
+    bloodshot_HoverInput input = {.location = bloodPoint(e.locationInWindow),
+                                  .writing = writer != nil, .effects = flowEnabled};
+    return bs_hover(&session, &input);
 }
 - (void)mouseMoved:(NSEvent *)e {
     bloodshot_Hover hover = [self trackPointer:e];
@@ -1014,9 +994,11 @@ typedef struct {
     card = nil;
     writer = nil;
     bloodshot_Shape shape = draft.shape;
-    bloodshot_NoteEdit edit = bs_commit_note(&shape, (__bridge bloodshot_NativeString *)draft.text,
-                                              (__bridge bloodshot_NativeString *)(original.text ?: @""),
-                                              draft.alignment != original.alignment, apply);
+    bloodshot_NoteInput input = {.text = (__bridge bloodshot_NativeString *)draft.text,
+                                 .before = (__bridge bloodshot_NativeString *)(original.text ?: @""),
+                                 .alignment = draft.alignment, .previous_alignment = original.alignment,
+                                 .apply = apply};
+    bloodshot_NoteEdit edit = bs_commit_note(&shape, &input);
     if (edit != bloodshot_NoteEdit_Discard) {
         if (edit == bloodshot_NoteEdit_Clear) {
             draft.text = nil;
@@ -1044,9 +1026,7 @@ typedef struct {
     }
     bloodshot_Bounds image = bloodRect(self.imageRect);
     bloodshot_Point cursor = bloodPoint(location);
-    NSData *items = [self annotations:NO];
-    bloodshot_Press press = bs_press(&session, &image, &cursor, e.clickCount,
-                                     items.bytes, items.length / sizeof(bloodshot_Annotation));
+    bloodshot_Press press = bs_press(&session, &image, &cursor, e.clickCount, (__bridge bloodshot_MarkList *)marks);
     bloodshot_Point p = press.pixel;
     switch (press.kind) {
     case bloodshot_Drag_Idle:
@@ -1116,9 +1096,8 @@ typedef struct {
     self.needsDisplay = YES;
 }
 - (NSImage *)renderRegion:(bloodshot_Commit)change {
-    NSData *items = change.edit == bloodshot_Edit_Crop ? [self annotations:NO] : nil;
     NSBitmapImageRep *rep = (__bridge NSBitmapImageRep *)bs_render_region(
-        &session.doc, (__bridge bloodshot_Image *)photo, &change, items.bytes, items.length / sizeof(bloodshot_Annotation));
+        &session.doc, (__bridge bloodshot_Image *)photo, &change, (__bridge bloodshot_MarkList *)marks);
     CGImageRef rendered = rep.CGImage;
     if (!rendered)
         return nil;
@@ -1405,9 +1384,8 @@ typedef struct {
 - (NSBitmapImageRep *)renderSheet:(BOOL)comparison {
     if (!photo)
         return nil;
-    NSData *items = [self annotations:NO];
     return (__bridge NSBitmapImageRep *)bs_render_sheet(&session, (__bridge bloodshot_Image *)photo, comparison,
-                                                         items.bytes, items.length / sizeof(bloodshot_Annotation));
+                                                         (__bridge bloodshot_MarkList *)marks);
 }
 - (NSBitmapImageRep *)sheet {
     return [self renderSheet:YES];
@@ -1458,7 +1436,6 @@ typedef struct {
                                               backing:NSBackingStoreBuffered
                                                 defer:NO];
     bs_window_style((__bridge bloodshot_NativeWindow *)p, bloodshot_WindowKind_Preview);
-    p.contentMinSize = NSMakeSize(400, 240);
     NSImage *image = [[NSImage alloc] initWithCGImage:rep.CGImage size:NSZeroSize];
     bs_preview_content((__bridge bloodshot_NativeView *)p.contentView,
                        (__bridge bloodshot_Image *)image, &layout);
@@ -1884,8 +1861,10 @@ typedef struct {
     [self choose:tools[Spacing]];
     NSCAssert(session.axis == bloodshot_Axis_Auto && !pending && ![dimensions.stringValue containsString:@"↕"],
               @"the Spacing button must restore auto detection");
+    NSCAssert([self writeImage] && !self.hasUnsavedChanges, @"copy must acknowledge the measured gaps");
     [units performClick:nil];
-    NSCAssert([[marks.lastObject dimension:session.points] isEqual:@"25 pt"], @"Retina conversion");
+    NSCAssert(self.hasUnsavedChanges && [[marks.lastObject dimension:session.points] isEqual:@"25 pt"],
+              @"switching units changes the exported gap labels");
     [units performClick:nil];
     [self choose:tools[Pin]];
     [self dragFrom:P(492, 62) to:P(492, 62)];
@@ -1897,8 +1876,8 @@ typedef struct {
     NSData *pinOnly = self.png;
     NSRect emptyNote = card.frame;
     [writer insertText:@"S" replacementRange:writer.selectedRange];
-    NSCAssert([draft.text isEqual:@"S"] && NSEqualRects(emptyNote, card.frame),
-              @"the first letter must not move the note");
+    NSCAssert([draft.text isEqual:@"S"] && NSEqualRects(emptyNote, card.frame) && [pinOnly isEqual:self.png],
+              @"the first letter must not move the note or change the committed image");
     [self textView:writer doCommandBySelector:@selector(cancelOperation:)];
     NSCAssert(!writer && !card && self.window.firstResponder == self && [pinOnly isEqual:self.png],
               @"Escape must leave only the numbered pin");
@@ -1919,6 +1898,9 @@ typedef struct {
                   testSave.exported && [[NSData dataWithContentsOfURL:file] isEqual:image], @"spacing write failed");
     NSCAssert(self.hasUnsavedChanges && [self writeImage] && !self.hasUnsavedChanges,
               @"copy did not acknowledge edits");
+    bloodshot_Session noGap = session;
+    bs_units_changed(&noGap, (__bridge bloodshot_MarkList *)@[ marks.lastObject ]);
+    NSCAssert(noGap.exported, @"a pin without any gaps has no units to change");
     NSCAssert(pb.pasteboardItems.count == 1 &&
                   [pb.pasteboardItems.firstObject.types isEqual:@[ NSPasteboardTypePNG ]] &&
                   [[pb dataForType:NSPasteboardTypePNG] isEqual:image] &&
@@ -2156,15 +2138,18 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
         mask |= NSEventModifierFlagOption;
     return mask;
 }
+static bloodshot_Login loginState(SMAppServiceStatus status) {
+    switch (status) {
+    case SMAppServiceStatusEnabled: return bloodshot_Login_Enabled;
+    case SMAppServiceStatusRequiresApproval: return bloodshot_Login_Review;
+    default: return bloodshot_Login_Off;
+    }
+}
+
 @implementation App
 - (void)displayLoginStatus:(SMAppServiceStatus)status {
-    BOOL approval = status == SMAppServiceStatusRequiresApproval;
-    BOOL enabled = status == SMAppServiceStatusEnabled;
-    bloodshot_Login state = approval ? bloodshot_Login_Review
-                                     : enabled ? bloodshot_Login_Enabled : bloodshot_Login_Off;
-    bloodshot_LoginView view = bs_login(state);
-    trayLogin.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
-    trayLogin.title = uiText(view.title);
+    bloodshot_Login state = loginState(status);
+    bloodshot_LoginView view = bs_login(state, (__bridge bloodshot_MenuItem *)trayLogin);
     if (settings)
         bs_panel_login(&preferences, state, &view);
     [editor showLoginOffer:view.offer];
@@ -2181,27 +2166,24 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
 }
 - (void)setOpenAtLogin:(BOOL)enabled {
     SMAppService *service = SMAppService.mainAppService;
-    SMAppServiceStatus status = service.status;
-    if (status == SMAppServiceStatusRequiresApproval) {
+    NSError *error = nil;
+    switch (bs_login_change(loginState(service.status), enabled, bloodshot_LoginPhase_Request)) {
+    case bloodshot_LoginChange_Review:
         [self refreshLogin];
         [self reviewLoginItems];
         return;
+    case bloodshot_LoginChange_Register: [service registerAndReturnError:&error]; break;
+    case bloodshot_LoginChange_Unregister: [service unregisterAndReturnError:&error]; break;
+    default: break;
     }
-    NSError *error = nil;
-    if ((status == SMAppServiceStatusEnabled) != enabled) {
-        if (enabled)
-            [service registerAndReturnError:&error];
-        else
-            [service unregisterAndReturnError:&error];
-    }
-    status = service.status;
-    if (status == SMAppServiceStatusRequiresApproval || enabled == (status == SMAppServiceStatusEnabled))
+    SMAppServiceStatus status = service.status;
+    bloodshot_LoginChange result = bs_login_change(loginState(status), enabled, bloodshot_LoginPhase_Result);
+    if (result != bloodshot_LoginChange_Failed)
         [self dismissLoginOffer];
     [self displayLoginStatus:status];
-    if (status == SMAppServiceStatusRequiresApproval) {
+    if (result != bloodshot_LoginChange_Done)
         [self showSettings];
-    } else if (enabled != (status == SMAppServiceStatusEnabled)) {
-        [self showSettings];
+    if (result == bloodshot_LoginChange_Failed) {
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"Could not change Open at Login";
         alert.informativeText =
@@ -2572,7 +2554,8 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     [self displayLoginStatus:SMAppServiceStatusEnabled];
     NSCAssert(trayLogin.state && loginSwitch.state && reviewLogin.hidden, @"login on");
     [self displayLoginStatus:SMAppServiceStatusRequiresApproval];
-    NSCAssert(!trayLogin.state && loginSwitch.hidden && !reviewLogin.hidden, @"login needs approval");
+    NSCAssert(!trayLogin.state && [trayLogin.title isEqual:@"Review Login Items…"] &&
+                  loginSwitch.hidden && !reviewLogin.hidden, @"login needs approval");
     for (NSNumber *inactive in @[ @(SMAppServiceStatusNotRegistered), @(SMAppServiceStatusNotFound) ]) {
         [self displayLoginStatus:inactive.integerValue];
         NSCAssert(!trayLogin.state && !loginSwitch.state && !loginSwitch.hidden && reviewLogin.hidden,
@@ -2615,6 +2598,11 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
                       [[menu itemAtIndex:WindowCapture].title hasSuffix:@"(unavailable)"],
                   @"capture menu key equivalents");
     }
+    choices[Area] = (bloodshot_Combo){.key = 1, .modifiers = -1};
+    bs_shortcuts(&menus, choices, ShortcutCount, active, ShortcutCount, masks, CountOf(masks));
+    NSMenuItem *invalid = [tray itemAtIndex:Area];
+    NSCAssert(!blood_last_trap_code() && !invalid.keyEquivalent.length && !invalid.keyEquivalentModifierMask,
+              @"an invalid modifier must clear the old menu binding");
     [self refreshShortcuts];
     bloodshot_Motion disabled = playback();
     disabled.enabled = disabled.adjustable = disabled.preview = false;
@@ -2642,8 +2630,6 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
     window.undoManager.levelsOfUndo = 12;
     bs_window_style((__bridge bloodshot_NativeWindow *)window, bloodshot_WindowKind_Editor);
     window.delegate = self;
-    window.acceptsMouseMovedEvents = YES;
-    window.contentMinSize = NSMakeSize(780, 520);
     [editor buildControls];
     window.contentView = editor;
     [window center];

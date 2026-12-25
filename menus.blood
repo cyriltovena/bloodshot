@@ -19,6 +19,7 @@ extern service Menus {
     @objc("addItem:") fn append(menu: Menu, item: MenuItem)
     @objc("separatorItem") fn separator(cls: NativeClass) -> MenuItem
     @objc("setTarget:") fn target(item: MenuItem, target: Receiver)
+    @objc("setState:") fn state(item: MenuItem, value: i64)
     @objc("setSubmenu:") fn attach(item: MenuItem, menu: Menu)
     @objc("setTag:") fn tag(item: MenuItem, tag: i64)
     @objc("setImage:") fn image(item: MenuItem, image: Image)

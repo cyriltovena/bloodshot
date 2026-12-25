@@ -80,9 +80,6 @@ static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
     if (!self)
         return nil;
     bs_window_style((__bridge bloodshot_NativeWindow *)self, bloodshot_WindowKind_Guide);
-    self.movableByWindowBackground = YES;
-    self.hidesOnDeactivate = NO;
-    self.floatingPanel = YES;
     self.level = NSFloatingWindowLevel;
     self.collectionBehavior =
         NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;

@@ -22,7 +22,7 @@ extern service Pixels {
     @objc("blueComponent") fn blue(c: Color) -> f64
 }
 
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct Lines {
     width: i64, height: i64, stripe: i64
     row: i64 = -1, first: i64 = -1, top: i64 = 0, bottom: i64 = 0
@@ -45,6 +45,7 @@ pub fn draw_row(mut cache: Lines, ctx: Quartz, image: Raster, y: i64) -> bool {
     true
 }
 
+@derive(Copy)
 struct Column { offset: i64, draw: bool }
 
 priv fn read_column(mut cache: Lines, x: i64, y: i64, reach: i64) -> Option<Column> {
@@ -87,7 +88,7 @@ pub fn draw_column(mut cache: Lines, ctx: Quartz, image: Raster, x: i64, y: i64,
 
 // PixelLines retains the photo and both bitmap contexts for this call.
 // A scan draws into the supplied storage before it reads the matching bytes.
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct ScanSource { image: Raster, horizontal: Quartz, vertical: Quartz, stride: i64 }
 
 @export("bs_scan")

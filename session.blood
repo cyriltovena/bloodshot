@@ -66,12 +66,15 @@ pub fn unsaved(s: Session, can_undo: bool) -> bool {
 @repr(C) @derive(Copy)
 pub struct Hover { animate: bool = false, measure: bool = false }
 
+@repr(C) @derive(Copy)
+pub struct HoverInput { location: Point, writing: bool = false, effects: bool = false }
+
 @export("bs_hover")
-pub fn hover(mut s: Session, location: Point, writing: bool, effects: bool) -> Hover {
-    s.pointer = location
+pub fn hover(mut s: Session, input: HoverInput) -> Hover {
+    s.pointer = input.location
     s.hovering = true
-    if writing || s.capturing || s.gesture.kind != .Idle { return Hover {} }
-    Hover { animate: effects, measure: s.doc.width > 0 && s.tool == .Spacing }
+    if input.writing || s.capturing || s.gesture.kind != .Idle { return Hover {} }
+    Hover { animate: input.effects, measure: s.doc.width > 0 && s.tool == .Spacing }
 }
 
 @export("bs_can_capture")
@@ -106,26 +109,43 @@ pub struct Press { kind: Drag, pixel: Point, index: u64 }
 // Return the index of the frontmost mark, or the end of the list for a
 // new mark. The same TextKit metrics position the label and test for a hit.
 @export("bs_press")
-pub fn press(mut s: Session, image: Bounds, cursor: Point, clicks: u64, marks: [Annotation]) -> Press {
-    let p = pixel(s.doc, image, cursor.x, cursor.y)
-    let zoom = if s.doc.width > 0 { image.w / s.doc.width.to_f64() } else { 0.0 }
-    let edit_gap = clicks == 2 && marks.len() != 0 && marks[marks.len() - 1].shape.tool == .Spacing
-    s.gesture = begin(s.doc, s.tool, p, Click { zoom, dots: s.dot_pins, edit_gap })
-    let result = Press { kind: s.gesture.kind, pixel: p, index: marks.len() }
-    if result.kind == .Target || result.kind == .Sample { s.gesture.kind = .Idle }
-    if result.kind == .Idle || (s.tool != .Pin && s.tool != .Text) { return result }
-    let i = marks.len()
-    while i != 0 {
-        i -= 1
-        if marks[i].shape.tool != s.tool { continue }
-        let card = provide { Graphics } { annotation_bounds(marks[i], image, zoom) }
-        if hit(mut s.gesture, marks[i].shape, image, card, cursor, zoom) {
-            result.index = i
-            if s.tool == .Text { s.gesture.kind = .Idle }
-            break
+pub fn press(mut s: Session, image: Bounds, cursor: Point, clicks: u64, marks: MarkList) -> Press {
+    provide { Graphics, Marks } {
+        let p = pixel(s.doc, image, cursor.x, cursor.y)
+        let zoom = if s.doc.width > 0 { image.w / s.doc.width.to_f64() } else { 0.0 }
+        let count = Marks.count(marks)
+        let edit_gap = clicks == 2 && count != 0 && Marks.annotation(Marks.at(marks, count - 1)).shape.tool == .Spacing
+        s.gesture = begin(s.doc, s.tool, p, Click { zoom, dots: s.dot_pins, edit_gap })
+        let result = Press { kind: s.gesture.kind, pixel: p, index: count }
+        if result.kind == .Target || result.kind == .Sample { s.gesture.kind = .Idle }
+        if result.kind == .Idle || (s.tool != .Pin && s.tool != .Text) { return result }
+        let i = count
+        while i != 0 {
+            i -= 1
+            let item = Marks.annotation(Marks.at(marks, i))
+            if item.shape.tool != s.tool { continue }
+            let card = annotation_bounds(item, image, zoom)
+            if hit(mut s.gesture, item.shape, image, card, cursor, zoom) {
+                result.index = i
+                if s.tool == .Text { s.gesture.kind = .Idle }
+                break
+            }
+        }
+        result
+    }
+}
+
+@export("bs_units_changed")
+pub fn units_changed(mut s: Session, marks: MarkList) {
+    if !s.exported { return }
+    provide { Marks } {
+        for i in 0..Marks.count(marks) {
+            if Marks.annotation(Marks.at(marks, i)).shape.tool == .Spacing {
+                s.exported = false
+                return
+            }
         }
     }
-    result
 }
 
 @export("bs_drag")
@@ -224,21 +244,25 @@ test "the session ignores a pin style toggle mid drag and resets it on a new too
 
 test "cursor motion and the gap preview pause during text input, capture and drags" {
     let s = Session { tool: .Spacing }
-    let p = pt(32.0, 9.0)
-    assert !hover(mut s, p, false, true).measure
+    let input = HoverInput { location: pt(32.0, 9.0), effects: true }
+    assert !hover(mut s, input).measure
     load_image(mut s, 1440, 900)
     assert !s.hovering && can_capture(s, 1, false)
     assert !can_capture(s, 1, true) && !can_capture(s, 3, false)
     s.tool = .Spacing
-    let at = hover(mut s, p, false, false)
+    input.effects = false
+    let at = hover(mut s, input)
     assert !at.animate && at.measure && s.hovering && s.pointer.x == 32.0
-    at = hover(mut s, p, true, true)
+    input.effects = true
+    input.writing = true
+    at = hover(mut s, input)
     assert !at.animate && !at.measure
+    input.writing = false
     s.capturing = true
-    assert !can_capture(s, 0, false) && !hover(mut s, p, false, true).measure
+    assert !can_capture(s, 0, false) && !hover(mut s, input).measure
     s.capturing = false
     s.gesture.kind = .Ruler
-    assert !hover(mut s, p, false, true).animate
+    assert !hover(mut s, input).animate
 }
 
 test "a cover invalidates OCR but keeps the move, a crop resets the coordinate space" {

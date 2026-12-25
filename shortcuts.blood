@@ -136,11 +136,12 @@ pub fn refresh_shortcuts(menus: CaptureMenus, current: [Combo], registered: [boo
             let active = registered[i] && valid_combo(combo) && combo.key != 0
             let key = if active { Bindings.lower(native_label(KEYS[combo.key.to_u64()])) } else { native_label("") }
             let title = element_text(labels.modes[i].title)
+            let mask = if active { masks[combo.modifiers.to_u64()] } else { 0u64 }
             for menu in [menus.tray, menus.file, menus.editor] {
                 let item = Menus.at(menu, i.to_i64())
                 Menus.title(item, title)
                 Menus.key(item, key)
-                Menus.modifiers(item, masks[combo.modifiers.to_u64()])
+                Menus.modifiers(item, mask)
             }
         }
     }

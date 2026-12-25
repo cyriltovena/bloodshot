@@ -226,7 +226,7 @@ priv fn create_peer(owner: Receiver, e: Element, welcome: bool) -> NativeView ne
     v
 }
 
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct Layout { count: u64, canvas: Bounds = Bounds {} }
 
 // Reuse controls by scene id across tool changes. Replacing a focused text

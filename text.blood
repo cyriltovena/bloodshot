@@ -73,13 +73,22 @@ pub fn layout_note(card: NativeView, writer: NativeView, item: Annotation, image
     }
 }
 
+@repr(C) @derive(Copy)
+pub struct NoteInput {
+    text: NativeString, before: NativeString
+    alignment: i64, previous_alignment: i64
+    apply: bool
+}
+
 @export("bs_commit_note")
-pub fn commit_note(mut shape: Shape, text: NativeString, before: NativeString, realigned: bool, apply: bool) -> NoteEdit {
+pub fn commit_note(mut shape: Shape, input: NoteInput) -> NoteEdit {
     provide { Graphics, TextKit } {
+        let text = input.text
         let trimmed = TextKit.trim(text, TextKit.spaces(TextKit.sets()))
-        let changed = !TextKit.equal(text, before) || (Graphics.length(text) > 0 && realigned)
+        let realigned = input.alignment != input.previous_alignment
+        let changed = !TextKit.equal(text, input.before) || (Graphics.length(text) > 0 && realigned)
         finish_note(mut shape, NoteChange {
-            apply, changed, blank: Graphics.length(trimmed) == 0, had_note: Graphics.length(before) > 0
+            apply: input.apply, changed, blank: Graphics.length(trimmed) == 0, had_note: Graphics.length(input.before) > 0
         })
     }
 }
