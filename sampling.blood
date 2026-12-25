@@ -1,0 +1,114 @@
+namespace bloodshot
+
+// Retain the Quartz objects with a single native owner. The bytes are
+// borrowed only while the matching bitmap and drawing context are alive.
+@repr(transparent) @derive(Copy)
+pub struct PixelCache { priv raw: u64 }
+
+@repr(C) @derive(Copy)
+pub struct PixelColumn {
+    bytes: std.ffi.Ptr<u8> = std.ffi.Ptr.null<u8>()
+    length: u64 = 0, stride: i64 = 0
+}
+
+@derive(Copy)
+struct Sampler {
+    cache: Lines
+    image: Raster
+    row: Bitmap, column: Bitmap
+    horizontal: Quartz, vertical: Quartz
+}
+
+extern service Samples {
+    @objc("CGImageForProposedRect:context:hints:") fn image(photo: Image, rect: u64, ctx: u64, hints: u64) -> Option<Raster>
+    fn width(image: Raster) -> i64 = "CGImageGetWidth"
+    fn height(image: Raster) -> i64 = "CGImageGetHeight"
+    fn blend(ctx: Quartz, mode: i32) = "CGContextSetBlendMode"
+    @objc("bitmapData") fn bytes(rep: Bitmap) -> Option<std.ffi.Ptr<u8>>
+    @objc("bytesPerRow") fn stride(rep: Bitmap) -> i64
+    @objc("bytesPerPlane") fn length(rep: Bitmap) -> u64
+}
+
+@export("bs_register_pixel_cache")
+pub fn register_pixel_cache() {
+    provide { Cocoa } {
+        let cls = subclass(c"NSObject", c"BSPixelCache")
+        add_slot<Sampler>(cls, c"_samples")
+        Cocoa.register(cls)
+    }
+}
+
+fn sample_slot(obj: PixelCache) -> std.ffi.MutPtr<Sampler> needs { Cocoa, std.Unsafe } {
+    slot<Sampler>(obj.raw, c"_samples")
+}
+
+@export("bs_pixel_cache")
+pub fn pixel_cache(photo: Image) -> Option<PixelCache> {
+    provide { Cocoa, Samples, Bitmaps, Graphics, std.Unsafe } {
+        let .Some(image) = Samples.image(photo, 0, 0, 0) else { return .None }
+        let cache = lines(Samples.width(image), Samples.height(image))
+        let .Some(row) = bitmap(cache.width, 1) else { return .None }
+        let .Some(column) = bitmap(cache.stripe, cache.height) else { return .None }
+        let .Some(h) = Bitmaps.context(Graphics.contexts(), row) else { return .None }
+        let .Some(v) = Bitmaps.context(Graphics.contexts(), column) else { return .None }
+        let .Some(horizontal) = Bitmaps.quartz(h) else { return .None }
+        let .Some(vertical) = Bitmaps.quartz(v) else { return .None }
+        Samples.blend(horizontal, 17) // kCGBlendModeCopy
+        Samples.blend(vertical, 17)
+        let raw = Cocoa.autorelease(Cocoa.create(Cocoa.lookup(c"BSPixelCache")).raw)
+        keep_object(raw, c"bsRaster", image.raw)
+        keep_object(raw, c"bsRow", row.raw)
+        keep_object(raw, c"bsColumn", column.raw)
+        keep_object(raw, c"bsHorizontal", h.raw)
+        keep_object(raw, c"bsVertical", v.raw)
+        let owner = PixelCache { raw }
+        sample_slot(owner).write(Sampler { cache, image, row, column, horizontal, vertical })
+        .Some(owner)
+    }
+}
+
+@export("bs_sample_row")
+pub fn sample_row(owner: PixelCache, y: i64) -> Option<Bitmap> {
+    provide { Cocoa, std.Unsafe } {
+        let ptr = sample_slot(owner)
+        let state = ptr.read()
+        if !draw_row(mut state.cache, state.horizontal, state.image, y) { return .None }
+        ptr.write(state)
+        .Some(state.row)
+    }
+}
+
+@export("bs_sample_column")
+pub fn sample_column(owner: PixelCache, x: i64, y: i64, reach: i64) -> PixelColumn {
+    provide { Cocoa, Samples, std.Unsafe } {
+        let ptr = sample_slot(owner)
+        let state = ptr.read()
+        let offset = draw_column(mut state.cache, state.vertical, state.image, x, y, reach)
+        if offset < 0 { return PixelColumn {} }
+        ptr.write(state)
+        let .Some(data) = Samples.bytes(state.column) else { return PixelColumn {} }
+        let size = Samples.length(state.column)
+        if offset.to_u64() >= size { return PixelColumn {} }
+        PixelColumn { bytes: data.add(offset.to_u64()), length: size - offset.to_u64(), stride: Samples.stride(state.column) }
+    }
+}
+
+@export("bs_scan")
+pub fn scan(owner: Option<PixelCache>, mut result: Probe) {
+    let .Some(obj) = owner else { return }
+    provide { Cocoa, Samples, std.Unsafe } {
+        let cache = sample_slot(obj).read().cache
+        let doc = Document { width: cache.width, height: cache.height }
+        let y = result.mark.a.y.to_i64()
+        if result.row {
+            let .Some(row) = sample_row(obj, y) else { return }
+            let .Some(data) = Samples.bytes(row) else { return }
+            probe_row(mut result, doc, Samples.length(row), |i: u64| -> u8 { data.read_at(i) })
+        }
+        if result.column {
+            let band = sample_column(obj, result.mark.a.x.to_i64(), y, result.reach)
+            if band.bytes.is_null() { return }
+            probe_column(mut result, doc, band.length, band.stride, |i: u64| -> u8 { band.bytes.read_at(i) })
+        }
+    }
+}

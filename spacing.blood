@@ -2,9 +2,9 @@ namespace bloodshot
 
 // Probe both sides of the cursor against its original color. Comparing
 // to the previous pixel instead would let a gradient run to the edge.
-priv fn similar(data: [u8], a: i64, b: i64) -> bool {
+priv fn similar(a: i64, b: i64, byte: (u64) -> u8) -> bool {
     for k in 0..4 {
-        let v = data[a.to_u64() + k].to_i64() - data[b.to_u64() + k].to_i64()
+        let v = byte(a.to_u64() + k).to_i64() - byte(b.to_u64() + k).to_i64()
         if v < -12 || v > 12 { return false }
     }
     true
@@ -13,15 +13,19 @@ priv fn similar(data: [u8], a: i64, b: i64) -> bool {
 // A row and a column have the same search algorithm. AppKit can pad each
 // row of a one-pixel-wide column, so the step comes from its bitmap.
 priv fn span(data: [u8], step: i64, size: i64, index: i64, limit: i64, mut edges: [i64]) -> bool {
+    search_span(data.len(), step, size, index, limit, mut edges, |i: u64| -> u8 { data[i] })
+}
+
+priv fn search_span(length: u64, step: i64, size: i64, index: i64, limit: i64, mut edges: [i64], byte: (u64) -> u8) -> bool {
     if index < 0 || index >= size || size > 100000 || step < 4 || step > 1000000 { return false }
-    if (size - 1) * step + 4 > data.len().to_i64() || edges.len() < 2 { return false }
+    if (size - 1) * step + 4 > length.to_i64() || edges.len() < 2 { return false }
     let base = index * step
     let l = index
     let r = index + 1
     let first = std.num.max(0, r - limit)
-    while l > first && similar(data, base, (l-1)*step) { l -= 1 }
+    while l > first && similar(base, (l-1)*step, byte) { l -= 1 }
     let last = std.num.min(size, l + limit)
-    while r < last && similar(data, base, r*step) { r += 1 }
+    while r < last && similar(base, r*step, byte) { r += 1 }
     edges[0] = l
     edges[1] = r
     true
@@ -134,8 +138,12 @@ pub fn probe(mut s: Session, p: Point, flip: bool, target: f64) -> Probe {
 }
 
 fn scan_row(mut result: Probe, doc: Document, row: [u8]) {
+    probe_row(mut result, doc, row.len(), |i: u64| -> u8 { row[i] })
+}
+
+fn probe_row(mut result: Probe, doc: Document, length: u64, byte: (u64) -> u8) {
     let x = result.mark.a.x.to_i64()
-    if !span(row, 4, doc.width, x, doc.width, mut result.edges[0..2]) {
+    if !search_span(length, 4, doc.width, x, doc.width, mut result.edges[0..2], byte) {
         result.column = false
         return
     }
@@ -152,8 +160,12 @@ fn scan_row(mut result: Probe, doc: Document, row: [u8]) {
 }
 
 fn scan_column(mut result: Probe, doc: Document, column: [u8], stride: i64) {
+    probe_column(mut result, doc, column.len(), stride, |i: u64| -> u8 { column[i] })
+}
+
+fn probe_column(mut result: Probe, doc: Document, length: u64, stride: i64, byte: (u64) -> u8) {
     let edges = result.edges
-    if !span(column, stride, doc.height, result.mark.a.y.to_i64(), result.reach, mut edges[2..4]) { return }
+    if !search_span(length, stride, doc.height, result.mark.a.y.to_i64(), result.reach, mut edges[2..4], byte) { return }
     finish_ruler(mut result, edges, doc, false)
 }
 

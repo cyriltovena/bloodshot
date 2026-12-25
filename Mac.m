@@ -249,68 +249,6 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
 @property(readonly) NSString *shortcut;
 @end
 
-// A ruler reads a single row and column. Keep nearby columns together so
-// a slow horizontal sweep can reuse the same Quartz draw.
-typedef struct {
-    const uint8_t *bytes;
-    size_t length, stride;
-} PixelColumn;
-
-@interface PixelLines : NSObject
-- (instancetype)initWithPhoto:(NSImage *)photo;
-- (void)scan:(bloodshot_Probe *)probe;
-- (NSBitmapImageRep *)rowAt:(NSInteger)y;
-- (PixelColumn)columnAt:(NSInteger)x row:(NSInteger)y reach:(NSInteger)reach;
-@end
-
-@implementation PixelLines {
-    CGImageRef image;
-    NSBitmapImageRep *row, *column;
-    NSGraphicsContext *horizontal, *vertical;
-    bloodshot_Lines cache;
-}
-- (instancetype)initWithPhoto:(NSImage *)photo {
-    if (!(self = [super init]))
-        return nil;
-    image = CGImageRetain([photo CGImageForProposedRect:NULL context:nil hints:nil]);
-    if (!image)
-        return nil;
-    cache = bs_lines(CGImageGetWidth(image), CGImageGetHeight(image));
-    row = (__bridge NSBitmapImageRep *)bs_bitmap(cache.width, 1);
-    column = (__bridge NSBitmapImageRep *)bs_bitmap(cache.stripe, cache.height);
-    if (!row || !column)
-        return nil;
-    horizontal = [NSGraphicsContext graphicsContextWithBitmapImageRep:row];
-    vertical = [NSGraphicsContext graphicsContextWithBitmapImageRep:column];
-    if (!horizontal || !vertical)
-        return nil;
-    CGContextSetBlendMode(horizontal.CGContext, kCGBlendModeCopy);
-    CGContextSetBlendMode(vertical.CGContext, kCGBlendModeCopy);
-    return self;
-}
-- (void)dealloc {
-    CGImageRelease(image);
-}
-- (void)scan:(bloodshot_Probe *)probe {
-    bloodshot_ScanSource source = {.image = (bloodshot_Raster *)image,
-                                   .horizontal = (bloodshot_Quartz *)horizontal.CGContext,
-                                   .vertical = (bloodshot_Quartz *)vertical.CGContext,
-                                   .stride = column.bytesPerRow};
-    bs_scan(&cache, &source, probe, row.bitmapData, row.bytesPerPlane, column.bitmapData, column.bytesPerPlane);
-}
-- (NSBitmapImageRep *)rowAt:(NSInteger)y {
-    return bs_row(&cache, (bloodshot_Quartz *)horizontal.CGContext, (bloodshot_Raster *)image, y) ? row : nil;
-}
-- (PixelColumn)columnAt:(NSInteger)x row:(NSInteger)y reach:(NSInteger)reach {
-    NSInteger offset = bs_column(&cache, (bloodshot_Quartz *)vertical.CGContext,
-                                  (bloodshot_Raster *)image, x, y, reach);
-    if (offset < 0 || blood_last_trap_code())
-        return (PixelColumn){0};
-    return (PixelColumn){column.bitmapData + offset, column.bytesPerRow * column.pixelsHigh - offset,
-                         column.bytesPerRow};
-}
-@end
-
 @interface Editor : NSView <NSDraggingDestination, NSTextViewDelegate, NSTextFieldDelegate,
                             NSUserInterfaceValidations, NSWindowDelegate> {
     bloodshot_Session session;
@@ -343,7 +281,7 @@ typedef struct {
     NSTextView *gapEditor;
     Mark *pending;
     NSTrackingArea *tracker;
-    PixelLines *pixels;
+    id pixels;
     NSPanel *previewPanel;
 }
 - (void)capture:(id)sender;
@@ -760,16 +698,16 @@ typedef struct {
     [self.window.undoManager undo];
     [self updateScene];
 }
-- (PixelLines *)pixelData {
+- (id)pixelData {
     if (!pixels)
-        pixels = [[PixelLines alloc] initWithPhoto:photo];
+        pixels = (__bridge id)bs_pixel_cache((__bridge bloodshot_Image *)photo);
     return pixels;
 }
 - (void)probe:(bloodshot_Point)p flip:(BOOL)flip {
     self.needsDisplay = YES;
     bloodshot_Probe result = bs_probe(&session, &p, flip, target.doubleValue);
     if (result.row || result.column)
-        [self.pixelData scan:&result];
+        bs_scan((__bridge bloodshot_PixelCache *)self.pixelData, &result);
     session.axis = result.axis;
     if (!result.visible) {
         pending = nil;
@@ -935,7 +873,7 @@ typedef struct {
         [self probe:p flip:NO];
         return;
     case bloodshot_Drag_Sample: {
-        NSBitmapImageRep *row = [self.pixelData rowAt:p.y];
+        NSBitmapImageRep *row = self.pixelData ? (__bridge NSBitmapImageRep *)bs_sample_row((__bridge bloodshot_PixelCache *)pixels, p.y) : nil;
         NSString *hex = (__bridge NSString *)bs_color((__bridge bloodshot_Bitmap *)row, p.x);
         if (!hex) {
             [self message:@"Cannot sample this color."];
@@ -1388,31 +1326,31 @@ typedef struct {
             [img drawInRect:R(0, 0, 73, 41) fromRect:NSZeroRect operation:NSCompositingOperationCopy
                    fraction:1 respectFlipped:YES hints:nil];
         });
-        PixelLines *lines = [[PixelLines alloc] initWithPhoto:img];
+        bloodshot_PixelCache *lines = bs_pixel_cache((__bridge bloodshot_Image *)img);
         NSCAssert(lines && reference, @"missing color samples");
-        NSCAssert(![lines rowAt:-1] && ![lines rowAt:41] && ![lines columnAt:73 row:0 reach:41].bytes &&
+        NSCAssert(!bs_sample_row(lines, -1) && !bs_sample_row(lines, 41) && !bs_sample_column(lines, 73, 0, 41).bytes &&
                       !bs_color(NULL, 0), @"invalid pixel sample");
-        NSBitmapImageRep *sample = [lines rowAt:26];
+        NSBitmapImageRep *sample = (__bridge NSBitmapImageRep *)bs_sample_row(lines, 26);
         NSColor *color = [[reference colorAtX:51 y:26] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
         NSString *expected = [NSString stringWithFormat:@"#%02lX%02lX%02lX", lround(color.redComponent * 255),
                               lround(color.greenComponent * 255), lround(color.blueComponent * 255)];
         NSString *hex = (__bridge NSString *)bs_color((__bridge bloodshot_Bitmap *)sample, 51);
         NSCAssert([hex isEqual:expected], @"sample %@ differs from %@ in %@", hex, expected, space);
         for (int y = 0; y < 41; ++y) {
-            NSBitmapImageRep *row = [lines rowAt:y];
+            NSBitmapImageRep *row = (__bridge NSBitmapImageRep *)bs_sample_row(lines, y);
             NSCAssert(!memcmp(row.bitmapData, reference.bitmapData + y * reference.bytesPerRow, 73 * 4),
                       @"row %d differs in %@", y, space);
         }
         for (int x = 0; x < 73; ++x) {
             // Sample both clipped edges and then expand the same stripe to its full height.
             for (int center = 0; center <= 40; center += 20) {
-                PixelColumn band = [lines columnAt:x row:center reach:4];
+                bloodshot_PixelColumn band = bs_sample_column(lines, x, center, 4);
                 for (int y = MAX(0, center - 3); y < MIN(41, center + 4); y++)
                     NSCAssert(!memcmp(band.bytes + y * band.stride,
                                       reference.bitmapData + y * reference.bytesPerRow + x * 4, 4),
                               @"clipped column %d row %d differs in %@", x, y, space);
             }
-            PixelColumn column = [lines columnAt:x row:0 reach:41];
+            bloodshot_PixelColumn column = bs_sample_column(lines, x, 0, 41);
             for (int y = 0; y < 41; ++y)
                 NSCAssert(!memcmp(column.bytes + y * column.stride,
                                   reference.bitmapData + y * reference.bytesPerRow + x * 4, 4),

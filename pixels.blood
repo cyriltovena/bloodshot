@@ -86,27 +86,6 @@ pub fn draw_column(mut cache: Lines, ctx: Quartz, image: Raster, x: i64, y: i64,
     line.offset
 }
 
-// PixelLines retains the photo and both bitmap contexts for this call.
-// A scan draws into the supplied storage before it reads the matching bytes.
-@repr(C) @derive(Copy)
-pub struct ScanSource { image: Raster, horizontal: Quartz, vertical: Quartz, stride: i64 }
-
-@export("bs_scan")
-pub fn scan(mut cache: Lines, source: ScanSource, mut result: Probe, row: [u8], stripe: [u8]) {
-    let doc = Document { width: cache.width, height: cache.height }
-    let y = result.mark.a.y.to_i64()
-    if result.row {
-        if !draw_row(mut cache, source.horizontal, source.image, y) { return }
-        scan_row(mut result, doc, row)
-    }
-    if result.column {
-        let x = result.mark.a.x.to_i64()
-        let offset = draw_column(mut cache, source.vertical, source.image, x, y, result.reach)
-        if offset < 0 || offset.to_u64() >= stripe.len() { return }
-        scan_column(mut result, doc, stripe[offset.to_u64()..stripe.len()], source.stride)
-    }
-}
-
 priv fn hex_color(channels: [f64; 3]) -> str {
     let digits = "0123456789ABCDEF"
     let bytes: [u8; 7] = ['#'; 7]

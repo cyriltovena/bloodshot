@@ -113,4 +113,5 @@ pub fn register_views() {
     }
     register_buttons()
     register_marks()
+    register_pixel_cache()
 }
