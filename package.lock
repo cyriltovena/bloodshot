@@ -9,6 +9,15 @@ Lock {
       path: "pkg/abi"
     }
     LockedDep {
+      name: "objc"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "f3fc22cb0beab5bef698feaf274a7d472deb61af"
+      hash: "blake3:7868a7ecaef1a7fec81bc3907fec65eacf32b358011675ee7ae36b041bcc9d51"
+      path: "pkg/objc"
+      allow_ffi: true
+    }
+    LockedDep {
       name: "ui"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

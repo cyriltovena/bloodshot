@@ -22,76 +22,6 @@ static NSRect shotRect(bloodshot_Selection s, NSSize size, NSRect window) {
     return nativeRect(bs_shot(&s, size.width, size.height, &bounds));
 }
 
-static NSRect windowAtPoint(NSPoint p) {
-    NSInteger number = [NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:0];
-    if (number <= 0)
-        return NSZeroRect;
-    NSArray *info =
-        CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, (CGWindowID)number));
-    NSDictionary *bounds = info.firstObject[(__bridge NSString *)kCGWindowBounds];
-    CGRect rect;
-    if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &rect))
-        return NSZeroRect;
-    bloodshot_Bounds window = bloodRect(rect);
-    return nativeRect(bs_screen_rect(&window));
-}
-
-@implementation ShotLocation {
-    id monitor;
-    NSTimer *timer;
-    bloodshot_Picker picker;
-}
-// Keep sampling until capture ends. The system can consume either button event.
-- (void)sample {
-    BOOL held = (NSEvent.pressedMouseButtons & 1) != 0;
-    bloodshot_Point point = bloodPoint(NSEvent.mouseLocation);
-    bs_pointer(&picker, held ? bloodshot_PointerEvent_Held : bloodshot_PointerEvent_Free, &point);
-}
-- (void)record:(NSEvent *)event {
-    NSPoint point = event.locationInWindow;
-    if (event.window)
-        point = [event.window convertPointToScreen:point];
-    bloodshot_Point location = bloodPoint(point);
-    bs_pointer(&picker, event.type == NSEventTypeLeftMouseDown ? bloodshot_PointerEvent_Down
-                                                              : bloodshot_PointerEvent_Up, &location);
-}
-- (void)start {
-    [self sample];
-    __weak ShotLocation *weakSelf = self;
-    monitor = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp
-                                                     handler:^(NSEvent *event) {
-                                                         [weakSelf record:event];
-                                                     }];
-    timer = [NSTimer scheduledTimerWithTimeInterval:1. / 60
-                                            repeats:YES
-                                              block:^(__unused NSTimer *t) {
-                                                  [weakSelf sample];
-                                              }];
-}
-- (void)stop {
-    if (monitor) {
-        [NSEvent removeMonitor:monitor];
-        monitor = nil;
-    }
-    if (timer) {
-        if (!picker.finished)
-            [self sample];
-        [timer invalidate];
-        timer = nil;
-    }
-}
-- (NSRect)sourceForImage:(NSImage *)image {
-    bloodshot_Selection s = bs_selection(&picker.down, &picker.up, picker.started);
-    NSScreen *screen = shotScreen(NSMakeRect(s.focus.x, s.focus.y, 1, 1));
-    CGImageRef ref = [image CGImageForProposedRect:NULL context:nil hints:nil];
-    if (!ref)
-        return NSZeroRect;
-    NSSize size = NSMakeSize(CGImageGetWidth(ref) / screen.backingScaleFactor,
-                             CGImageGetHeight(ref) / screen.backingScaleFactor);
-    return shotRect(s, size, s.drag ? NSZeroRect : windowAtPoint(nativePoint(s.up)));
-}
-@end
-
 #import <objc/runtime.h>
 ShotArrival *newArrival(NSWindow *window, NSScreen *screen, CGImageRef image, NSRect source, NSRect target, ShotEffects effects) {
     bloodshot_Bounds from = bloodRect(source), to = bloodRect(target);
@@ -126,7 +56,7 @@ void smokeArrival(NSWindow *window, CGImageRef image) {
     for (NSScreen *screen in NSScreen.screens) {
         NSRect area = NSMakeRect(NSMaxX(screen.frame) - 330, NSMaxY(screen.frame) - 160, 300, 100);
         NSCAssert(shotScreen(area) == screen, @"wrong capture display");
-        ShotLocation *gesture = [ShotLocation new];
+        ShotLocation *gesture = [NSClassFromString(@"BSShotLocation") new];
         for (int i = 0; i < 2; i++) {
             NSPoint p = i ? area.origin : NSMakePoint(NSMaxX(area), NSMaxY(area));
             [gesture record:[NSEvent mouseEventWithType:i ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown

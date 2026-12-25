@@ -2,6 +2,7 @@
 
 // Track only the selection gesture while the system picker owns the pointer.
 @interface ShotLocation : NSObject
+- (void)record:(NSEvent *)event;
 - (void)start;
 - (void)stop;
 - (NSRect)sourceForImage:(NSImage *)image;

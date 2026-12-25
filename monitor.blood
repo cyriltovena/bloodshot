@@ -1,0 +1,138 @@
+namespace bloodshot
+
+// AppKit can withhold the down or up event while screencapture owns the
+// pointer. A short-lived timer fills in the gaps. Both paths use Picker.
+extern service Events {
+    @objc_class("NSEvent") fn events() -> NativeClass
+    @objc("pressedMouseButtons") fn buttons(cls: NativeClass) -> u64
+    @objc("mouseLocation") fn mouse(cls: NativeClass) -> Point
+    @objc("locationInWindow") fn point(event: Receiver) -> Point
+    @objc("window") fn window(event: Receiver) -> Option<NativeWindow>
+    @objc("convertPointToScreen:") fn screen(window: NativeWindow, move p: Point) -> Point
+    @objc("type") fn kind(event: Receiver) -> u64
+    @objc_class("NSWindow") fn windows() -> NativeClass
+    @objc("windowNumberAtPoint:belowWindowWithWindowNumber:") fn number(cls: NativeClass, move p: Point, below: i64) -> i64
+    @objc("backingScaleFactor") fn scale(screen: Display) -> f64
+    fn info(options: u32, window: u32) -> Option<Receiver> = "CGWindowListCopyWindowInfo"
+    @objc("firstObject") fn first(list: Receiver) -> Option<Dictionary>
+    @objc("objectForKey:") fn bounds(info: Dictionary, key: NativeString) -> Option<Dictionary>
+    fn rect(value: Dictionary, mut area: Bounds) -> bool = "CGRectMakeWithDictionaryRepresentation"
+    @objc("addGlobalMonitorForEventsMatchingMask:handler:")
+    fn watch(cls: NativeClass, mask: u64, handler: objc.ObjcBlock<fn(Receiver) -> ()>) -> Option<Receiver>
+    @objc_block("repeatable") fn callback(f: (Receiver) -> ()) -> objc.ObjcBlock<fn(Receiver) -> ()>
+    @objc("record:") fn deliver(target: Receiver, event: Receiver)
+    @objc("removeMonitor:") fn remove(cls: NativeClass, monitor: Receiver)
+    @objc_class("NSTimer") fn timers() -> NativeClass
+    @objc("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:")
+    fn timer(cls: NativeClass, seconds: f64, target: Receiver, action: Selector, info: u64, repeat: bool) -> Receiver
+    @objc("invalidate") fn cancel(timer: Receiver)
+    @c_symbol("bs_location_start") fn start() -> std.ffi.CFn<fn(Receiver, Selector) -> ()>
+    @c_symbol("bs_location_stop") fn stop() -> std.ffi.CFn<fn(Receiver, Selector) -> ()>
+    @c_symbol("bs_location_sample") fn sample() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>
+    @c_symbol("bs_location_record") fn record() -> std.ffi.CFn<fn(Receiver, Selector, Receiver) -> ()>
+    @c_symbol("bs_location_source") fn source() -> std.ffi.CFn<fn(Receiver, Selector, Image) -> Bounds>
+}
+
+@export("bs_register_location")
+pub fn register_location() {
+    provide { Events, Cocoa } {
+        let cls = subclass(c"NSObject", c"BSShotLocation")
+        add_slot<Picker>(cls, c"_picker")
+        implement(cls, c"start", Events.start(), c"v@:")
+        implement(cls, c"stop", Events.stop(), c"v@:")
+        implement(cls, c"sample:", Events.sample(), c"v@:@")
+        implement(cls, c"record:", Events.record(), c"v@:@")
+        implement(cls, c"sourceForImage:", Events.source(), c"{CGRect={CGPoint=dd}{CGSize=dd}}@:@")
+        Cocoa.register(cls)
+    }
+}
+
+@c_fn("bs_location_record")
+pub fn location_record(obj: Receiver, cmd: Selector, event: Receiver) {
+    provide { Cocoa, Events, std.Unsafe } {
+        let p = Events.point(event)
+        if Events.window(event) is .Some(win) { p = Events.screen(win, p) }
+        let ptr = slot<Picker>(obj.raw, c"_picker")
+        let picker = ptr.read()
+        pointer(mut picker, if Events.kind(event) == 1 { .Down } else { .Up }, p)
+        ptr.write(picker)
+    }
+}
+
+@c_fn("bs_location_sample")
+pub fn location_sample(obj: Receiver, cmd: Selector, timer: u64) {
+    provide { Cocoa, Events, std.Unsafe } {
+        let held = (Events.buttons(Events.events()) & 1) != 0
+        let ptr = slot<Picker>(obj.raw, c"_picker")
+        let picker = ptr.read()
+        pointer(mut picker, if held { .Held } else { .Free }, Events.mouse(Events.events()))
+        ptr.write(picker)
+    }
+}
+
+@c_fn("bs_location_start")
+pub fn location_start(obj: Receiver, cmd: Selector) {
+    provide { Cocoa, Events, objc.BlockSys, objc.DarwinBlockRuntime } {
+        location_sample(obj, cmd, 0)
+        // The global monitor does not own its callback target. Route events
+        // through a strong reference that stop removes before cancellation.
+        let cls = Cocoa.lookup(c"BSShotLocation")
+        keep_object(cls.raw, c"bsActivePicker", obj.raw)
+        let handler = Events.callback() { event =>
+            let active = held_object(cls.raw, c"bsActivePicker")
+            if active == obj.raw { Events.deliver(obj, event) }
+        }
+        defer objc.block_release(move handler)
+        if Events.watch(Events.events(), 6, handler) is .Some(monitor) {
+            keep_object(obj.raw, c"bsMonitor", monitor.raw)
+        }
+        let timer = Events.timer(Events.timers(), 1.0 / 60.0, obj, Cocoa.sel(c"sample:"), 0, true)
+        keep_object(obj.raw, c"bsTimer", timer.raw)
+    }
+}
+
+@c_fn("bs_location_stop")
+pub fn location_stop(obj: Receiver, cmd: Selector) {
+    provide { Cocoa, Events, std.Unsafe } {
+        let cls = Cocoa.lookup(c"BSShotLocation")
+        if held_object(cls.raw, c"bsActivePicker") == obj.raw { keep_object(cls.raw, c"bsActivePicker", 0) }
+        let monitor = held_object(obj.raw, c"bsMonitor")
+        if monitor != 0 {
+            Events.remove(Events.events(), Receiver { raw: monitor })
+            keep_object(obj.raw, c"bsMonitor", 0)
+        }
+        let timer = held_object(obj.raw, c"bsTimer")
+        if timer != 0 {
+            if !slot<Picker>(obj.raw, c"_picker").read().finished { location_sample(obj, cmd, 0) }
+            Events.cancel(Receiver { raw: timer })
+            keep_object(obj.raw, c"bsTimer", 0)
+        }
+    }
+}
+
+@export("bs_window_at")
+pub fn window_at(p: Point) -> Bounds {
+    provide { Cocoa, Events, Graphics } {
+        let number = Events.number(Events.windows(), p, 0)
+        if number <= 0 { return Bounds {} }
+        let .Some(list) = Events.info(8, number.to_u32()) else { return Bounds {} }
+        defer Cocoa.release(list.raw)
+        let .Some(info) = Events.first(list) else { return Bounds {} }
+        let .Some(value) = Events.bounds(info, native_label("kCGWindowBounds")) else { return Bounds {} }
+        let area = Bounds {}
+        if Events.rect(value, mut area) { screen_rect(area) } else { Bounds {} }
+    }
+}
+
+@c_fn("bs_location_source")
+pub fn location_source(obj: Receiver, cmd: Selector, photo: Image) -> Bounds {
+    provide { Cocoa, Events, Samples, std.Unsafe } {
+        let picker = slot<Picker>(obj.raw, c"_picker").read()
+        let s = selection(picker.down, picker.up, picker.started)
+        let screen = shot_display(rect(s.focus.x, s.focus.y, 1.0, 1.0))
+        let scale = Events.scale(screen)
+        let .Some(image) = Samples.image(photo, 0, 0, 0) else { return Bounds {} }
+        let window = if s.drag { Bounds {} } else { window_at(s.up) }
+        shot(s, Samples.width(image).to_f64() / scale, Samples.height(image).to_f64() / scale, window)
+    }
+}

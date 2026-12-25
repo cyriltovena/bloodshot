@@ -1117,7 +1117,7 @@ static NSArray *captureArguments(bloodshot_CapturePlan plan, NSString *path) {
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
     task.arguments = captureArguments(plan, path);
-    ShotLocation *location = plan.monitor ? [ShotLocation new] : nil;
+    ShotLocation *location = plan.monitor ? [NSClassFromString(@"BSShotLocation") new] : nil;
     [location start];
     void (^finish)(void) = ^{
         [location stop];
