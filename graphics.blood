@@ -1,0 +1,152 @@
+namespace bloodshot
+
+// AppKit drawing is synchronous on the main thread. Factory objects live in
+// the caller's autorelease pool. Keep alloc/new results local and release them
+// before leaving the graphics state that uses them. Point and Bounds match
+// the arm64 NSPoint/NSSize and NSRect calling conventions.
+@repr(transparent) @derive(Copy) struct NativeClass { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Path { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Color { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Transform { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Context { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Colors { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Gradient { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Shadow { priv raw: u64 }
+
+@repr(transparent) @derive(Copy) pub struct Image { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct NativeString { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Attributes { priv raw: u64 }
+
+extern service Graphics {
+    @objc("bezierPathWithRect:") fn box(cls: NativeClass, move r: Bounds) -> Path
+    @objc("setLineWidth:") fn width(p: Path, w: f64)
+    @objc("setLineCapStyle:") fn cap(p: Path, style: u64)
+    @objc("stroke") fn stroke(p: Path)
+    @objc("setStroke") fn pen(c: Color)
+    @objc("setLineDash:count:phase:") fn dash(p: Path, @ptr lengths: [f64], count: i64, phase: f64)
+    @objc("strokeLineFromPoint:toPoint:") fn segment(cls: NativeClass, move a: Point, move b: Point)
+    @objc("appendBezierPathWithRect:") fn append(p: Path, move r: Bounds)
+    @objc("drawInRect:relativeCenterPosition:") fn radial(g: Gradient, move r: Bounds, move center: Point)
+    fn highlight(move r: Bounds, op: u64) = "NSRectFillUsingOperation"
+    fn fill_rect(move r: Bounds) = "NSRectFill"
+    fn clip_rect(move r: Bounds) = "NSRectClip"
+
+    @objc("drawInRect:fromRect:operation:fraction:respectFlipped:hints:")
+    fn image(photo: Image, move r: Bounds, move src: Bounds, op: u64, alpha: f64, flipped: bool, hints: u64)
+    @objc("size") fn image_size(photo: Image) -> Point
+
+    fn string(text: [u8]) -> NativeString = "BSString"
+    fn decimal(value: f64, mut out: [u8]) -> i32 = "BSDecimal"
+    @objc("length") fn length(text: NativeString) -> u64
+    @objc("sizeWithAttributes:") fn size(text: NativeString, attrs: Attributes) -> Point
+    @objc("drawAtPoint:withAttributes:") fn label(text: NativeString, move p: Point, attrs: Attributes)
+    @objc("drawWithRect:options:attributes:") fn note(text: NativeString, move r: Bounds, flags: i64, attrs: Attributes)
+    fn mono(size: f64, ink: Color) -> Attributes = "BSMono"
+    fn medium(size: f64, ink: Color) -> Attributes = "BSMedium"
+    fn semibold(size: f64, ink: Color) -> Attributes = "BSSemibold"
+    fn paragraph(size: f64, alignment: i64) -> Attributes = "BSParagraph"
+    fn note_size(text: NativeString, size: f64, width: f64) -> Point = "BSNoteSize"
+
+    @objc_class("NSGraphicsContext") fn contexts() -> NativeClass
+    @objc("saveGraphicsState") fn save(cls: NativeClass)
+    @objc("restoreGraphicsState") fn restore(cls: NativeClass)
+    @objc("currentContext") fn current(cls: NativeClass) -> Context
+    @objc("setCompositingOperation:") fn composite(ctx: Context, op: u64)
+
+    @objc_class("NSAffineTransform") fn transforms() -> NativeClass
+    @objc("transform") fn transform(cls: NativeClass) -> Transform
+    @objc("translateXBy:yBy:") fn translate(t: Transform, x: f64, y: f64)
+    @objc("rotateByDegrees:") fn rotate(t: Transform, angle: f64)
+    @objc("scaleXBy:yBy:") fn scale(t: Transform, x: f64, y: f64)
+    @objc("concat") fn concat(t: Transform)
+
+    @objc_class("NSBezierPath") fn paths() -> NativeClass
+    @objc("bezierPath") fn path(cls: NativeClass) -> Path
+    @objc("bezierPathWithOvalInRect:") fn ellipse(cls: NativeClass, move r: Bounds) -> Path
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded(cls: NativeClass, move r: Bounds, x: f64, y: f64) -> Path
+    @objc("moveToPoint:") fn start(path: Path, move p: Point)
+    @objc("lineToPoint:") fn line(path: Path, move p: Point)
+    @objc("curveToPoint:controlPoint1:controlPoint2:") fn curve(path: Path, move end: Point, move a: Point, move b: Point)
+    @objc("appendBezierPathWithArcWithCenter:radius:startAngle:endAngle:") fn arc(path: Path, move p: Point, r: f64, from: f64, to: f64)
+    @objc("closePath") fn close(path: Path)
+    @objc("fill") fn fill(path: Path)
+    @objc("addClip") fn clip(path: Path)
+
+    @objc_class("NSColor") fn colors() -> NativeClass
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn srgb(cls: NativeClass, r: f64, g: f64, b: f64, a: f64) -> Color
+    @objc("whiteColor") fn white(cls: NativeClass) -> Color
+    @objc("blackColor") fn black(cls: NativeClass) -> Color
+    @objc("colorWithAlphaComponent:") fn alpha(c: Color, a: f64) -> Color
+    @objc("setFill") fn ink(c: Color)
+
+    @objc_class("NSArray") fn arrays() -> NativeClass
+    @objc("arrayWithObjects:count:") fn stops(cls: NativeClass, @ptr items: [Color], count: u64) -> Colors
+    @objc_class("NSGradient") fn gradients() -> NativeClass
+    @objc("alloc") fn alloc(cls: NativeClass) -> Gradient
+    @objc("initWithStartingColor:endingColor:") fn pair(move g: Gradient, a: Color, b: Color) -> Gradient
+    @objc("initWithColors:") fn gradient(move g: Gradient, stops: Colors) -> Gradient
+    @objc("drawInBezierPath:angle:") fn shade(g: Gradient, path: Path, angle: f64)
+    @objc("release") fn release(move g: Gradient)
+
+    @objc_class("NSShadow") fn shadows() -> NativeClass
+    @objc("new") fn shadow(cls: NativeClass) -> Shadow
+    @objc("setShadowOffset:") fn offset(s: Shadow, move p: Point)
+    @objc("setShadowBlurRadius:") fn blur(s: Shadow, radius: f64)
+    @objc("setShadowColor:") fn tint(s: Shadow, c: Color)
+    @objc("set") fn apply(s: Shadow)
+    @objc("release") fn release_shadow(move s: Shadow)
+}
+
+fn pt(x: f64, y: f64) -> Point { Point { x, y } }
+fn rect(x: f64, y: f64, w: f64, h: f64) -> Bounds { Bounds { x, y, w, h } }
+fn path_at(start: Point) -> Path needs { Graphics } {
+    let path = Graphics.path(Graphics.paths())
+    Graphics.start(path, start)
+    path
+}
+fn oval(r: Bounds) -> Path needs { Graphics } { Graphics.ellipse(Graphics.paths(), r) }
+fn rounded(r: Bounds, radius: f64) -> Path needs { Graphics } {
+    Graphics.rounded(Graphics.paths(), r, radius, radius)
+}
+fn rgb(hex: u32) -> Color needs { Graphics } {
+    Graphics.srgb(Graphics.colors(), (hex >> 16).to_f64() / 255.0,
+        ((hex >> 8) & 255).to_f64() / 255.0, (hex & 255).to_f64() / 255.0, 1.0)
+}
+fn fill(path: Path, color: Color) needs { Graphics } {
+    Graphics.ink(color)
+    Graphics.fill(path)
+}
+fn shade(path: Path, top: Color, bottom: Color, angle: f64) needs { Graphics } {
+    let g = Graphics.pair(Graphics.alloc(Graphics.gradients()), top, bottom)
+    defer Graphics.release(move g)
+    Graphics.shade(g, path, angle)
+}
+fn gradient(stops: [Color]) -> Gradient needs { Graphics } {
+    let colors = Graphics.stops(Graphics.arrays(), stops, stops.len())
+    Graphics.gradient(Graphics.alloc(Graphics.gradients()), colors)
+}
+fn shadow(offset: Point, blur: f64, color: Color) needs { Graphics } {
+    let s = Graphics.shadow(Graphics.shadows())
+    defer Graphics.release_shadow(move s)
+    Graphics.offset(s, offset)
+    Graphics.blur(s, blur)
+    Graphics.tint(s, color)
+    Graphics.apply(s)
+}
+
+fn stroke(path: Path, width: f64, color: Color) needs { Graphics } {
+    Graphics.width(path, width)
+    Graphics.pen(color)
+    Graphics.stroke(path)
+}
+fn frame_rect(r: Bounds, width: f64, color: u32) needs { Graphics } {
+    stroke(Graphics.box(Graphics.paths(), r), width, rgb(color))
+}
+fn centered_text(text: NativeString, mid: Point, attrs: Attributes) needs { Graphics } {
+    let size = Graphics.size(text, attrs)
+    let origin = pt(std.f64.round(mid.x - size.x / 2.0), std.f64.round(mid.y - size.y / 2.0))
+    Graphics.label(text, origin, attrs)
+}
+fn native_label(text: str) -> NativeString needs { Graphics } {
+    Graphics.string(text)
+}

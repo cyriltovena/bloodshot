@@ -77,11 +77,10 @@ fn place_label(image: Bounds, label: Label) -> Bounds {
     inside(image, r)
 }
 
-@repr(C) @derive(Copy)
-pub struct TextMetrics { size: f64, width: f64 }
+@derive(Copy)
+struct TextMetrics { size: f64, width: f64 }
 
-@export("bs_text_metrics")
-pub fn text_metrics(mark: Shape, image: Bounds, zoom: f64) -> TextMetrics {
+fn text_metrics(mark: Shape, image: Bounds, zoom: f64) -> TextMetrics {
     let size = mark.text_size * zoom
     let width = std.num.min(image.w, 23.0 * size)
     TextMetrics { size, width: std.num.max(1.0, width - size) }
@@ -99,13 +98,12 @@ fn card_text(card: Bounds, size: f64) -> Bounds {
     Bounds { x: card.x + size / 2.0, y: card.y + size / 4.0, w: card.w - size, h: card.h - size / 2.0 }
 }
 
-@repr(C) @derive(Copy)
-pub struct MeasuredText { width: f64, height: f64, editing: bool, empty: bool = false }
+@derive(Copy)
+struct MeasuredText { width: f64, height: f64, editing: bool, empty: bool = false }
 
 // AppKit supplies glyph extents at the requested width. The canvas, native
 // text editor and exported annotation use the same inset and font scale.
-@export("bs_label")
-pub fn card_layout(mark: Shape, image: Bounds, zoom: f64, measured: MeasuredText) -> Card {
+fn card_layout(mark: Shape, image: Bounds, zoom: f64, measured: MeasuredText) -> Card {
     let size = mark.text_size * zoom
     let pin = mark.tool == .Pin
     let bounds = place_label(image, Label {
@@ -161,8 +159,7 @@ pub fn finish_note(mut mark: Shape, edit: NoteChange) -> NoteEdit {
 
 fn mark_scale(width: f64) -> f64 { std.num.clamp(width / 1100.0, 1.0, 2.5) }
 
-@export("bs_measurement")
-pub fn measurement(image: Bounds, mark: Bounds, text_width: f64, vertical: bool) -> Bounds {
+fn measurement(image: Bounds, mark: Bounds, text_width: f64, vertical: bool) -> Bounds {
     let width = text_width + 16.0
     let scale = std.num.min(mark_scale(image.w), std.num.min(image.w / width, image.h / 26.0))
     let w = width * scale

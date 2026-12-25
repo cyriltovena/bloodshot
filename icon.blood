@@ -2,19 +2,18 @@ namespace bloodshot
 
 // The six blades touch adjacent sides of the pupil. The build tool renders
 // the same pose as the app at rest, in the icon's 1024-unit coordinate space.
-@repr(C) @derive(Copy)
-pub struct Blade {
+@derive(Copy)
+struct Blade {
     start: Point = Point {}, edge: Point = Point {}
     first_angle: f64 = 0.0, last_angle: f64 = 0.0, light: f64 = 0.0
 }
 
-@repr(C) @derive(Copy)
-pub struct Bead {
+@derive(Copy)
+struct Bead {
     tip: f64 = 0.0, center_y: f64 = 0.0, scale: f64 = 0.0
 }
 
-@repr(C)
-pub struct Eye {
+struct Eye {
     aperture: f64
     blades: [Blade; 6] = [Blade {}; 6]
     tear: Bead = Bead {}, falling: Bead = Bead {}
@@ -43,8 +42,7 @@ priv fn splash(mut eye: Eye, t: f64) {
     }
 }
 
-@export("bs_eye")
-pub fn eye_pose(phase: f64) -> Eye {
+priv fn eye_pose(phase: f64) -> Eye {
     let shutter = ease(phase, 0.04, 0.20) - ease(phase, 0.20, 0.43)
     let eye = Eye { aperture: 1.0 - 0.57 * shutter }
     for i in 0..6 {
@@ -69,6 +67,125 @@ pub fn eye_pose(phase: f64) -> Eye {
         } else if phase < 0.76 { splash(mut eye, (phase - 0.53) / 0.23) }
     }
     eye
+}
+
+priv fn disc(radius: f64) -> Path needs { Graphics } {
+    oval(rect(-radius, -radius, 2.0 * radius, 2.0 * radius))
+}
+
+// Stretch the neck but keep the bulb round.
+priv fn bead(state: Bead) needs { Graphics } {
+    let k = state.scale
+    if k <= 0.0 { return }
+    let tip = state.tip
+    let x = 196.0
+    let y = state.center_y
+    let r = 62.0 * k
+    let neck = tip + (y - tip) * 67.0 / 146.0
+    let path = path_at(pt(x, tip))
+    Graphics.curve(path, pt(x + r, y), pt(x + 10.0 * k, neck), pt(x + r, y - 53.0 * k))
+    Graphics.curve(path, pt(x - r, y), pt(x + r, y + 87.0 * k), pt(x - r, y + 87.0 * k))
+    Graphics.curve(path, pt(x, tip), pt(x - r, y - 52.0 * k), pt(x - 8.0 * k, neck))
+    Graphics.close(path)
+    let g = gradient([rgb(0x9e001e), rgb(0xff3141), rgb(0xc60023)])
+    defer Graphics.release(move g)
+    Graphics.shade(g, path, 90.0)
+    fill(oval(rect(x - 40.0 * k, y - 23.0 * k, 15.0 * k, 29.0 * k)), rgb(0xffb3a5))
+}
+
+priv fn draw_tear(eye: Eye) needs { Graphics } {
+    bead(eye.tear)
+    bead(eye.falling)
+    let a = eye.opacity
+    if a <= 0.0 { return }
+    shade(oval(eye.pool), Graphics.alpha(rgb(0xff3645), a), Graphics.alpha(rgb(0xb80024), a), 90.0)
+    fill(oval(eye.glint), Graphics.alpha(rgb(0xffb3a5), a))
+    for drop in eye.splash { fill(oval(drop), Graphics.alpha(rgb(0xff2e47), a)) }
+}
+
+priv fn draw_iris(eye: Eye, lid: Path) needs { Graphics } {
+    Graphics.save(Graphics.contexts())
+    defer Graphics.restore(Graphics.contexts())
+    shade(lid, rgb(0xffc7bd), rgb(0xfffaf4), 90.0)
+    Graphics.clip(lid)
+    for i in 0..2 {
+        let vein = path_at(pt(362.0, -53.0))
+        for p in [pt(297.0, -22.0), pt(279.0, 10.0), pt(224.0, 29.0), pt(269.0, -4.0),
+                  pt(271.0, -20.0), pt(222.0, -46.0), pt(283.0, -37.0), pt(310.0, -104.0)] {
+            Graphics.line(vein, p)
+        }
+        fill(vein, rgb(0xf35054))
+        let turn = Graphics.transform(Graphics.transforms())
+        Graphics.rotate(turn, 180.0)
+        Graphics.concat(turn)
+    }
+    shade(disc(210.0), rgb(0x6a071b), rgb(0x330420), 90.0)
+    Graphics.clip(disc(197.0))
+    shade(disc(198.0), rgb(0xfd3545), rgb(0xa80631), 90.0)
+    for i in 0..eye.blades.len() {
+        let part = eye.blades[i]
+        let blade = path_at(part.start)
+        Graphics.line(blade, part.edge)
+        Graphics.arc(blade, Point {}, 202.0, part.first_angle, part.last_angle)
+        Graphics.line(blade, eye.blades[(i + 1) % eye.blades.len()].start)
+        Graphics.close(blade)
+        shade(blade, rgb(0xff7960), rgb(0xc40028), part.light)
+    }
+    let pupil = Graphics.transform(Graphics.transforms())
+    Graphics.scale(pupil, eye.aperture, eye.aperture)
+    Graphics.concat(pupil)
+    fill(disc(88.0), rgb(0x1b020c))
+    fill(oval(rect(-80.0, -86.0, 55.0, 55.0)), Graphics.white(Graphics.colors()))
+}
+
+priv fn draw_eye(menu: bool, phase: f64) needs { Graphics } {
+    let lid = path_at(pt(-356.0, 0.0))
+    Graphics.curve(lid, pt(356.0, 0.0), pt(-145.0, -299.0), pt(145.0, -299.0))
+    Graphics.curve(lid, pt(-356.0, 0.0), pt(145.0, 299.0), pt(-145.0, 299.0))
+    Graphics.close(lid)
+    if menu {
+        fill(lid, Graphics.black(Graphics.colors()))
+        let ctx = Graphics.current(Graphics.contexts())
+        Graphics.composite(ctx, 0) // Clear the iris in the template image.
+        Graphics.fill(disc(159.0))
+        Graphics.composite(ctx, 2) // Source over.
+        Graphics.fill(disc(94.0))
+        return
+    }
+
+    let pose = eye_pose(phase)
+    let tile = rounded(rect(-412.0, -412.0, 824.0, 824.0), 187.0)
+    shade(tile, rgb(0xff696e), rgb(0x550015), 90.0)
+    Graphics.save(Graphics.contexts())
+    Graphics.clip(tile)
+    shade(rounded(rect(-408.0, -406.0, 816.0, 816.0), 184.0), rgb(0x9f0926), rgb(0x19020d), 90.0)
+    let lift = Graphics.transform(Graphics.transforms())
+    Graphics.translate(lift, 0.0, -42.0)
+    Graphics.concat(lift)
+    Graphics.save(Graphics.contexts())
+    shadow(pt(0.0, -12.0), 24.0, rgb(0x03020b))
+    fill(lid, rgb(0xffffff))
+    Graphics.restore(Graphics.contexts())
+    draw_iris(pose, lid)
+    Graphics.restore(Graphics.contexts())
+
+    Graphics.concat(lift)
+    draw_tear(pose)
+}
+
+@export("bs_icon")
+pub fn draw_icon(bounds: Bounds, menu: bool, phase: f64) {
+    provide { Graphics } {
+        Graphics.save(Graphics.contexts())
+        defer Graphics.restore(Graphics.contexts())
+        let mid = center(bounds)
+        let scale = std.num.min(bounds.w, bounds.h) / (if menu { 760.0 } else { 1024.0 })
+        let t = Graphics.transform(Graphics.transforms())
+        Graphics.translate(t, mid.x, mid.y)
+        Graphics.scale(t, scale, -scale)
+        Graphics.concat(t)
+        draw_eye(menu, phase)
+    }
 }
 
 test "the idle icon matches both ends of the shutter and tear cycle" {

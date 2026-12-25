@@ -4,7 +4,6 @@ namespace bloodshot
 pub struct Panel {
     image: Bounds = Bounds {}
     label: Point = Point {}
-    title: [u8; 12] = [0; 12]
     proposal: bool = true
 }
 
@@ -29,7 +28,6 @@ pub fn sheet(doc: Document, comparison: bool) -> Sheet {
             let top = i.to_f64() * (panel.image.h + 38.0)
             panel.image.y = top + 38.0
             panel.label = Point { x: 12.0, y: top + 9.0 }
-            c_text(mut panel.title, if panel.proposal { "Proposed" } else { "Original" })
         }
         plan.panels[i] = panel
     }
@@ -58,7 +56,7 @@ test "a comparison preserves scale and never adds headers to the clipboard" {
     doc.offset = Point { x: -18.0 }
     let copy = sheet(doc, false)
     assert copy.count == 1 && copy.height == 300 && copy.panels[0].proposal
-    assert copy.panels[0].image.y == 0.0 && copy.panels[0].title[0] == 0
+    assert copy.panels[0].image.y == 0.0
     let pair = sheet(doc, true)
     assert pair.count == 2 && pair.width == 1100 && pair.height == 676
     assert !pair.panels[0].proposal && pair.panels[1].proposal

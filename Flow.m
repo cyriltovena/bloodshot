@@ -8,8 +8,6 @@ typedef bloodshot_Liquid Liquid;
 _Static_assert(sizeof(Scene) == 272 && offsetof(Scene, drops) == 80 && offsetof(Scene, ripples) == 208,
                "FlowScene must match the Metal fragment buffer");
 
-static float clamp(float x, float low, float high) { return fminf(high, fmaxf(low, x)); }
-
 static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect image, float dt, float idle) {
     bloodshot_Pair viewport = {size.x, size.y}, cursor = {point.x, point.y};
     bloodshot_Bounds mask = bloodRect(image);
@@ -57,7 +55,7 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
     return self;
 }
 - (id<MTLCommandBuffer>)render:(Scene)scene into:(id<MTLTexture>)texture {
-    scene.pixel = (bloodshot_Pair){scene.viewport.z / texture.width, scene.viewport.w / texture.height};
+    bloodshot_Bounds clip = bs_scissor(&scene, texture.width, texture.height);
     BOOL editor = scene.image.z > 0;
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = texture;
@@ -68,21 +66,11 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
     id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
     [encoder setRenderPipelineState:pipeline];
     [encoder setFragmentBytes:&scene length:sizeof scene atIndex:0];
-    if (editor) {
-        // Clear the previous trail but shade only the three beads and their halos.
-        CGRect trail = CGRectNull;
-        for (int i = 0; i < 3; i++) {
-            CGPoint p = CGPointMake(scene.drops[i].x - scene.viewport.x, scene.drops[i].y - scene.viewport.y);
-            trail = CGRectUnion(trail, CGRectMake(p.x - 40, p.y - 40, 80, 80));
-        }
-        CGAffineTransform scale = CGAffineTransformMakeScale(1 / scene.pixel.x, 1 / scene.pixel.y);
-        CGRect pixels = CGRectIntegral(CGRectApplyAffineTransform(trail, scale));
-        pixels = CGRectIntersection(pixels, CGRectMake(0, 0, texture.width, texture.height));
-        if (!CGRectIsEmpty(pixels))
-            [encoder setScissorRect:(MTLScissorRect){pixels.origin.x, pixels.origin.y, pixels.size.width,
-                                                     pixels.size.height}];
+    if (clip.w > 0 && clip.h > 0) {
+        if (editor)
+            [encoder setScissorRect:(MTLScissorRect){clip.x, clip.y, clip.w, clip.h}];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
-    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [encoder endEncoding];
     return commands;
 }
@@ -90,11 +78,7 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
 
 @implementation BloodFlow {
     FlowRenderer *renderer;
-    Liquid liquid;
-    vector_float2 point;
-    NSRect protectedImage;
-    CFTimeInterval lastFrame, lastMove, previewStart;
-    BOOL lifted;
+    bloodshot_Trail trail;
 }
 + (instancetype)underControlsOf:(NSView *)view {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
@@ -116,7 +100,7 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
         FlowRenderer *ready = [FlowRenderer shared];
         dispatch_async(dispatch_get_main_queue(), ^{
             flow->renderer = ready;
-            if (ready && flow->lastMove)
+            if (ready && flow->trail.last_move)
                 [flow start];
         });
     });
@@ -151,89 +135,59 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
     [self stop];
 }
 - (void)setFrameSize:(NSSize)size {
-    if (lastMove && !NSEqualSizes(size, self.frame.size))
+    if (trail.last_move && !NSEqualSizes(size, self.frame.size))
         [self stop];
     [super setFrameSize:size];
 }
 - (void)stop {
     self.paused = YES;
     self.hidden = YES;
-    lastMove = lastFrame = previewStart = 0;
-    liquid = (Liquid){0};
+    trail = (bloodshot_Trail){0};
 }
 - (void)start {
     if (!renderer || !self.paused || !self.window || NSIsEmptyRect(self.bounds))
         return;
-    CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
-    CGFloat scale = MIN(self.window.backingScaleFactor, sqrt(2400000 / (w * h)));
-    self.drawableSize = CGSizeMake(ceil(w * scale), ceil(h * scale));
+    bloodshot_Bounds bounds = bloodRect(self.bounds);
+    bloodshot_Point size = bs_texture(&bounds, self.window.backingScaleFactor);
+    self.drawableSize = CGSizeMake(size.x, size.y);
     self.hidden = NO;
     self.paused = NO;
 }
 - (void)moveTo:(NSPoint)p avoiding:(NSRect)image {
-    if (NSPointInRect(p, image)) {
+    bloodshot_Point cursor = bloodPoint(p);
+    bloodshot_Bounds mask = bloodRect(image), frame = bloodRect(self.frame), view = bloodRect(self.superview.bounds);
+    NSRect tile = nativeRect(bs_cursor_tile(&cursor, &mask, &frame, &view));
+    if (NSIsEmptyRect(tile)) {
         [self lift];
         return;
     }
-    // The editor only paints three beads. Keep a small Retina surface around
-    // the cursor and move it before the trail can reach its edge.
-    if (!NSIsEmptyRect(image)) {
-        NSSize size = self.superview.bounds.size;
-        CGFloat w = MIN(256, size.width), h = MIN(256, size.height);
-        if (!NSEqualSizes(self.frame.size, NSMakeSize(w, h)) ||
-            !NSPointInRect(p, NSInsetRect(self.frame, 48, 48))) {
-            self.autoresizingMask = NSViewNotSizable;
-            self.frame = NSMakeRect(round(clamp(p.x - w / 2, 0, size.width - w)),
-                                    round(clamp(p.y - h / 2, 0, size.height - h)), w, h);
-        }
+    if (!NSEqualRects(tile, self.frame)) {
+        self.autoresizingMask = NSViewNotSizable;
+        self.frame = tile;
     }
-    CFTimeInterval now = CACurrentMediaTime();
-    if (lifted || now - lastMove > .15)
-        liquid.connected = NO;
-    lifted = NO;
-    point = (vector_float2){p.x, p.y};
-    protectedImage = image;
-    lastMove = now;
+    bs_track(&trail, &cursor, &mask, CACurrentMediaTime());
     [self start];
 }
 - (void)lift {
-    lifted = YES;
+    trail.lifted = YES;
 }
 - (void)preview {
     [self stop];
-    previewStart = lastMove = CACurrentMediaTime();
-    protectedImage = NSZeroRect;
+    trail.preview = trail.last_move = CACurrentMediaTime();
     [self start];
 }
 - (void)drawRect:(NSRect)rect {
     if (self.paused)
         return;
-    CFTimeInterval now = CACurrentMediaTime();
-    BOOL editor = !NSIsEmptyRect(protectedImage);
-    NSRect canvas = editor ? self.superview.bounds : self.bounds;
-    vector_float2 size = {NSWidth(canvas), NSHeight(canvas)};
-    if (previewStart) {
-        float t = clamp((now - previewStart) / self.durationScale, 0, 1);
-        point = (vector_float2){size.x * (.82f - .72f * t), size.y * .71f - 4 * sinf(t * M_PI * 2)};
-        lastMove = now;
-        if (t >= 1)
-            previewStart = 0;
-    }
-    float idle = (now - lastMove) / self.durationScale;
-    float dt = lastFrame ? clamp((now - lastFrame) / self.durationScale, .001, .04) : 1.f / 60;
-    lastFrame = now;
-    if (!advance(&liquid, size, point, protectedImage, dt, idle)) {
+    bloodshot_Bounds view = bloodRect(self.superview.bounds), frame = bloodRect(self.frame);
+    if (!bs_tick(&trail, &view, &frame, CACurrentMediaTime(), self.durationScale)) {
         [self stop];
         return;
-    }
-    if (editor) {
-        NSRect r = self.frame;
-        liquid.scene.viewport = (bloodshot_Quad){NSMinX(r), NSMinY(r), NSWidth(r), NSHeight(r)};
     }
     id<CAMetalDrawable> drawable = self.currentDrawable;
     if (!drawable)
         return;
-    id<MTLCommandBuffer> commands = [renderer render:liquid.scene into:drawable.texture];
+    id<MTLCommandBuffer> commands = [renderer render:trail.liquid.scene into:drawable.texture];
     [commands presentDrawable:drawable];
     [commands commit];
 }

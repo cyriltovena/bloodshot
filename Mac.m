@@ -19,24 +19,13 @@ static NSColor *rgb(int c) {
                                alpha:1];
 }
 static NSFont *font(CGFloat n) { return [NSFont systemFontOfSize:n weight:NSFontWeightMedium]; }
-static NSFont *mono(CGFloat n) { return [NSFont monospacedSystemFontOfSize:n weight:NSFontWeightMedium]; }
 static void label(NSString *s, CGFloat x, CGFloat y, NSFont *f, int c) {
     [s drawAtPoint:P(x, y)
         withAttributes:@{NSFontAttributeName : f, NSForegroundColorAttributeName : rgb(c)}];
 }
-static void centeredLabel(NSString *text, NSPoint center, NSFont *type, int color) {
-    NSSize size = [text sizeWithAttributes:@{NSFontAttributeName : type}];
-    label(text, round(center.x - size.width / 2), round(center.y - size.height / 2), type, color);
-}
 static void fill(NSRect r, CGFloat radius, int c) {
     [rgb(c) setFill];
     [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] fill];
-}
-static void stroke(NSRect r, CGFloat w, int c) {
-    [rgb(c) setStroke];
-    NSBezierPath *path = [NSBezierPath bezierPathWithRect:r];
-    path.lineWidth = w;
-    [path stroke];
 }
 static void drop(CGFloat x, CGFloat y, CGFloat size) {
     [NSGraphicsContext saveGraphicsState];
@@ -366,24 +355,6 @@ static NSString *toolLetter(NSEvent *event) {
 @implementation SceneButton
 @end
 
-static void line(NSPoint a, NSPoint b, CGFloat w, int color) {
-    NSBezierPath *path = [NSBezierPath bezierPath];
-    path.lineWidth = w;
-    path.lineCapStyle = NSLineCapStyleRound;
-    [path moveToPoint:a];
-    [path lineToPoint:b];
-    [rgb(color) setStroke];
-    [path stroke];
-}
-static void drawMeasurement(NSString *text, NSRect image, NSRect region, BOOL vertical) {
-    CGFloat width = [text sizeWithAttributes:@{NSFontAttributeName : mono(14)}].width;
-    bloodshot_Bounds bounds = bloodRect(image), mark = bloodRect(region);
-    NSRect badge = nativeRect(bs_measurement(&bounds, &mark, width, vertical));
-    CGFloat scale = NSHeight(badge) / 26;
-    fill(badge, 6 * scale, 0xff715d);
-    centeredLabel(text, P(NSMidX(badge), NSMidY(badge)), mono(14 * scale), 0x210606);
-}
-
 static NSString *const pinPlaceholder = @"Add a note…";
 
 @interface PinNoteView : NSTextView
@@ -412,7 +383,7 @@ static NSString *const pinPlaceholder = @"Add a note…";
 @property(copy) NSString *text;
 @property NSTextAlignment alignment;
 - (NSRect)card:(NSRect)image scale:(CGFloat)z;
-- (void)draw:(NSRect)bounds scale:(CGFloat)z units:(int)units;
+- (bloodshot_Annotation)annotation;
 @end
 @implementation Mark
 - (id)copyWithZone:(NSZone *)zone {
@@ -433,73 +404,20 @@ static NSString *const pinPlaceholder = @"Add a note…";
     return hypot(_shape.a.x - _shape.b.x, _shape.a.y - _shape.b.y);
 }
 - (NSString *)dimension:(int)units {
-    NSString *measure = [NSString stringWithFormat:@"%g", self.length / units];
-    if (_shape.target > 0)
-        measure = [measure stringByAppendingFormat:@" → %g", _shape.target / units];
-    return [measure stringByAppendingString:units == 1 ? @" px" : @" pt"];
+    uint8_t text[80] = {0};
+    bs_dimension(&_shape, units == 2, text, sizeof text);
+    return uiText(text);
 }
 - (bloodshot_Card)layout:(NSRect)image scale:(CGFloat)z editing:(BOOL)editing {
     bloodshot_Bounds bounds = bloodRect(image);
-    bloodshot_TextMetrics type = bs_text_metrics(&_shape, &bounds, z);
-    NSString *content = _text.length ? _text : (_shape.tool == Pin ? pinPlaceholder : @"Type here");
-    if ([content hasSuffix:@"\n"])
-        content = [content stringByAppendingString:@" "];
-    NSSize text =
-        [content boundingRectWithSize:NSMakeSize(type.width, CGFLOAT_MAX)
-                              options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-                           attributes:@{NSFontAttributeName : font(type.size)}]
-            .size;
-    bloodshot_MeasuredText measured = {.width = text.width, .height = text.height,
-                                      .editing = editing, .empty = !_text.length};
-    return bs_label(&_shape, &bounds, z, &measured);
+    return bs_card(&_shape, &bounds, z, (__bridge bloodshot_NativeString *)(_text ?: @""), editing);
 }
 - (NSRect)card:(NSRect)image scale:(CGFloat)z {
     return nativeRect([self layout:image scale:z editing:NO].bounds);
 }
-- (void)draw:(NSRect)image scale:(CGFloat)z units:(int)units {
-    NSRect note = _text.length ? [self card:image scale:z] : NSZeroRect;
-    [self draw:image scale:z units:units note:note editing:NO];
-}
-- (void)draw:(NSRect)image scale:(CGFloat)z units:(int)units note:(NSRect)note editing:(BOOL)editing {
-    bloodshot_Bounds bounds = bloodRect(image), card = bloodRect(note);
-    bloodshot_Drawing drawing = bs_paint(&_shape, &bounds, z, &card, editing);
-    for (size_t i = 0; i < drawing.count; i++) {
-        const bloodshot_Primitive *op = &drawing.items[i];
-        NSRect r = nativeRect(op->bounds);
-        switch (op->kind) {
-        case bloodshot_Ink_Line:
-            line(r.origin, nativePoint(op->to), op->size, op->color);
-            break;
-        case bloodshot_Ink_Fill:
-            fill(r, op->size, op->color);
-            break;
-        case bloodshot_Ink_Frame:
-            stroke(r, op->size, op->color);
-            break;
-        case bloodshot_Ink_Highlight:
-            [[rgb(op->color) colorWithAlphaComponent:op->size] setFill];
-            NSRectFillUsingOperation(r, NSCompositingOperationSourceOver);
-            break;
-        case bloodshot_Ink_Number:
-            centeredLabel(@(_shape.number).stringValue, P(NSMidX(r), NSMidY(r)), mono(op->size), op->color);
-            break;
-        case bloodshot_Ink_Measure:
-            drawMeasurement([self dimension:units], image, r, self.vertical);
-            break;
-        case bloodshot_Ink_Note: {
-            NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
-            paragraph.alignment = _alignment;
-            [_text drawWithRect:r
-                        options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-                     attributes:@{
-                         NSFontAttributeName : font(op->size),
-                         NSParagraphStyleAttributeName : paragraph,
-                         NSForegroundColorAttributeName : NSColor.whiteColor
-                     }];
-            break;
-        }
-        }
-    }
+- (bloodshot_Annotation)annotation {
+    return (bloodshot_Annotation){.shape = _shape, .alignment = _alignment,
+                                  .text = (__bridge bloodshot_NativeString *)(_text ?: @"")};
 }
 @end
 
@@ -514,8 +432,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 // Keep AppKit's button actions, keyboard focus and accessibility, but give
 // the symbol, name and current shortcut a common baseline across all modes.
 @interface CaptureChoice : SceneButton
-@property CGFloat radius;
-@property int accent;
+@property(nonatomic) Element style;
 @property(copy) NSString *shortcut;
 @end
 
@@ -548,46 +465,17 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     hovered = NO;
     self.needsDisplay = YES;
 }
-- (NSBezierPath *)outline {
-    return [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, .5, .5)
-                                           xRadius:_radius
-                                           yRadius:_radius];
+- (void)drawFace:(BOOL)mask {
+    bloodshot_ButtonFace face = {.bounds = bloodRect(self.bounds), .hovered = hovered,
+                                 .dimmed = self.highlighted || !self.enabled, .mask = mask};
+    bs_choice(&_style, &face, (__bridge bloodshot_Image *)self.image,
+              (__bridge bloodshot_NativeString *)self.title, (__bridge bloodshot_NativeString *)(_shortcut ?: @""));
 }
 - (void)drawFocusRingMask {
-    [self.outline fill];
+    [self drawFace:YES];
 }
 - (void)drawRect:(NSRect)rect {
-    BOOL primary = _accent != 0;
-    NSBezierPath *path = self.outline;
-    NSColor *white = NSColor.whiteColor;
-    NSColor *top = primary ? rgb(_accent) : [white colorWithAlphaComponent:.115];
-    NSColor *bottom = primary ? rgb(0xb70829) : [white colorWithAlphaComponent:.045];
-    [[[NSGradient alloc] initWithStartingColor:top endingColor:bottom] drawInBezierPath:path angle:90];
-    if (self.highlighted || !self.enabled) {
-        [[NSColor.blackColor colorWithAlphaComponent:.25] setFill];
-        [path fill];
-    } else if (hovered) {
-        [[white colorWithAlphaComponent:.10] setFill];
-        [path fill];
-    }
-    [[white colorWithAlphaComponent:hovered ? .48 : .19] setStroke];
-    [path stroke];
-    CGFloat x = NSMidX(self.bounds);
-    NSSize size = self.image.size;
-    [self.image drawInRect:R(round(x - size.width / 2), round(26 - size.height / 2), size.width, size.height)
-                  fromRect:NSZeroRect
-                 operation:NSCompositingOperationSourceOver
-                  fraction:1
-            respectFlipped:YES
-                     hints:nil];
-    centeredLabel(self.title, P(x, 54), [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold], 0xfff7f5);
-    if (_shortcut.length) {
-        CGFloat width = ceil([_shortcut sizeWithAttributes:@{NSFontAttributeName : font(12)}].width) + 16;
-        [[NSColor.blackColor colorWithAlphaComponent:.18] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:R(round(x - width / 2), 70, width, 20) xRadius:6
-                                         yRadius:6] fill];
-        centeredLabel(_shortcut, P(x, 80), font(12), 0xffdddf);
-    }
+    [self drawFace:NO];
 }
 @end
 
@@ -685,7 +573,7 @@ typedef struct {
     Element elements[MaxElements];
     NSUInteger elementCount;
     BOOL offerLogin;
-    NSRect canvas, backdrop;
+    NSRect canvas;
     NSTextField *hint, *dimensions;
     NSSegmentedControl *textAlignment;
     NSMutableArray<SceneButton *> *tools;
@@ -849,8 +737,7 @@ typedef struct {
         CaptureChoice *choice = (CaptureChoice *)b;
         launchButtons[i] = choice;
         choice.tag = i;
-        choice.accent = e->background;
-        choice.radius = e->radius;
+        choice.style = *e;
         choice.accessibilityLabel = shortcutName(i);
         NSImageSymbolConfiguration *size =
             [NSImageSymbolConfiguration configurationWithPointSize:22 weight:NSFontWeightMedium];
@@ -1008,11 +895,7 @@ typedef struct {
             canvas = rect;
             continue;
         }
-        if (e->action.part == bloodshot_Part_Backdrop) {
-            backdrop = rect;
-            continue;
-        }
-        if (e->action.part == bloodshot_Part_Rule)
+        if (e->action.part == bloodshot_Part_Backdrop || e->action.part == bloodshot_Part_Rule)
             continue;
         NSNumber *key = @(e->id);
         NSView *view = peers[key];
@@ -1221,100 +1104,39 @@ typedef struct {
     bs_offset(&doc, text, sizeof text);
     return uiText(text);
 }
-- (void)drawCapture:(NSRect)r moved:(BOOL)moved handles:(BOOL)handles {
-    [photo drawInRect:r
-              fromRect:NSZeroRect
-             operation:NSCompositingOperationSourceOver
-              fraction:1
-        respectFlipped:YES
-                 hints:nil];
-
-    bloodshot_Bounds image = bloodRect(r);
-    bloodshot_Canvas mode = {.proposal = moved, .interactive = handles, .tool = tool};
-    bloodshot_MoveOverlay overlay = bs_overlay(&doc, &image, &mode);
-    if (!overlay.visible) {
-        [self drawMarks:r interactive:handles];
-        return;
+// The mark objects own the strings. This buffer is read synchronously,
+// before any draw can return to the event loop or change the document.
+- (NSData *)annotations:(BOOL)interactive {
+    NSMutableData *data = [NSMutableData dataWithCapacity:(marks.count + 2) * sizeof(bloodshot_Annotation)];
+    for (Mark *mark in marks) {
+        if (interactive && mark == original)
+            continue;
+        bloodshot_Annotation item = mark.annotation;
+        [data appendBytes:&item length:sizeof item];
     }
-    NSRect src = nativeRect(overlay.source), dst = nativeRect(overlay.target);
-    CGFloat scale = overlay.scale;
-    if (overlay.translated) {
-        // Keep the old site hatched. Never invent the pixels under a moved control.
-        [NSGraphicsContext saveGraphicsState];
-        NSRectClip(src);
-        fill(src, 0, 0x382023);
-        [rgb(0x66323a) setStroke];
-        for (CGFloat x = NSMinX(src) - src.size.height; x < NSMaxX(src); x += 9)
-            [NSBezierPath strokeLineFromPoint:P(x, NSMaxY(src)) toPoint:P(x + src.size.height, NSMinY(src))];
-        [NSGraphicsContext restoreGraphicsState];
-        NSBezierPath *outline = [NSBezierPath bezierPathWithRect:src];
-        [outline setLineDash:(CGFloat[]){4 * scale, 4 * scale} count:2 phase:0];
-        outline.lineWidth = 1.5 * scale;
-        [rgb(0xffb3a5) setStroke];
-        [outline stroke];
-        [NSGraphicsContext saveGraphicsState];
-        NSRectClip(dst);
-        [photo drawInRect:nativeRect(overlay.photo)
-                  fromRect:NSZeroRect
-                 operation:NSCompositingOperationCopy
-                  fraction:1
-            respectFlipped:YES
-                     hints:nil];
-        [NSGraphicsContext restoreGraphicsState];
+    if (interactive && draft && draft.shape.tool == Pin) {
+        bloodshot_Annotation item = draft.annotation;
+        item.editing = YES;
+        item.card = bloodRect(card.frame);
+        [data appendBytes:&item length:sizeof item];
     }
-    stroke(dst, 2 * scale, 0xff6d55);
-    if (overlay.translated)
-        drawMeasurement(self.offsetLabel, r, dst, NO);
-    [self drawMarks:r interactive:handles];
-    if (!overlay.handles)
-        return;
-    for (int i = 0; i < 4; i++)
-        fill(nativeRect(overlay.corners[i]), 0, 0xffc7ad);
-    if (overlay.hint)
-        drawMeasurement(@"Drag to move", r, dst, NO);
+    if (interactive && pending && pending.shape.tool != Text) {
+        bloodshot_Annotation item = pending.annotation;
+        [data appendBytes:&item length:sizeof item];
+    }
+    return data;
 }
 - (void)drawRect:(NSRect)dirty {
-    fill(self.bounds, 0, 0x210910);
-    NSRect field = photo ? backdrop : self.bounds;
-    [[[NSGradient alloc] initWithColors:@[ rgb(0xa70c28), rgb(0x530619), rgb(0x1c050f) ]]
-                    drawInRect:field
-        relativeCenterPosition:P(-.45, -.65)];
-    [[NSColor.whiteColor colorWithAlphaComponent:.10] setFill];
-    NSBezierPath *grid = [NSBezierPath bezierPath];
-    for (CGFloat x = NSMinX(field) + 14; x < NSMaxX(field); x += 20)
-        for (CGFloat y = 50; y < NSMaxY(field) - (photo ? 0 : 40); y += 20)
-            [grid appendBezierPathWithRect:R(x, y, 1, 1)];
-    [grid fill];
+    bloodshot_Bounds bounds = bloodRect(self.bounds);
+    bs_backdrop(&bounds, elements, elementCount);
     if (!photo)
         return;
-    for (NSUInteger i = 0; i < elementCount; i++) {
-        const Element *e = &elements[i];
-        NSRect rect = nativeRect(e->bounds);
-        if (e->action.part == bloodshot_Part_Rule) {
-            [rgb(e->background) setFill];
-            NSRectFill(rect);
-        } else if (e->action.part == bloodshot_Part_SelectTool) {
-            if (e->selected) {
-                NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, -7, 0)
-                                                                     xRadius:e->radius
-                                                                     yRadius:e->radius];
-                [[[NSGradient alloc] initWithStartingColor:rgb(e->background)
-                                               endingColor:rgb(0xb00022)] drawInBezierPath:pill angle:90];
-            }
-            centeredLabel(toolKey(e->action.tool).uppercaseString, P(NSMaxX(rect) - 8, NSMidY(rect)),
-                          mono(10), e->selected ? 0xffe6e9 : 0xb38892);
-        }
-    }
-    NSRect r = self.imageRect;
-    [NSGraphicsContext saveGraphicsState];
-    NSShadow *shadow = [NSShadow new];
-    shadow.shadowColor = [NSColor.blackColor colorWithAlphaComponent:.45];
-    shadow.shadowBlurRadius = 14;
-    shadow.shadowOffset = NSMakeSize(0, -4);
-    [shadow set];
-    stroke(NSInsetRect(r, -.5, -.5), 1, 0x783543);
-    [NSGraphicsContext restoreGraphicsState];
-    [self drawCapture:r moved:!self.showsOriginal handles:YES];
+    NSData *items = [self annotations:YES];
+    bloodshot_Bounds image = bloodRect(self.imageRect);
+    bloodshot_Canvas mode = {.proposal = !self.showsOriginal, .interactive = YES, .tool = tool, .points = unit == 2};
+    BOOL complete = bs_canvas(&doc, (__bridge bloodshot_Image *)photo, &image, &mode,
+                              items.bytes, items.length / sizeof(bloodshot_Annotation));
+    NSCAssert(complete, @"Blood canvas: %s", blood_last_trap_msg());
 }
 - (bloodshot_Point)pixelAt:(NSPoint)location {
     NSPoint p = [self convertPoint:location fromView:nil];
@@ -1407,18 +1229,6 @@ typedef struct {
     [self.window makeFirstResponder:self];
     [self.window.undoManager undo];
     [self updateScene];
-}
-- (void)drawMarks:(NSRect)r interactive:(BOOL)interactive {
-    [NSGraphicsContext saveGraphicsState];
-    NSRectClip(r);
-    for (Mark *m in marks)
-        if (!interactive || m != original)
-            [m draw:r scale:r.size.width / doc.width units:unit];
-    if (interactive && draft && draft.shape.tool == Pin)
-        [draft draw:r scale:r.size.width / doc.width units:unit note:card.frame editing:YES];
-    if (interactive && pending && pending.shape.tool != Text)
-        [pending draw:r scale:r.size.width / doc.width units:unit];
-    [NSGraphicsContext restoreGraphicsState];
 }
 - (PixelLines *)pixelData {
     if (!pixels)
@@ -1680,24 +1490,15 @@ typedef struct {
     [self updateScene];
     self.needsDisplay = YES;
 }
-- (NSImage *)renderRegion:(NSRect)area mask:(NSRect)mask flatten:(BOOL)flatten {
-    NSBitmapImageRep *rep = bitmap(area.size.width, area.size.height, ^{
-        NSRect dest = R(-area.origin.x, -area.origin.y, self->doc.width, self->doc.height);
-        [self->photo drawInRect:dest
-                       fromRect:NSZeroRect
-                      operation:NSCompositingOperationCopy
-                       fraction:1
-                 respectFlipped:YES
-                          hints:nil];
-        if (flatten) {
-            for (Mark *m in self->marks)
-                if (m.shape.tool != Pin && m.shape.tool != Spacing)
-                    [m draw:dest scale:1 units:self->unit];
-        }
-        if (!NSIsEmptyRect(mask))
-            fill(mask, 0, 0x000000);
+- (NSImage *)renderRegion:(bloodshot_Commit)change {
+    NSData *items = change.edit == bloodshot_Edit_Crop ? [self annotations:NO] : nil;
+    NSSize size = NSMakeSize(change.area.w, change.area.h);
+    __block BOOL complete = NO;
+    NSBitmapImageRep *rep = bitmap(size.width, size.height, ^{
+        complete = bs_render_region(&self->doc, (__bridge bloodshot_Image *)self->photo, &change,
+                                    items.bytes, items.length / sizeof(bloodshot_Annotation));
     });
-    return rep ? [[NSImage alloc] initWithCGImage:rep.CGImage size:area.size] : nil;
+    return complete ? [[NSImage alloc] initWithCGImage:rep.CGImage size:size] : nil;
 }
 - (NSString *)recognizedText:(CGImageRef)ref {
     VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
@@ -1762,9 +1563,7 @@ typedef struct {
     }
     if (change.edit == bloodshot_Edit_Recognize || change.edit == bloodshot_Edit_Cover ||
         change.edit == bloodshot_Edit_Crop) {
-        NSImage *img = [self renderRegion:nativeRect(change.area)
-                                     mask:nativeRect(change.mask)
-                                  flatten:change.edit == bloodshot_Edit_Crop];
+        NSImage *img = [self renderRegion:change];
         if (!img) {
             [self message:@"Cannot render this area."];
             return;
@@ -1991,16 +1790,13 @@ typedef struct {
     bloodshot_Sheet plan = bs_sheet(&doc, comparison);
     if (!plan.count)
         return nil;
-    return bitmap((int)plan.width, (int)plan.height, ^{
-        if (plan.count > 1)
-            fill(R(0, 0, plan.width, plan.height), 0, 0x202024);
-        for (size_t i = 0; i < plan.count; ++i) {
-            const bloodshot_Panel *panel = &plan.panels[i];
-            if (panel->title[0])
-                label(uiText(panel->title), panel->label.x, panel->label.y, font(15), 0xffffff);
-            [self drawCapture:nativeRect(panel->image) moved:panel->proposal handles:NO];
-        }
+    NSData *items = [self annotations:NO];
+    __block BOOL complete = NO;
+    NSBitmapImageRep *rep = bitmap((int)plan.width, (int)plan.height, ^{
+        complete = bs_render_sheet(&self->doc, (__bridge bloodshot_Image *)self->photo, &plan,
+                                   self->unit == 2, items.bytes, items.length / sizeof(bloodshot_Annotation));
     });
+    return complete ? rep : nil;
 }
 - (NSBitmapImageRep *)sheet {
     return [self renderSheet:YES];
@@ -2335,7 +2131,8 @@ typedef struct {
     [self choose:tools[Move]];
     [self dragFrom:P(124, 22) to:P(360, 108)];
     NSCAssert(NSEqualRects(self.source, R(124, 22, 236, 86)), @"move selection missed the source");
-    NSImage *crop = [self renderRegion:R(500, 0, 600, 130) mask:NSZeroRect flatten:NO];
+    bloodshot_Commit read = {.edit = bloodshot_Edit_Recognize, .area = {500, 0, 600, 130}};
+    NSImage *crop = [self renderRegion:read];
     NSString *recognized = [self recognizedText:[crop CGImageForProposedRect:NULL context:nil hints:nil]];
     if (![recognized localizedCaseInsensitiveContainsString:@"Library"]) {
         NSLog(@"OCR failed: %@", recognized);
@@ -2476,6 +2273,8 @@ typedef struct {
     NSCAssert(marks.lastObject.shape.number == 2 && !marks.lastObject.text && self.hasUnsavedChanges,
               @"clearing the note must leave the number");
     [self smokePinStyle];
+    bloodshot_Commit invalidCover = {.edit = bloodshot_Edit_Cover, .area = {0, 0, 100, 100}};
+    NSCAssert(![self renderRegion:invalidCover], @"a failed cover must discard the unredacted bitmap");
     [self choose:tools[Redact]];
     [self dragFrom:P(20, 150) to:P(320, 270)];
     NSCAssert(self.hasUnsavedChanges, @"the first edit after copy must be protected");
@@ -2496,6 +2295,13 @@ typedef struct {
     [self loadImage:[[NSImage alloc] initWithContentsOfFile:@"build/spacing.png"]];
     NSCAssert(doc.width == 1100 && marks.count == 0 && NSIsEmptyRect(self.source), @"import failed");
     NSCAssert(!self.window.undoManager.canUndo, @"undo crossed captures");
+    [self choose:tools[Highlight]];
+    NSColor *beforeHighlight = [self.annotated colorAtX:300 y:100];
+    [self dragFrom:P(250, 50) to:P(350, 125)];
+    NSColor *afterHighlight = [self.annotated colorAtX:300 y:100];
+    NSCAssert(afterHighlight.redComponent > beforeHighlight.redComponent &&
+                  afterHighlight.redComponent < .95, @"highlight did not blend over the source");
+    [self undoEdit];
     [self choose:tools[Arrow]];
     [self dragFrom:P(454, 65) to:P(357, 65)];
     [self choose:tools[Frame]];

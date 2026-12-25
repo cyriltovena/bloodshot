@@ -78,13 +78,17 @@ pub fn arrow(doc: Document, tool: Tool, axis: Axis, key: ArrowKey) -> ArrowEdit 
 
 @export("bs_offset")
 pub fn offset_text(doc: Document, mut out: [u8]) {
+    c_text(mut out, offset_label(doc))
+}
+
+fn offset_label(doc: Document) -> str {
     let x = doc.offset.x.to_i64()
     let y = doc.offset.y.to_i64()
     let text = ""
     if x != 0 { text.push(if x < 0 { "${-x} px ←" } else { "$x px →" }) }
     if x != 0 && y != 0 { text.push("  ") }
     if y != 0 { text.push(if y < 0 { "${-y} px ↑" } else { "$y px ↓" }) }
-    c_text(mut out, text)
+    text
 }
 
 test "select backwards across image edges and reset displacement" {
