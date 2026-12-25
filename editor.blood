@@ -57,10 +57,12 @@ pub struct ArrowKey { direction: Direction, shift: bool = false, repeated: bool 
 // Return the proposed offset so AppKit can checkpoint the original document
 // before applying it. Held arrow keys repeat nudges but never toggle a lock.
 @export("bs_arrow")
-pub fn arrow(doc: Document, tool: Tool, axis: Axis, key: ArrowKey) -> ArrowEdit {
+pub fn arrow(s: Session, key: ArrowKey) -> ArrowEdit {
+    let doc = s.doc
+    let tool = s.tool
     if tool == .Spacing {
         if key.repeated { return ArrowEdit { command: .Consume } }
-        return ArrowEdit { command: .SetAxis, axis: axis_key(axis, key.direction) }
+        return ArrowEdit { command: .SetAxis, axis: axis_key(s.axis, key.direction) }
     }
     if tool != .Move || doc.source.w <= 0.0 || doc.source.h <= 0.0 { return ArrowEdit {} }
     let next = doc
@@ -113,11 +115,15 @@ test "translate stays inside capture, lock follows dominant direction" {
 
 test "held arrow keys repeat nudges but never alternate a ruler lock" {
     let doc = Document { width: 200, height: 100, source: Bounds { x: 10.0, y: 7.0, w: 60.0, h: 40.0 } }
-    let r = arrow(doc, .Move, .Auto, ArrowKey { direction: .Right, shift: true, repeated: true })
+    let s = Session { doc }
+    let r = arrow(s, ArrowKey { direction: .Right, shift: true, repeated: true })
     assert r.command == .Nudge && r.offset.x == 10.0 && doc.offset.x == 0.0
-    assert arrow(doc, .Move, .Auto, ArrowKey { direction: .Up, shift: true }).offset.y == -7.0
-    assert arrow(doc, .Pin, .Auto, ArrowKey { direction: .Right }).command == .Pass
-    assert arrow(doc, .Spacing, .Horizontal, ArrowKey { direction: .Left, repeated: true }).command == .Consume
-    assert arrow(doc, .Spacing, .Horizontal, ArrowKey { direction: .Left }).axis == .Auto
-    assert arrow(doc, .Spacing, .Horizontal, ArrowKey { direction: .Down }).axis == .Vertical
+    assert arrow(s, ArrowKey { direction: .Up, shift: true }).offset.y == -7.0
+    s.tool = .Pin
+    assert arrow(s, ArrowKey { direction: .Right }).command == .Pass
+    s.tool = .Spacing
+    s.axis = .Horizontal
+    assert arrow(s, ArrowKey { direction: .Left, repeated: true }).command == .Consume
+    assert arrow(s, ArrowKey { direction: .Left }).axis == .Auto
+    assert arrow(s, ArrowKey { direction: .Down }).axis == .Vertical
 }

@@ -1,0 +1,47 @@
+namespace bloodshot
+
+// AppKit runs the modal loop after these functions return. No live reference
+// to the document crosses that loop.
+@repr(transparent) @derive(Copy) pub struct Alert { priv raw: u64 }
+
+extern service Alerts {
+    @objc("setMessageText:") fn title(alert: Alert, value: NativeString)
+    @objc("setInformativeText:") fn detail(alert: Alert, value: NativeString)
+    @objc("addButtonWithTitle:") fn button(alert: Alert, title: NativeString) -> NativeView
+    @objc("setAccessoryView:") fn accessory(alert: Alert, field: NativeView)
+    @objc("window") fn window(alert: Alert) -> NativeWindow
+    @objc("setInitialFirstResponder:") fn focus(window: NativeWindow, field: NativeView)
+}
+
+@export("bs_discard_alert")
+pub fn discard_alert(alert: Alert, quit: bool) {
+    provide { Alerts, Graphics } {
+        Alerts.title(alert, native_label(if quit { "Quit and discard the current edits?" } else { "Replace the current edits?" }))
+        if !quit {
+            Alerts.detail(alert, native_label("Copy or save the current image first if you want to keep your edits."))
+        }
+        let _ = Alerts.button(alert, native_label("Keep Editing"))
+        let _ = Alerts.button(alert, native_label(if quit { "Discard and Quit" } else { "Replace" }))
+    }
+}
+
+@export("bs_gap_alert")
+pub fn gap_alert(alert: Alert, mark: Shape, points: bool) -> NativeView {
+    provide { Alerts, Controls, Graphics, EditorViews, Numbers } {
+        let measured = mark.clone()
+        measured.target = 0.0
+        let label = dimension(measured, points)
+        Alerts.title(alert, native_label("Set the target gap"))
+        Alerts.detail(alert, native_label("Measured $label. Leave blank for measurement only."))
+        let value = if mark.target > 0.0 {
+            Numbers.string(Numbers.decimal(Numbers.numbers(), mark.target / gap_unit(points)))
+        } else { native_label("") }
+        let field = EditorViews.input(Controls.fields(), value)
+        Controls.place(field, rect(0.0, 0.0, 210.0, 26.0))
+        Alerts.accessory(alert, field)
+        Alerts.focus(Alerts.window(alert), field)
+        let _ = Alerts.button(alert, native_label("Apply"))
+        let _ = Alerts.button(alert, native_label("Cancel"))
+        field
+    }
+}

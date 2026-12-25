@@ -305,8 +305,8 @@ static NSString *toolLetter(NSEvent *event) {
 - (CGFloat)length {
     return hypot(_shape.a.x - _shape.b.x, _shape.a.y - _shape.b.y);
 }
-- (NSString *)dimension:(int)units {
-    return (__bridge NSString *)bs_dimension(&_shape, units == 2);
+- (NSString *)dimension:(BOOL)points {
+    return (__bridge NSString *)bs_dimension(&_shape, points);
 }
 - (bloodshot_Card)layout:(NSRect)image scale:(CGFloat)z editing:(BOOL)editing {
     bloodshot_Bounds bounds = bloodRect(image);
@@ -400,6 +400,7 @@ typedef struct {
 
 @interface PixelLines : NSObject
 - (instancetype)initWithPhoto:(NSImage *)photo;
+- (void)scan:(bloodshot_Probe *)probe;
 - (NSBitmapImageRep *)rowAt:(NSInteger)y;
 - (PixelColumn)columnAt:(NSInteger)x row:(NSInteger)y reach:(NSInteger)reach;
 @end
@@ -431,6 +432,13 @@ typedef struct {
 }
 - (void)dealloc {
     CGImageRelease(image);
+}
+- (void)scan:(bloodshot_Probe *)probe {
+    bloodshot_ScanSource source = {.image = (bloodshot_Raster *)image,
+                                   .horizontal = (bloodshot_Quartz *)horizontal.CGContext,
+                                   .vertical = (bloodshot_Quartz *)vertical.CGContext,
+                                   .stride = column.bytesPerRow};
+    bs_scan(&cache, &source, probe, row.bitmapData, row.bytesPerPlane, column.bitmapData, column.bytesPerPlane);
 }
 - (NSBitmapImageRep *)rowAt:(NSInteger)y {
     return bs_row(&cache, (bloodshot_Quartz *)horizontal.CGContext, (bloodshot_Raster *)image, y) ? row : nil;
@@ -476,8 +484,6 @@ typedef struct {
     NSTextField *target;
     GapFieldEditor *gapEditor;
     Mark *pending;
-    NSPoint hover;
-    BOOL hasHover;
     NSTrackingArea *tracker;
     PixelLines *pixels;
     NSPanel *previewPanel;
@@ -738,7 +744,7 @@ typedef struct {
 }
 - (void)suspend {
     [self stopAnimations];
-    hasHover = NO;
+    session.hovering = NO;
     [flow removeFromSuperview];
     flow = nil;
     [previewPanel close];
@@ -789,10 +795,9 @@ typedef struct {
     if (self.hasUnsavedChanges) {
         [self show];
         NSAlert *alert = [NSAlert new];
-        alert.messageText = @"Replace the current edits?";
-        alert.informativeText = @"Copy or save the current image first if you want to keep your edits.";
-        [alert addButtonWithTitle:@"Keep Editing"];
-        [alert addButtonWithTitle:@"Replace"];
+        bs_discard_alert((__bridge bloodshot_Alert *)alert, false);
+        if (blood_last_trap_code())
+            return;
         if (alert.runModal != NSAlertSecondButtonReturn)
             return;
     }
@@ -800,7 +805,6 @@ typedef struct {
     arrival = nil;
     [flow stop];
     bs_load(&session, CGImageGetWidth(ref), CGImageGetHeight(ref));
-    hasHover = NO;
     photo = [[NSImage alloc] initWithCGImage:ref size:NSMakeSize(session.doc.width, session.doc.height)];
     [previewPanel close];
     [self.window.undoManager removeAllActions];
@@ -880,9 +884,7 @@ typedef struct {
     return bs_pixel(&session.doc, &image, p.x, p.y);
 }
 - (bloodshot_Point)rulerPixel {
-    // Flip the ruler where the last pointer event placed it, even if a newer
-    // mouse event is still in the queue.
-    return [self pixelAt:hasHover ? hover : self.window.mouseLocationOutsideOfEventStream];
+    return [self pixelAt:session.hovering ? nativePoint(session.pointer) : self.window.mouseLocationOutsideOfEventStream];
 }
 - (void)choose:(id)sender {
     // AppKit can deliver a bare tool key through the Tools menu before keyDown:.
@@ -916,14 +918,11 @@ typedef struct {
 }
 - (void)mouseExited:(NSEvent *)e {
     [flow lift];
-    hasHover = NO;
+    session.hovering = NO;
     if (session.gesture.kind == bloodshot_Drag_Idle) {
         pending = nil;
         self.needsDisplay = YES;
     }
-}
-- (int)unit {
-    return session.points ? 2 : 1;
 }
 - (void)unitsDidChange {
     for (Mark *m in marks)
@@ -964,18 +963,9 @@ typedef struct {
 }
 - (void)probe:(bloodshot_Point)p flip:(BOOL)flip {
     self.needsDisplay = YES;
-    bloodshot_Probe result = bs_probe(&session.doc, &session.gesture, &p, session.axis, flip, target.doubleValue * self.unit);
-    if (result.row || result.column) {
-        PixelLines *lines = self.pixelData;
-        if (result.row) {
-            NSBitmapImageRep *row = [lines rowAt:result.mark.a.y];
-            bs_scan_row(&result, &session.doc, row.bitmapData, row.bytesPerRow);
-        }
-        if (result.column && lines) {
-            PixelColumn column = [lines columnAt:result.mark.a.x row:result.mark.a.y reach:result.reach];
-            bs_scan_column(&result, &session.doc, column.bytes, column.length, column.stride);
-        }
-    }
+    bloodshot_Probe result = bs_probe(&session, &p, flip, target.doubleValue);
+    if (result.row || result.column)
+        [self.pixelData scan:&result];
     session.axis = result.axis;
     if (!result.visible) {
         pending = nil;
@@ -985,10 +975,13 @@ typedef struct {
         pending = [Mark new];
     pending.shape = result.mark;
 }
+- (bloodshot_Hover)trackPointer:(NSEvent *)e {
+    bloodshot_Point location = bloodPoint(e.locationInWindow);
+    return bs_hover(&session, &location, writer != nil, flowEnabled);
+}
 - (void)mouseMoved:(NSEvent *)e {
-    hover = e.locationInWindow;
-    hasHover = YES;
-    if (flowEnabled && !writer && !session.capturing && session.gesture.kind == bloodshot_Drag_Idle) {
+    bloodshot_Hover hover = [self trackPointer:e];
+    if (hover.animate) {
         NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
         NSRect image = self.imageRect;
         if (!flow && !NSPointInRect(p, image)) {
@@ -998,9 +991,8 @@ typedef struct {
         }
         [flow moveTo:p avoiding:image];
     }
-    if (!photo || writer || session.tool != Spacing || session.gesture.kind != bloodshot_Drag_Idle)
-        return;
-    [self probe:self.rulerPixel flip:NO];
+    if (hover.measure)
+        [self probe:self.rulerPixel flip:NO];
 }
 - (void)layoutCard {
     if (!writer)
@@ -1095,8 +1087,7 @@ typedef struct {
 }
 - (void)mouseDown:(NSEvent *)e {
     [flow stop];
-    hover = e.locationInWindow;
-    hasHover = YES;
+    [self trackPointer:e];
     [self finishCard:YES];
     [self.window makeFirstResponder:self];
     pending = original = nil;
@@ -1117,24 +1108,17 @@ typedef struct {
     case bloodshot_Drag_Target: {
         Mark *last = marks.lastObject;
         NSAlert *ask = [NSAlert new];
-        ask.messageText = @"Set the target gap";
-        ask.informativeText = [NSString stringWithFormat:@"Measured %g %@. Leave blank for measurement only.",
-                                                         last.length / self.unit, self.unit == 1 ? @"px" : @"pt"];
-        NSTextField *f =
-            [NSTextField textFieldWithString:last.shape.target > 0 ? @(last.shape.target / self.unit).stringValue : @""];
-        f.frame = R(0, 0, 210, 26);
-        ask.accessoryView = f;
-        ask.window.initialFirstResponder = f;
-        [ask addButtonWithTitle:@"Apply"];
-        [ask addButtonWithTitle:@"Cancel"];
+        bloodshot_Shape adjusted = last.shape;
+        NSTextField *f = (__bridge NSTextField *)bs_gap_alert((__bridge bloodshot_Alert *)ask, &adjusted, session.points);
+        if (!f)
+            return;
         if (ask.runModal == NSAlertFirstButtonReturn) {
             [self checkpoint];
             Mark *replacement = last.copy;
-            bloodshot_Shape adjusted = last.shape;
-            adjusted.target = f.doubleValue * self.unit;
+            adjusted.target = bs_target(f.doubleValue, session.points);
             replacement.shape = adjusted;
             marks[marks.count - 1] = replacement;
-            [self message:[@"Pinned  " stringByAppendingString:[replacement dimension:self.unit]]];
+            [self message:[@"Pinned  " stringByAppendingString:[replacement dimension:session.points]]];
         }
         return;
     }
@@ -1173,16 +1157,14 @@ typedef struct {
 - (void)mouseDragged:(NSEvent *)e {
     if (session.gesture.kind == bloodshot_Drag_Idle)
         return;
-    hover = e.locationInWindow;
-    hasHover = YES;
-    bloodshot_Point p = [self pixelAt:hover];
+    [self trackPointer:e];
+    bloodshot_Point p = [self pixelAt:e.locationInWindow];
     if (session.gesture.kind == bloodshot_Drag_Ruler) {
         [self probe:p flip:NO];
         return;
     }
     bloodshot_Shape shape = pending ? pending.shape : (bloodshot_Shape){0};
-    bs_drag(&session.doc, &session.gesture, &p, e.modifierFlags & NSEventModifierFlagShift,
-            NSWidth(self.imageRect) / session.doc.width, &shape);
+    bs_drag(&session, &p, e.modifierFlags & NSEventModifierFlagShift, NSWidth(self.imageRect), &shape);
     pending.shape = shape;
     [self updateScene];
     self.needsDisplay = YES;
@@ -1269,16 +1251,14 @@ typedef struct {
             [self recognize:img];
             return;
         }
-        session.recognition++;
         [previewPanel close];
         [self checkpoint];
+        bs_replace_pixels(&session, &change);
         photo = img;
         pixels = nil;
         if (change.edit == bloodshot_Edit_Crop) {
-            session.doc.width = img.size.width;
-            session.doc.height = img.size.height;
             [marks removeAllObjects];
-            [self reset];
+            [self message:nil];
         } else
             [self message:@"Covered in the source and all exports. Check your labels before you share."];
         return;
@@ -1289,7 +1269,7 @@ typedef struct {
         [self editCard:m];
     } else if (change.edit == bloodshot_Edit_Measure) {
         target.stringValue = @"";
-        [self message:[@"Pinned  " stringByAppendingString:[m dimension:self.unit]]];
+        [self message:[@"Pinned  " stringByAppendingString:[m dimension:session.points]]];
     } else
         [self message:nil];
 }
@@ -1334,7 +1314,7 @@ typedef struct {
         bloodshot_ArrowKey key = {.direction = arrows[k - NSUpArrowFunctionKey],
                                   .shift = (e.modifierFlags & NSEventModifierFlagShift) != 0,
                                   .repeated = e.isARepeat};
-        bloodshot_ArrowEdit edit = bs_arrow(&session.doc, session.tool, session.axis, &key);
+        bloodshot_ArrowEdit edit = bs_arrow(&session, &key);
         switch (edit.command) {
         case bloodshot_Navigation_SetAxis:
             session.axis = edit.axis;
@@ -1424,7 +1404,7 @@ typedef struct {
     [self updateScene];
 }
 - (void)captureMode:(Shortcut)mode {
-    if (mode >= ShortcutCount || session.capturing || self.window.attachedSheet || NSApp.modalWindow)
+    if (!bs_can_capture(&session, mode, self.window.attachedSheet || NSApp.modalWindow))
         return;
     if (![(App *)NSApp.delegate prepareCapture])
         return;
@@ -1913,7 +1893,21 @@ typedef struct {
     Mark *gap = marks.lastObject;
 
     NSCAssert(gap && !gap.vertical && gap.shape.a.x == 112 && gap.shape.b.x > 130 && gap.shape.b.x < 150, @"bad measured gap");
-    NSCAssert([[gap dimension:self.unit] isEqual:@"21 → 44 px"], @"missing target");
+    NSCAssert([[gap dimension:session.points] isEqual:@"21 → 44 px"], @"missing target");
+    bloodshot_Shape measured = gap.shape;
+    NSAlert *prompt = [NSAlert new];
+    NSTextField *inputGap = (__bridge NSTextField *)bs_gap_alert((__bridge bloodshot_Alert *)prompt, &measured, true);
+    NSCAssert(inputGap && inputGap == prompt.accessoryView && inputGap == prompt.window.initialFirstResponder &&
+                  [inputGap.stringValue isEqual:@"22"] && [prompt.buttons.firstObject.title isEqual:@"Apply"] &&
+                  [prompt.informativeText isEqual:@"Measured 10.5 pt. Leave blank for measurement only."],
+              @"gap editing must use the current units and show only the measured distance");
+    for (int quitting = 0; quitting < 2; ++quitting) {
+        NSAlert *confirm = [NSAlert new];
+        bs_discard_alert((__bridge bloodshot_Alert *)confirm, quitting);
+        NSCAssert(confirm.buttons.count == 2 && [confirm.buttons.firstObject.title isEqual:@"Keep Editing"] &&
+                      [confirm.buttons.lastObject.title isEqual:quitting ? @"Discard and Quit" : @"Replace"],
+                  @"the default button must keep unsaved work");
+    }
     NSCAssert([self toolShortcut:'s'] && pending.vertical && marks.count == 1 && marks.lastObject == gap &&
                   !gap.vertical,
               @"flipping must preserve a pinned ruler");
@@ -1935,7 +1929,7 @@ typedef struct {
     NSCAssert(session.axis == bloodshot_Axis_Auto && !pending && ![dimensions.stringValue containsString:@"↕"],
               @"the Spacing button must restore auto detection");
     [units performClick:nil];
-    NSCAssert([[marks.lastObject dimension:self.unit] isEqual:@"25 pt"], @"Retina conversion");
+    NSCAssert([[marks.lastObject dimension:session.points] isEqual:@"25 pt"], @"Retina conversion");
     [units performClick:nil];
     [self choose:tools[Pin]];
     [self dragFrom:P(492, 62) to:P(492, 62)];
@@ -2769,9 +2763,9 @@ static NSEventModifierFlags menuModifiers(UInt32 flags) {
         return NSTerminateNow;
     [editor show];
     NSAlert *alert = [NSAlert new];
-    alert.messageText = @"Quit and discard the current edits?";
-    [alert addButtonWithTitle:@"Keep Editing"];
-    [alert addButtonWithTitle:@"Discard and Quit"];
+    bs_discard_alert((__bridge bloodshot_Alert *)alert, true);
+    if (blood_last_trap_code())
+        return NSTerminateCancel;
     return alert.runModal == NSAlertSecondButtonReturn ? NSTerminateNow : NSTerminateCancel;
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {

@@ -81,19 +81,28 @@ priv fn finish_ruler(mut result: Probe, edges: [i64], doc: Document, manual: boo
     }
 }
 
-// Request only the scan lines needed for the current lock. Manual drags
-// and shortcuts outside the image need no pixel buffer at all.
+fn gap_unit(points: bool) -> f64 { if points { 2.0 } else { 1.0 } }
+
+@export("bs_target")
+pub fn target_pixels(value: f64, points: bool) -> f64 {
+    let pixels = value * gap_unit(points)
+    if pixels > 0.0 && std.f64.is_finite(pixels) { pixels } else { 0.0 }
+}
+
+// Manual drags and shortcuts outside the image need no pixel buffer.
 @export("bs_probe")
-pub fn probe(doc: Document, gesture: Gesture, p: Point, lock: Axis, flip: bool, target: f64) -> Probe {
-    let drag = gesture.kind == .Ruler
-    let origin = if drag { gesture.start } else { p }
+pub fn probe(s: Session, p: Point, flip: bool, target: f64) -> Probe {
+    let doc = s.doc
+    let lock = s.axis
+    let drag = s.gesture.kind == .Ruler
+    let origin = if drag { s.gesture.start } else { p }
     let result = Probe { axis: lock, flip, reach: doc.height }
     if !contains(extent(doc), origin) {
         if flip { result.axis = if lock == .Horizontal { .Vertical } else { .Horizontal } }
         return result
     }
     result.mark.a = origin
-    result.mark.target = target
+    result.mark.target = target_pixels(target, s.points)
     if drag && std.f64.hypot(p.x-origin.x, p.y-origin.y) >= 3.0 {
         let end = clipped(doc, p)
         let edges: [i64; 4] = [origin.x.to_i64(), end.x.to_i64(), origin.y.to_i64(), end.y.to_i64()]
@@ -105,8 +114,7 @@ pub fn probe(doc: Document, gesture: Gesture, p: Point, lock: Axis, flip: bool, 
     result
 }
 
-@export("bs_scan_row")
-pub fn scan_row(mut result: Probe, doc: Document, row: [u8]) {
+fn scan_row(mut result: Probe, doc: Document, row: [u8]) {
     let x = result.mark.a.x.to_i64()
     if !span(row, 4, doc.width, x, doc.width, mut result.edges[0..2]) {
         result.column = false
@@ -124,8 +132,7 @@ pub fn scan_row(mut result: Probe, doc: Document, row: [u8]) {
     }
 }
 
-@export("bs_scan_column")
-pub fn scan_column(mut result: Probe, doc: Document, column: [u8], stride: i64) {
+fn scan_column(mut result: Probe, doc: Document, column: [u8], stride: i64) {
     let edges = result.edges
     if !span(column, stride, doc.height, result.mark.a.y.to_i64(), result.reach, mut edges[2..4]) { return }
     finish_ruler(mut result, edges, doc, false)
@@ -183,12 +190,15 @@ test "probing requests pixels only for an automatic gap and rejects truncated ro
     let d = Document { width: 64, height: 36 }
     let p = Point { x: 10.0, y: 8.0 }
     let g = begin(d, .Spacing, p, Click {})
-    let missing = probe(d, g, p, .Auto, false, 0.0)
+    let s = Session { doc: d, gesture: g }
+    let missing = probe(s, p, false, 0.0)
     assert missing.row && missing.column && !missing.visible
     let short: [u8; 8] = [0; 8]
     scan_row(mut missing, d, short)
     assert !missing.visible && !missing.column
-    let r = probe(d, g, Point { x: 74.0, y: 18.0 }, .Vertical, true, 44.0)
+    s.points = true
+    s.axis = .Vertical
+    let r = probe(s, Point { x: 74.0, y: 18.0 }, true, 22.0)
     assert r.visible && !r.row && !r.column && r.mark.a.x == 10.0 && r.mark.b.x == 64.0
     assert r.mark.a.y == r.mark.b.y && r.mark.target == 44.0 && r.axis == .Horizontal
 }
@@ -198,11 +208,12 @@ test "a locked ruler needs only one scan line and flips at the pinned origin" {
     let p = Point { x: 1.0, y: 1.0 }
     let g = begin(d, .Spacing, p, Click {})
     let line: [u8; 16] = [80; 16]
-    let r = probe(d, g, Point { x: 2.0, y: 2.0 }, .Vertical, true, 6.0)
+    let s = Session { doc: d, gesture: g, axis: .Vertical }
+    let r = probe(s, Point { x: 2.0, y: 2.0 }, true, 6.0)
     assert r.row && !r.column
     scan_row(mut r, d, line)
     assert r.visible && r.axis == .Horizontal && r.mark.b.x == 4.0 && r.mark.b.y == 1.0
-    r = probe(d, g, p, .Vertical, false, 6.0)
+    r = probe(s, p, false, 6.0)
     assert !r.row && r.column
     scan_column(mut r, d, line, 4)
     assert r.visible && r.mark.b.x == 1.0 && r.mark.b.y == 3.0
@@ -221,7 +232,7 @@ test "an early exit gives the same gap as two full scans, including flips and ed
                     for i in t..b { col[i*4] = 0 }
                     let bounds: [i64; 4] = [l.to_i64(), r.to_i64(), t.to_i64(), b.to_i64()]
                     for flip in [false, true] {
-                        let result = probe(doc, Gesture {}, p, .Auto, flip, 0.0)
+                        let result = probe(Session { doc }, p, flip, 0.0)
                         scan_row(mut result, doc, row)
                         let full = l == 0 || r == 9 || flip
                         assert result.reach == (if full { 9 } else { (r-l).to_i64() })
@@ -237,4 +248,10 @@ test "an early exit gives the same gap as two full scans, including flips and ed
             }
         }
     }
+}
+
+test "targets stay in source pixels and empty or invalid input clears them" {
+    assert target_pixels(21.25, true) == 42.5 && target_pixels(8.5, false) == 8.5
+    assert target_pixels(-8.0, false) == 0.0 && target_pixels(0.0, true) == 0.0
+    assert target_pixels(std.f64.INFINITY, false) == 0.0 && target_pixels(std.f64.MAX, true) == 0.0
 }

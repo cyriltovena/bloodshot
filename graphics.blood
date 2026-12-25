@@ -17,6 +17,16 @@ namespace bloodshot
 @repr(transparent) @derive(Copy) pub struct NativeString { priv raw: u64 }
 @repr(transparent) @derive(Copy) struct Attributes { priv raw: u64 }
 
+@repr(transparent) @derive(Copy) struct Number { priv raw: u64 }
+
+extern service Numbers {
+    @objc_class("NSNumber") fn numbers() -> NativeClass
+    @objc("numberWithBool:") fn boolean(cls: NativeClass, value: bool) -> Number
+    @objc("numberWithInteger:") fn integer(cls: NativeClass, value: i64) -> Number
+    @objc("numberWithDouble:") fn decimal(cls: NativeClass, value: f64) -> Number
+    @objc("stringValue") fn string(value: Number) -> NativeString
+}
+
 extern service Graphics {
     @objc("bezierPathWithRect:") fn box(cls: NativeClass, move r: Bounds) -> Path
     @objc("setLineWidth:") fn width(p: Path, w: f64)

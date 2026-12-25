@@ -33,7 +33,6 @@ extern service Layers {
     @objc("setEndPoint:") fn end(layer: Layer, move p: Point)
     @objc_class("CAKeyframeAnimation") fn animations() -> NativeClass
     @objc("animationWithKeyPath:") fn animate(cls: NativeClass, prop: NativeString) -> Animation
-    @objc("numberWithDouble:") fn number(cls: NativeClass, value: f64) -> Number
     @objc("arrayWithObjects:count:") fn frames(cls: NativeClass, @ptr values: [Number], count: u64) -> Keyframes
     @objc("setDuration:") fn duration(animation: Animation, seconds: f64)
     @objc("setValues:") fn values(animation: Animation, values: Keyframes)
@@ -56,9 +55,9 @@ fn panel_layer(v: NativeView, color: Color, radius: f64) -> Layer needs { Layers
     layer
 }
 
-priv fn frames(values: [f64]) -> Keyframes needs { Layers, Graphics, Preferences } {
+priv fn frames(values: [f64]) -> Keyframes needs { Layers, Graphics, Numbers } {
     let numbers: Vec<Number> = []
-    for value in values { numbers.push(Layers.number(Preferences.numbers(), value)) }
+    for value in values { numbers.push(Numbers.decimal(Numbers.numbers(), value)) }
     Layers.frames(Graphics.arrays(), numbers, numbers.len())
 }
 
@@ -71,7 +70,7 @@ priv fn glow(layer: Layer, color: ColorRef, blur: f64) needs { Layers } {
 
 @export("bs_pulse")
 pub fn pulse(layer: Layer, area: Bounds, scale: f64) {
-    provide { Layers, Graphics, Preferences } {
+    provide { Layers, Graphics, Numbers } {
         glow(layer, Layers.color(rgb(0xff2542)), 8.0)
         Layers.width(layer, 2.0)
         Layers.radius(layer, 5.0)
@@ -123,7 +122,7 @@ priv fn blood_color() -> Color needs { Graphics } {
 
 @export("bs_wash")
 pub fn wash(wash: Layer, edge: Layer) {
-    provide { Graphics, Layers, Preferences } {
+    provide { Graphics, Layers, Numbers } {
         Layers.start(wash, pt(0.5, 0.5))
         Layers.end(wash, pt(1.13, 1.13))
         let color = blood_color()

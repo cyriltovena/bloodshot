@@ -6,6 +6,7 @@ namespace bloodshot
 pub struct Session {
     doc: Document = Document { width: 0, height: 0 }
     gesture: Gesture = Gesture {}
+    pointer: Point = Point {}, hovering: bool = false
     tool: Tool = .Move, axis: Axis = .Auto
     points: bool = false, dot_pins: bool = false
     offer_login: bool = false, capturing: bool = false
@@ -60,6 +61,24 @@ pub fn unsaved(s: Session, can_undo: bool) -> bool {
     s.doc.width > 0 && !s.exported && can_undo
 }
 
+// AppKit can deliver a tool shortcut before the next mouse event. Preserve
+// the last window location, so a flip stays on the gap the user just saw.
+@repr(C) @derive(Copy)
+pub struct Hover { animate: bool = false, measure: bool = false }
+
+@export("bs_hover")
+pub fn hover(mut s: Session, location: Point, writing: bool, effects: bool) -> Hover {
+    s.pointer = location
+    s.hovering = true
+    if writing || s.capturing || s.gesture.kind != .Idle { return Hover {} }
+    Hover { animate: effects, measure: s.doc.width > 0 && s.tool == .Spacing }
+}
+
+@export("bs_can_capture")
+pub fn can_capture(s: Session, mode: u64, modal: bool) -> bool {
+    mode < MODES.len() && !s.capturing && !modal
+}
+
 @export("bs_route")
 pub fn route_input(mut s: Session, model: Model, peers: [Element], id: u64, key: u32, repeated: bool) -> Action {
     let next = model
@@ -109,11 +128,29 @@ pub fn press(mut s: Session, image: Bounds, cursor: Point, clicks: u64, marks: [
     result
 }
 
+@export("bs_drag")
+pub fn drag_to(mut s: Session, p: Point, shift: bool, image_width: f64, mut mark: Shape) {
+    if s.doc.width <= 0 { return }
+    let zoom = image_width / s.doc.width.to_f64()
+    drag(mut s.doc, s.gesture, p, shift, zoom, mut mark)
+}
+
 @export("bs_release")
 pub fn finish_gesture(mut s: Session, mark: Shape, pending: bool) -> Commit {
     let result = if pending { release(s.doc, s.gesture, mark) } else { Commit {} }
     s.gesture.kind = .Idle
     result
+}
+
+// Call only after a successful render and an undo checkpoint. Cover changes
+// source pixels in place. Crop starts a new coordinate space for marks.
+@export("bs_replace_pixels")
+pub fn replace_pixels(mut s: Session, edit: Commit) {
+    if edit.edit == .Crop {
+        s.doc = Document { width: edit.area.w.to_i64(), height: edit.area.h.to_i64() }
+    } else if edit.edit != .Cover { return }
+    s.exported = false
+    s.recognition = s.recognition.wrapping_add(1)
 }
 
 @repr(u32) @derive(Copy, Eq)
@@ -183,4 +220,32 @@ test "the session ignores a pin style toggle mid drag and resets it on a new too
     model = view_model(s, view)
     assert route_input(mut s, model, peers, 0, 's', false).part == .SelectTool
     assert s.tool == .Spacing && s.axis == .Auto && !s.dot_pins
+}
+
+test "cursor motion and the gap preview pause during text input, capture and drags" {
+    let s = Session { tool: .Spacing }
+    let p = pt(32.0, 9.0)
+    assert !hover(mut s, p, false, true).measure
+    load_image(mut s, 1440, 900)
+    assert !s.hovering && can_capture(s, 1, false)
+    assert !can_capture(s, 1, true) && !can_capture(s, 3, false)
+    s.tool = .Spacing
+    let at = hover(mut s, p, false, false)
+    assert !at.animate && at.measure && s.hovering && s.pointer.x == 32.0
+    at = hover(mut s, p, true, true)
+    assert !at.animate && !at.measure
+    s.capturing = true
+    assert !can_capture(s, 0, false) && !hover(mut s, p, false, true).measure
+    s.capturing = false
+    s.gesture.kind = .Ruler
+    assert !hover(mut s, p, false, true).animate
+}
+
+test "a cover invalidates OCR but keeps the move, a crop resets the coordinate space" {
+    let s = Session { doc: Document { width: 800, height: 600, offset: pt(2.0, -4.0) }, exported: true }
+    let old = Readback { token: s.recognition, clipboard_changed: false, found: true }
+    replace_pixels(mut s, Commit { edit: .Cover })
+    assert !s.exported && readback(s, old) == .Ignore && displaced(s.doc)
+    replace_pixels(mut s, Commit { edit: .Crop, area: rect(30.0, 50.0, 280.0, 240.0) })
+    assert !displaced(s.doc) && s.doc.width == 280 && s.doc.height == 240
 }

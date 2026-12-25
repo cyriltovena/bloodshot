@@ -18,7 +18,6 @@ const EFFECTS: [EffectChoice; 5] = [
 
 @repr(transparent) @derive(Copy) struct Defaults { priv raw: u64 }
 @repr(transparent) @derive(Copy) struct Dictionary { priv raw: u64 }
-@repr(transparent) @derive(Copy) struct Number { priv raw: u64 }
 
 extern service Preferences {
     @objc_class("NSUserDefaults") fn defaults() -> NativeClass
@@ -27,9 +26,6 @@ extern service Preferences {
     @objc("integerForKey:") fn integer(d: Defaults, key: NativeString) -> i64
     @objc("setBool:forKey:") fn write_flag(d: Defaults, value: bool, key: NativeString)
     @objc("setInteger:forKey:") fn write_integer(d: Defaults, value: i64, key: NativeString)
-    @objc_class("NSNumber") fn numbers() -> NativeClass
-    @objc("numberWithBool:") fn boolean(cls: NativeClass, value: bool) -> Number
-    @objc("numberWithInteger:") fn number(cls: NativeClass, value: i64) -> Number
     @objc_class("NSDictionary") fn dictionaries() -> NativeClass
     @objc("dictionaryWithObjects:forKeys:count:")
     fn dictionary(cls: NativeClass, @ptr values: [Number], @ptr keys: [NativeString], count: u64) -> Dictionary
@@ -40,13 +36,13 @@ fn defaults() -> Defaults needs { Preferences } { Preferences.standard(Preferenc
 
 @export("bs_defaults")
 pub fn register_defaults() {
-    provide { Preferences, Graphics } {
-        let on = Preferences.boolean(Preferences.numbers(), true)
+    provide { Preferences, Graphics, Numbers } {
+        let on = Numbers.boolean(Numbers.numbers(), true)
         let keys = [native_label(MOTION_KEY); 8]
         let values = [on; 8]
         keys[1] = native_label(CLOSE_KEY)
         keys[2] = native_label(SPEED_KEY)
-        values[2] = Preferences.number(Preferences.numbers(), 1)
+        values[2] = Numbers.integer(Numbers.numbers(), 1)
         for i in 0..EFFECTS.len() { keys[i+3] = native_label(EFFECTS[i].key) }
         let table = Preferences.dictionary(Preferences.dictionaries(), values, keys, keys.len())
         Preferences.register(defaults(), table)

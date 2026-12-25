@@ -32,7 +32,7 @@ priv fn decimal(value: f64) -> str needs { Graphics } {
 }
 
 fn dimension(mark: Shape, points: bool) -> str needs { Graphics } {
-    let units = if points { 2.0 } else { 1.0 }
+    let units = gap_unit(points)
     let value = decimal(std.f64.hypot(mark.a.x - mark.b.x, mark.a.y - mark.b.y) / units)
     if mark.target > 0.0 {
         value.push(" → ")

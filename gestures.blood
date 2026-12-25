@@ -72,8 +72,7 @@ fn hit(mut g: Gesture, mark: Shape, image: Bounds, card: Bounds, cursor: Point, 
     true
 }
 
-@export("bs_drag")
-pub fn drag(mut doc: Document, g: Gesture, p: Point, shift: bool, zoom: f64, mut mark: Shape) {
+fn drag(mut doc: Document, g: Gesture, p: Point, shift: bool, zoom: f64, mut mark: Shape) {
     let end = clipped(doc, p)
     let dx = end.x - g.start.x
     let dy = end.y - g.start.y
