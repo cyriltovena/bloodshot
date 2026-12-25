@@ -15,6 +15,8 @@ extern service Cocoa {
     fn instance(obj: u64) -> NativeClass = "object_getClass"
     fn ivar(cls: NativeClass, name: std.ffi.CStr) -> u64 = "class_getInstanceVariable"
     fn offset(ivar: u64) -> i64 = "ivar_getOffset"
+    fn protocol(name: std.ffi.CStr) -> u64 = "objc_getProtocol"
+    fn adopt(cls: NativeClass, protocol: u64) -> u8 = "class_addProtocol"
     fn associate(owner: u64, key: Selector, obj: u64, policy: u64) = "objc_setAssociatedObject"
     fn associated(owner: u64, key: Selector) -> u64 = "objc_getAssociatedObject"
     fn retain(obj: u64) -> u64 = "objc_retain"
@@ -33,6 +35,11 @@ fn subclass(parent: std.ffi.CStr, name: std.ffi.CStr) -> NativeClass needs { Coc
     let cls = Cocoa.allocate(base, name, 0)
     native_check(cls.raw != 0)
     cls
+}
+
+fn conform(cls: NativeClass, name: std.ffi.CStr) needs { Cocoa } {
+    let protocol = Cocoa.protocol(name)
+    native_check(protocol != 0 && Cocoa.adopt(cls, protocol) != 0)
 }
 
 fn implement<F>(cls: NativeClass, name: std.ffi.CStr, imp: std.ffi.CFn<F>, types: std.ffi.CStr) needs { Cocoa } {

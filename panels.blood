@@ -5,7 +5,7 @@ namespace bloodshot
 @repr(C) @derive(Copy)
 pub struct PanelControl { action: Action, view: NativeView }
 
-@repr(C)
+@repr(C) @derive(Copy)
 pub struct PanelControls { items: [PanelControl; 64], count: u64 }
 
 @export("bs_panel")

@@ -9,7 +9,6 @@ enum {
 
 // This guide stays visible when System Settings takes focus.
 @interface AccessPanel : NSPanel
-- (void)displayAccess:(const bloodshot_AccessInfo *)info;
 - (void)openPrivacySettings;
-- (void)smoke;
 @end
+void smokeGuide(AccessPanel *panel);

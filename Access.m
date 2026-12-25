@@ -1,175 +1,42 @@
 #import "Access.h"
 #import "Capture.h"
 
-@interface BundleCard : NSView <NSDraggingSource>
-@property(nonatomic) BOOL ready;
-@end
-
-@implementation BundleCard {
-    NSImage *icon;
-}
-- (instancetype)initWithFrame:(NSRect)frame {
-    if (!(self = [super initWithFrame:frame]))
-        return nil;
-    icon = [NSBundle.mainBundle imageForResource:@"Bloodshot.icns"];
-    self.toolTip = NSBundle.mainBundle.bundlePath;
-    self.accessibilityElement = YES;
-    self.accessibilityRole = NSAccessibilityGroupRole;
-    self.accessibilityLabel = NSBundle.mainBundle.bundleURL.lastPathComponent;
-    return self;
-}
-- (void)setReady:(BOOL)ready {
-    _ready = ready;
-    self.accessibilityHelp = ready ? @"Screen access granted" : @"Drag this app into System Settings";
-    [self.window invalidateCursorRectsForView:self];
-    self.needsDisplay = YES;
-}
-- (void)drawRect:(NSRect)dirty {
-    bloodshot_Bounds bounds = bloodRect(self.bounds);
-    bs_guide_card(&bounds, _ready, (__bridge bloodshot_Image *)icon,
-                  (__bridge bloodshot_NativeString *)self.accessibilityLabel);
-}
-- (BOOL)acceptsFirstMouse:(NSEvent *)event {
-    return YES;
-}
-- (BOOL)mouseDownCanMoveWindow {
-    return NO;
-}
-- (void)resetCursorRects {
-    if (!_ready)
-        [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor];
-}
-- (void)mouseDown:(NSEvent *)event {
-    // Wait for a drag, so a click can bring the panel forward without moving a file.
-}
-- (NSDraggingItem *)itemAtPoint:(NSPoint)point {
-    // Settings needs the .app URL, even when the drag starts on the icon.
-    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:NSBundle.mainBundle.bundleURL];
-    [item setDraggingFrame:NSMakeRect(point.x - 32, point.y - 32, 64, 64) contents:icon];
-    return item;
-}
-- (void)mouseDragged:(NSEvent *)event {
-    if (_ready)
-        return;
-    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    [self beginDraggingSessionWithItems:@[ [self itemAtPoint:p] ] event:event source:self];
-}
-- (NSDragOperation)draggingSession:(NSDraggingSession *)session
-    sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
-    return context == NSDraggingContextOutsideApplication
-               ? NSDragOperationCopy | NSDragOperationGeneric | NSDragOperationLink
-               : NSDragOperationNone;
-}
-@end
-
 static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
     bloodshot_Bounds prefs = bloodRect(settings), visible = bloodRect(screen);
     return nativePoint(bs_guide(&prefs, panel.width, panel.height, &visible));
 }
 
-@implementation AccessPanel {
-    BundleCard *card;
-    bloodshot_PanelControls views;
-}
-- (instancetype)init {
-    self = [super initWithContentRect:NSMakeRect(0, 0, 390, 326)
-                            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                                      NSWindowStyleMaskFullSizeContentView
-                              backing:NSBackingStoreBuffered
-                                defer:NO];
-    if (!self)
-        return nil;
-    bs_window_style((__bridge bloodshot_NativeWindow *)self, bloodshot_WindowKind_Guide);
-    self.level = NSFloatingWindowLevel;
-    self.collectionBehavior =
-        NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    bloodshot_Model state = {.width = NSWidth(self.contentView.bounds), .height = NSHeight(self.contentView.bounds),
-                             .screen = bloodshot_Screen_Guide};
-    card = [[BundleCard alloc] initWithFrame:NSZeroRect];
-    views = bs_panel(&state, (__bridge bloodshot_Receiver *)self,
-                     (__bridge bloodshot_NativeView *)self.contentView, (__bridge bloodshot_NativeView *)card);
-    NSCAssert(views.count, @"Blood access guide: %s", blood_last_trap_msg());
-    [self center];
-    return self;
-}
-- (void)displayAccess:(const bloodshot_AccessInfo *)info {
-    BOOL ready = info->allowed;
-    card.ready = ready;
-    NSString *time = [NSDateFormatter localizedStringFromDate:NSDate.date
-                                                    dateStyle:NSDateFormatterNoStyle
-                                                    timeStyle:NSDateFormatterMediumStyle];
-    NSString *checked = [NSString
-        stringWithFormat:ready ? @"Verified at %@" : @"Checked at %@   ·   Updates every 2 seconds", time];
-    bs_guide_status(&views, info, (__bridge bloodshot_NativeString *)checked);
-}
-- (void)reveal {
-    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ NSBundle.mainBundle.bundleURL ]];
-}
-- (void)openPrivacySettings {
-    NSURL *url = [NSURL
-        URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
-    if (![NSWorkspace.sharedWorkspace openURL:url]) {
-        NSTextField *detail = panelControl(&views, bloodshot_Part_GuideDetail, 0);
-        detail.stringValue =
-            @"In System Settings, open Privacy & Security, then Screen & System Audio Recording.";
-        return;
-    }
-    [self performSelector:@selector(alignToSettings) withObject:nil afterDelay:.5];
-}
-- (void)alignToSettings {
-    if (!self.visible)
-        return;
-    // Only the Settings window's geometry is needed. No screen pixels or Accessibility access.
-    pid_t pid = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.systempreferences"]
-                    .firstObject.processIdentifier;
-    if (pid <= 0)
-        return;
-    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
-        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-    for (NSDictionary *info in windows) {
-        if ([info[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid ||
-            [info[(__bridge NSString *)kCGWindowLayer] intValue] != 0)
-            continue;
-        NSRect rect;
-        if (!CGRectMakeWithDictionaryRepresentation(
-                (__bridge CFDictionaryRef)info[(__bridge NSString *)kCGWindowBounds], &rect) ||
-            NSWidth(rect) < 360 || NSHeight(rect) < 240)
-            continue;
-        bloodshot_Bounds window = bloodRect(rect);
-        rect = nativeRect(bs_screen_rect(&window));
-        [self setFrameOrigin:beside(rect, self.frame.size, shotScreen(rect).visibleFrame)];
-        return;
-    }
-}
-- (void)smoke {
+void smokeGuide(AccessPanel *panel) {
+    bloodshot_NativeWindow *win = (__bridge bloodshot_NativeWindow *)panel;
+    bloodshot_PanelControls views = bs_guide_views(win);
+    bloodshot_NativeView *card = bs_panel_control(&views, bloodshot_Part_GuideCard, 0);
     NSButton *open = panelControl(&views, bloodshot_Part_Access, 0);
     NSTextField *status = panelControl(&views, bloodshot_Part_GuideStatus, 0);
     NSTextField *detail = panelControl(&views, bloodshot_Part_GuideDetail, 0);
     NSTextField *checked = panelControl(&views, bloodshot_Part_GuideChecked, 0);
     bloodshot_AccessInfo info = bs_access(AccessWaiting);
-    [self displayAccess:&info];
-    NSDraggingItem *item = [card itemAtPoint:NSMakePoint(90, 40)];
+    bs_display_access(win, &info);
+    NSDraggingItem *item = (__bridge NSDraggingItem *)bs_drag_item(card, &(bloodshot_Point){90, 40});
     id<NSPasteboardWriting> writer = item.item;
     NSString *url = [writer pasteboardPropertyListForType:NSPasteboardTypeFileURL];
     NSCAssert([url isEqual:NSBundle.mainBundle.bundleURL.absoluteString],
               @"drag must carry the app bundle's file URL");
-    NSCAssert(!card.ready && open.action == @selector(openPrivacySettings) &&
+    NSCAssert(!bs_guide_ready(card) && open.action == @selector(openPrivacySettings) &&
                   [open.keyEquivalent isEqual:@"\r"] && status.alignment == NSTextAlignmentRight,
               @"missing setup action or misplaced status");
     NSRect display = NSMakeRect(-1440, 100, 1440, 900);
     for (NSNumber *x in @[ @(-1410), @(-780) ]) {
         NSRect prefs = NSMakeRect(x.doubleValue, 180, 640, 660);
-        NSRect panel = {beside(prefs, self.frame.size, display), self.frame.size};
-        NSCAssert(NSContainsRect(display, panel) && !NSIntersectsRect(panel, prefs),
+        NSRect placed = {beside(prefs, panel.frame.size, display), panel.frame.size};
+        NSCAssert(NSContainsRect(display, placed) && !NSIntersectsRect(placed, prefs),
                   @"guide must stay beside System Settings");
     }
     info = bs_access(AccessRestart);
-    [self displayAccess:&info];
+    bs_display_access(win, &info);
     NSCAssert([detail.stringValue containsString:@"reopen"], @"no restart instructions");
     info = bs_access(AccessReady);
-    [self displayAccess:&info];
-    NSCAssert(card.ready && open.action == @selector(performClose:) &&
+    bs_display_access(win, &info);
+    NSCAssert(bs_guide_ready(card) && open.action == @selector(performClose:) &&
                   [checked.stringValue containsString:@"Verified"],
               @"missing access confirmation");
 }
-@end

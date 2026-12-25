@@ -1,0 +1,223 @@
+namespace bloodshot
+
+// This panel stays visible when System Settings takes focus. Drag the
+// actual bundle URL, including when the app is in a Homebrew prefix.
+const PANEL_STYLE: u64 = 32771 // titled, closable, full-size content
+
+extern service Guide {
+    @c_symbol("bs_guide_paint") fn paint() -> std.ffi.CFn<fn(NativeView, Selector, move Bounds) -> ()>
+    @c_symbol("bs_guide_first_mouse") fn first_mouse() -> std.ffi.CFn<fn(NativeView, Selector, u64) -> bool>
+    @c_symbol("bs_guide_click") fn mouse() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>
+    @c_symbol("bs_guide_cursor") fn cursor() -> std.ffi.CFn<fn(NativeView, Selector) -> ()>
+    @c_symbol("bs_guide_mask") fn mask() -> std.ffi.CFn<fn(NativeView, Selector, Receiver, i64) -> u64>
+    @c_symbol("bs_guide_reveal") fn reveal() -> std.ffi.CFn<fn(NativeWindow, Selector) -> ()>
+    @c_symbol("bs_guide_open") fn open() -> std.ffi.CFn<fn(NativeWindow, Selector) -> ()>
+    @c_symbol("bs_guide_align") fn align() -> std.ffi.CFn<fn(NativeWindow, Selector) -> ()>
+    @c_symbol("bs_guide_no_move") fn no_move() -> std.ffi.CFn<fn(NativeView, Selector) -> bool>
+    @objc("imageForResource:") fn image(bundle: Receiver, name: NativeString) -> Image
+    @objc("lastPathComponent") fn filename(url: Destination) -> NativeString
+    @objc("accessibilityLabel") fn label(v: NativeView) -> NativeString
+    @objc("setAccessibilityHelp:") fn help(v: NativeView, value: NativeString)
+    @objc("invalidateCursorRectsForView:") fn invalidate(w: NativeWindow, v: NativeView)
+    @objc_class("NSCursor") fn cursors() -> NativeClass
+    @objc("openHandCursor") fn hand(cls: NativeClass) -> Receiver
+    @objc("addCursorRect:cursor:") fn drag_cursor(v: NativeView, move r: Bounds, cursor: Receiver)
+    @objc("convertPoint:fromView:") fn local(v: NativeView, move p: Point, from: u64) -> Point
+    @objc("initWithPasteboardWriter:") fn writer(obj: NativeView, url: Destination) -> Receiver
+    @objc("setDraggingFrame:contents:") fn drag_frame(obj: Receiver, move frame: Bounds, icon: Image)
+    @objc("arrayWithObject:") fn list(cls: NativeClass, obj: u64) -> Receiver
+    @objc("beginDraggingSessionWithItems:event:source:")
+    fn drag(v: NativeView, items: Receiver, event: Receiver, owner: NativeView) -> Receiver
+    @objc_class("NSDate") fn dates() -> NativeClass
+    @objc("date") fn now(cls: NativeClass) -> Receiver
+    @objc_class("NSDateFormatter") fn formatters() -> NativeClass
+    @objc("localizedStringFromDate:dateStyle:timeStyle:") fn time(cls: NativeClass, date: Receiver, day: u64, time: u64) -> NativeString
+    @objc("activateFileViewerSelectingURLs:") fn select(workspace: Receiver, urls: Receiver)
+    @objc_class("NSURL") fn urls() -> NativeClass
+    @objc("URLWithString:") fn url(cls: NativeClass, text: NativeString) -> Destination
+    @objc("openURL:") fn show(workspace: Receiver, url: Destination) -> bool
+    @objc("performSelector:withObject:afterDelay:") fn delay(w: NativeWindow, action: Selector, arg: u64, seconds: f64)
+    @objc_class("NSRunningApplication") fn apps() -> NativeClass
+    @objc("runningApplicationsWithBundleIdentifier:") fn running(cls: NativeClass, bundle: NativeString) -> Receiver
+    @objc("firstObject") fn first(list: Receiver) -> Option<Receiver>
+    @objc("processIdentifier") fn pid(app: Receiver) -> i32
+    @objc("objectForKey:") fn number(info: Dictionary, key: NativeString) -> Option<Number>
+    @objc("intValue") fn value(n: Number) -> i32
+    @objc("objectAtIndex:") fn entry(list: Receiver, i: u64) -> Dictionary
+}
+
+extern service Frames {
+    @objc("center") fn center(window: NativeWindow)
+    @objc("frame") fn frame(window: NativeWindow) -> Bounds
+    @objc("isVisible") fn visible(window: NativeWindow) -> bool
+    @objc("visibleFrame") fn visible_frame(screen: Display) -> Bounds
+    @objc("setFrameOrigin:") fn place(window: NativeWindow, move point: Point)
+    @objc("count") fn count(items: Receiver) -> u64
+}
+
+@export("bs_register_guide")
+pub fn register_guide() {
+    provide { Guide, Cocoa } {
+        let card = subclass(c"NSView", c"BSBundleCard")
+        conform(card, c"NSDraggingSource")
+        add_slot<bool>(card, c"_accessReady")
+        override_method(card, c"drawRect:", Guide.paint())
+        override_method(card, c"acceptsFirstMouse:", Guide.first_mouse())
+        override_method(card, c"mouseDownCanMoveWindow", Guide.no_move())
+        override_method(card, c"resetCursorRects", Guide.cursor())
+        override_method(card, c"mouseDown:", Guide.mouse())
+        override_method(card, c"mouseDragged:", Guide.mouse())
+        implement(card, c"draggingSession:sourceOperationMaskForDraggingContext:", Guide.mask(), c"Q@:@q")
+        Cocoa.register(card)
+        let guide = subclass(c"NSPanel", c"BSAccessPanel")
+        add_slot<PanelControls>(guide, c"_guideControls")
+        implement(guide, c"reveal", Guide.reveal(), c"v@:")
+        implement(guide, c"openPrivacySettings", Guide.open(), c"v@:")
+        implement(guide, c"alignToSettings", Guide.align(), c"v@:")
+        Cocoa.register(guide)
+    }
+}
+
+@export("bs_new_guide")
+pub fn new_guide() -> NativeWindow {
+    provide { Cocoa, Panels, Windows, Guide, Frames, Controls, Graphics, TextKit, Responders, Bundle, std.Unsafe } {
+        let win = new_window(c"BSAccessPanel", rect(0.0, 0.0, 390.0, 326.0), PANEL_STYLE)
+        window_style(win, .Guide)
+        Panels.level(win, 3)
+        Panels.behavior(win, 258)
+        let parent = Responders.content(win)
+        let bounds = TextKit.bounds(parent)
+        let model = Model { width: bounds.w.to_f32(), height: bounds.h.to_f32(), screen: .Guide }
+        let card = new_view(c"BSBundleCard", Bounds {})
+        let bundle = app_bundle()
+        keep_object(card.raw, c"bsGuideIcon", Guide.image(bundle, native_label("Bloodshot.icns")).raw)
+        Controls.tooltip(card, Bundle.path(bundle))
+        Windows.accessible(card, true)
+        Controls.role(card, native_label("AXGroup"))
+        Controls.name(card, Guide.filename(Bundle.url(bundle)))
+        let panel = build_panel(model, Receiver { raw: win.raw }, parent, card)
+        slot<PanelControls>(win.raw, c"_guideControls").write(panel)
+        Frames.center(win)
+        win
+    }
+}
+
+@export("bs_guide_views")
+pub fn guide_views(win: NativeWindow) -> PanelControls {
+    provide { Cocoa, std.Unsafe } { slot<PanelControls>(win.raw, c"_guideControls").read() }
+}
+
+@export("bs_guide_ready")
+pub fn guide_ready(card: NativeView) -> bool {
+    provide { Cocoa, std.Unsafe } { slot<bool>(card.raw, c"_accessReady").read() }
+}
+
+@export("bs_display_access")
+pub fn display_access(win: NativeWindow, info: AccessInfo) {
+    let views = guide_views(win)
+    let .Some(card) = panel_control(views, .GuideCard, 0) else { return }
+    provide { Cocoa, Guide, Graphics, Buttons, std.Unsafe } {
+        slot<bool>(card.raw, c"_accessReady").write(info.allowed)
+        Guide.help(card, native_label(if info.allowed { "Screen access granted" } else { "Drag this app into System Settings" }))
+        Guide.invalidate(win, card)
+        Buttons.invalidate(card, true)
+        let time = Guide.time(Guide.formatters(), Guide.now(Guide.dates()), 0, 2)
+        let prefix = if info.allowed { "Verified at " } else { "Checked at " }
+        let value = Graphics.append_text(native_label(prefix), time)
+        let checked = if info.allowed { value } else { Graphics.append_text(value, native_label("   ·   Updates every 2 seconds")) }
+        guide_status(views, info, checked)
+    }
+}
+
+@c_fn("bs_guide_paint")
+pub fn guide_paint(card: NativeView, cmd: Selector, move dirty: Bounds) {
+    provide { Cocoa, Guide, TextKit } {
+        guide_card(TextKit.bounds(card), guide_ready(card), Image { raw: held_object(card.raw, c"bsGuideIcon") }, Guide.label(card))
+    }
+}
+
+@c_fn("bs_guide_first_mouse")
+pub fn guide_first_mouse(card: NativeView, cmd: Selector, event: u64) -> bool { true }
+
+@c_fn("bs_guide_no_move")
+pub fn guide_no_move(card: NativeView, cmd: Selector) -> bool { false }
+
+@c_fn("bs_guide_cursor")
+pub fn guide_cursor(card: NativeView, cmd: Selector) {
+    provide { Guide, TextKit } {
+        if !guide_ready(card) { Guide.drag_cursor(card, TextKit.bounds(card), Guide.hand(Guide.cursors())) }
+    }
+}
+
+@export("bs_drag_item")
+pub fn guide_item(card: NativeView, p: Point) -> Receiver {
+    provide { Cocoa, Guide, Bundle } {
+        let item = Guide.writer(Cocoa.alloc(Cocoa.lookup(c"NSDraggingItem")), Bundle.url(app_bundle()))
+        let _ = Cocoa.autorelease(item.raw)
+        let icon = Image { raw: held_object(card.raw, c"bsGuideIcon") }
+        Guide.drag_frame(item, rect(p.x - 32.0, p.y - 32.0, 64.0, 64.0), icon)
+        item
+    }
+}
+
+@c_fn("bs_guide_click")
+pub fn guide_click(card: NativeView, cmd: Selector, event: Receiver) {
+    provide { Cocoa, Guide, Events, Graphics } {
+        if cmd.raw != Cocoa.sel(c"mouseDragged:").raw || guide_ready(card) { return }
+        let item = guide_item(card, Guide.local(card, Events.point(event), 0))
+        let _ = Guide.drag(card, Guide.list(Graphics.arrays(), item.raw), event, card)
+    }
+}
+
+@c_fn("bs_guide_mask")
+pub fn guide_mask(card: NativeView, cmd: Selector, session: Receiver, context: i64) -> u64 {
+    if context == 0 { 7 } else { 0 }
+}
+
+@c_fn("bs_guide_reveal")
+pub fn guide_reveal(win: NativeWindow, cmd: Selector) {
+    provide { Guide, Animations, Bundle, Graphics } {
+        let items = Guide.list(Graphics.arrays(), Bundle.url(app_bundle()).raw)
+        Guide.select(Animations.shared(Animations.workspaces()), items)
+    }
+}
+
+@c_fn("bs_guide_open")
+pub fn guide_open(win: NativeWindow, cmd: Selector) {
+    provide { Guide, Graphics, Animations, Controls, Cocoa } {
+        let url = Guide.url(Guide.urls(), native_label("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))
+        if Guide.show(Animations.shared(Animations.workspaces()), url) {
+            Guide.delay(win, Cocoa.sel(c"alignToSettings"), 0, 0.5)
+        } else if panel_control(guide_views(win), .GuideDetail, 0) is .Some(field) {
+            Controls.value(field, native_label("In System Settings, open Privacy & Security, then Screen & System Audio Recording."))
+        }
+    }
+}
+
+@c_fn("bs_guide_align")
+pub fn guide_align(win: NativeWindow, cmd: Selector) {
+    provide { Cocoa, Guide, Events, Frames, Graphics } {
+        if !Frames.visible(win) { return }
+        // Query only window geometry, never screen pixels or Accessibility.
+        let running = Guide.running(Guide.apps(), native_label("com.apple.systempreferences"))
+        let .Some(app) = Guide.first(running) else { return }
+        let pid = Guide.pid(app)
+        if pid <= 0 { return }
+        let .Some(list) = Events.info(17, 0) else { return }
+        defer Cocoa.release(list.raw)
+        for i in 0..Frames.count(list) {
+            let item = Guide.entry(list, i)
+            let .Some(owner) = Guide.number(item, native_label("kCGWindowOwnerPID")) else { continue }
+            if Guide.value(owner) != pid { continue }
+            let .Some(layer) = Guide.number(item, native_label("kCGWindowLayer")) else { continue }
+            if Guide.value(layer) != 0 { continue }
+            let .Some(bounds) = Events.bounds(item, native_label("kCGWindowBounds")) else { continue }
+            let r = Bounds {}
+            if !Events.rect(bounds, mut r) || r.w < 360.0 || r.h < 240.0 { continue }
+            let area = screen_rect(r)
+            let frame = Frames.frame(win)
+            Frames.place(win, guide_position(area, frame.w, frame.h, Frames.visible_frame(shot_display(area))))
+            return
+        }
+    }
+}

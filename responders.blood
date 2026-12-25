@@ -118,4 +118,5 @@ pub fn register_views() {
     register_flight()
     register_location()
     register_flow()
+    register_guide()
 }

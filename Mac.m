@@ -1996,7 +1996,7 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
 }
 - (void)showAccessGuide {
     if (!captureHelp) {
-        captureHelp = [AccessPanel new];
+        captureHelp = (__bridge AccessPanel *)bs_new_guide();
         captureHelp.delegate = self;
     }
     if (statusItem) {
@@ -2035,7 +2035,8 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
     bloodshot_AccessInfo info = bs_access(access);
     if (settings)
         bs_panel_access(&preferences, &info);
-    [captureHelp displayAccess:&info];
+    if (captureHelp)
+        bs_display_access((__bridge bloodshot_NativeWindow *)captureHelp, &info);
     if (info.allowed)
         [self stopCheckingAccess];
 }
@@ -2270,7 +2271,7 @@ static bloodshot_Login loginState(SMAppServiceStatus status) {
     AccessPanel *hint = captureHelp;
     [self displayScreenAccess:AccessWaiting];
     saveSnapshot(hint, @"build/access.png");
-    [hint smoke];
+    smokeGuide(hint);
     saveSnapshot(hint, @"build/allowed.png");
     NSCAssert(![self prepareCaptureWithAccess:NO request:deny] && captureHelp == hint && !settings &&
                   requests == 1,
