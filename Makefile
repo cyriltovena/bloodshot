@@ -74,9 +74,12 @@ test: all $(TEST_BIN)
 	"$(BLOOD)" test
 	$(BIN) --smoke
 	$(TEST_BIN) --smoke
+	sh tests/install-link.sh
 run: all
 	open $(BUNDLE)
 install: all
+	@if [ -L "$(INSTALLED_APP)" ]; then \
+		echo "$(INSTALLED_APP) is a symbolic link. Use make run or set INSTALLED_APP to a different path."; exit 1; fi
 	@if [ -z "$(SIGN_IDENTITY)" ]; then \
 		echo "For the first install, set SIGN_IDENTITY to your Apple Development certificate. See README.md."; exit 1; fi
 	@if ps -ax -o comm= | grep -Fxq "$(INSTALLED_APP)/Contents/MacOS/Bloodshot"; then \

@@ -163,6 +163,8 @@ The [Blood entry point](main.blood) starts [AppKit](app.blood) and registers the
 
 The default compiler is `~/.blood/bin/blood`. Override `BLOOD` or `BUNDLE` on the make command line if needed. The app contains a single universal executable. Move the whole bundle to keep the shader, artwork and licenses with it.
 
+If you use the Homebrew link, quit Bloodshot and use `make run` to test a local build. `make install` refuses to write through a symbolic link. Set `INSTALLED_APP` to a separate path if you need a development copy.
+
 For a stable local identity across development builds, quit the installed app and use one Apple Development certificate.
 
 ```sh
