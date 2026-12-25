@@ -21,10 +21,12 @@
 ![Bloodshot measuring a 21 px gap with a 44 px target, a 50 px ruler and a note attached to pin 2](docs/bloodshot.png)
 
 <p align="center">
-  <sub>Native macOS app · Apple silicon · macOS 15 or later · Written with <a href="https://github.com/anomalyco/blood">Blood</a> and AppKit</sub>
+  <sub>Native macOS app · macOS 15 or later · Written with <a href="https://github.com/anomalyco/blood">Blood</a> and AppKit</sub>
 </p>
 
 ## Install
+
+The universal app runs on Intel and Apple silicon Macs with macOS 15 or later.
 
 ```sh
 brew install cyriltovena/tap/bloodshot
@@ -39,11 +41,11 @@ Look for the eye in the menu bar. Press <kbd>⇧⌘2</kbd> and drag to capture a
 <details>
 <summary><strong>Install without Homebrew</strong></summary>
 
-Download the [Mac archive](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.1/bloodshot-0.1.1-macos-arm64.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.1/bloodshot-0.1.1-macos-arm64.tar.gz.sha256). Open Terminal in the download folder.
+Download the [Mac archive](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.2/bloodshot-0.1.2-macos-universal.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.2/bloodshot-0.1.2-macos-universal.tar.gz.sha256). Open Terminal in the download folder.
 
 ```sh
-shasum -a 256 -c bloodshot-0.1.1-macos-arm64.tar.gz.sha256 &&
-  tar -xzf bloodshot-0.1.1-macos-arm64.tar.gz
+shasum -a 256 -c bloodshot-0.1.2-macos-universal.tar.gz.sha256 &&
+  tar -xzf bloodshot-0.1.2-macos-universal.tar.gz
 ```
 
 Move the complete `Bloodshot.app` from the extracted folder to **Applications**. Open it there.
@@ -131,6 +133,7 @@ Use an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [B
 git clone https://github.com/cyriltovena/bloodshot.git
 cd bloodshot
 ~/.blood/bin/blood toolchain install 0.0.23
+export BLOOD_TOOLCHAIN=0.0.23
 make test
 make run
 ```
@@ -156,7 +159,7 @@ For later updates, quit Bloodshot and run `make install`. The Makefile reuses th
 
 Tests use synthetic images, simulated permission responses and a private clipboard. They do not capture your screen, register global shortcuts, change login items or send anything to a chat. The README shows the native editor and an exported image from the synthetic [Leech](https://github.com/cyriltovena/leech) example. To refresh them, inspect `build/editor.png` and `build/move.png` before you copy them to `docs/`.
 
-`make release` builds and tests a separate arm64 app. It verifies the deployment target, signatures and extracted bundle. It writes the archive and SHA-256 checksum to `dist/`.
+`make release` tests the app on the build Mac. It checks both architectures in the executable and library, their deployment targets, signatures and the extracted bundle. It writes the archive and SHA-256 checksum to `dist/`. On an Intel Mac, run `mkdir -p build && Bloodshot.app/Contents/MacOS/Bloodshot --smoke` from the extracted directory. The test saves sample images in `build/`.
 
 </details>
 
