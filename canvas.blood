@@ -181,6 +181,7 @@ pub fn draw_canvas(s: Session, photo: Image, image: Bounds, saved: MarkList, ori
 // never expose an incomplete surface, especially during redaction.
 @export("bs_render_sheet")
 pub fn render_sheet(s: Session, photo: Image, comparison: bool, marks: MarkList) -> Option<Bitmap> {
+    if !can_export(s) { return .None }
     let plan = sheet(s.doc, comparison)
     provide { Graphics, Marks } {
         Graphics.save(Graphics.contexts())

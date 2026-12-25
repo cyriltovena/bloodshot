@@ -190,6 +190,25 @@ test "native peers get their editor messages and geometry from the scene" {
     assert tools == 11 && copies == 1
 }
 
+test "a pending redaction blocks every export control until release" {
+    let s = Session { tool: .Redact, doc: Document { width: 1100, height: 300 } }
+    let view = ViewState { width: 1020.0, height: 640.0 }
+    s.gesture = begin(s.doc, s.tool, pt(20.0, 40.0), Click {})
+    let m = view_model(s, view)
+    let peers = scene_buffer()
+    let count = frame(m, mut peers)
+    let blocked = 0u64
+    for p in peers[0..count] {
+        if p.action.part == .Copy || p.action.part == .Save || p.action.part == .Preview {
+            assert p.disabled && route(mut m, p.id, 0).part == .None
+            blocked += 1
+        }
+    }
+    assert blocked == 3 && !can_export(s)
+    assert finish_gesture(mut s, Shape {}, false).edit == .Ignore
+    assert refresh_model(s, view, mut m) && m.can_export
+}
+
 test "P selects pins then toggles the new pin style like the toolbar" {
     let m = Model { width: 780.0, height: 520.0, image_w: 1100, image_h: 300 }
     let peers = scene_buffer()

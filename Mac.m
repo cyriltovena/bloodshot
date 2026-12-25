@@ -1152,8 +1152,10 @@ typedef struct {
     pending = nil;
     bloodshot_Shape shape = m ? m.shape : (bloodshot_Shape){0};
     bloodshot_Commit change = bs_release(&session, &shape, m != nil);
-    if (change.edit == bloodshot_Edit_Ignore)
+    if (change.edit == bloodshot_Edit_Ignore) {
+        [self updateScene];
         return;
+    }
     if (change.edit == bloodshot_Edit_Write) {
         [self editCard:original ?: m];
         return;
@@ -1283,7 +1285,7 @@ typedef struct {
         return self.window.undoManager.canUndo;
     if (action == @selector(redo:))
         return self.window.undoManager.canRedo;
-    return action == @selector(show) || photo != nil;
+    return action == @selector(show) || bs_can_export(&session);
 }
 - (void)openFile {
     [self show];
@@ -1443,6 +1445,8 @@ typedef struct {
     return p;
 }
 - (void)save {
+    if (!bs_can_export(&session))
+        return;
     [self finishCard:YES];
     NSSavePanel *panel = NSSavePanel.savePanel;
     panel.allowedContentTypes = @[ UTTypePNG ];
@@ -1931,8 +1935,20 @@ typedef struct {
     invalidCover.mask = (bloodshot_Bounds){session.doc.width, 0, 20, 20};
     NSCAssert(![self renderRegion:invalidCover], @"a cover outside the photo must fail");
     [self choose:tools[Redact]];
-    [self dragFrom:P(20, 150) to:P(320, 270)];
+    NSInteger beforeCover = pb.changeCount;
+    [self mouseDown:[self mouseEvent:NSEventTypeLeftMouseDown atPixel:P(20, 150)]];
+    [self mouseDragged:[self mouseEvent:NSEventTypeLeftMouseDragged atPixel:P(320, 270)]];
+    NSCAssert(!copyButton.enabled && ![self validateUserInterfaceItem:copy] &&
+                  !self.annotated && !self.sheet && ![self writeImage] && pb.changeCount == beforeCover,
+              @"a redaction preview must never expose the original on the clipboard or in an export");
+    [self mouseUp:[self mouseEvent:NSEventTypeLeftMouseUp atPixel:P(320, 270)]];
     NSCAssert(self.hasUnsavedChanges, @"the first edit after copy must be protected");
+    NSCAssert(copyButton.enabled && [self validateUserInterfaceItem:copy] && [self writeImage],
+              @"copy must resume after applying a redaction");
+    NSBitmapImageRep *covered = [NSBitmapImageRep imageRepWithData:[pb dataForType:NSPasteboardTypePNG]];
+    NSCAssert(covered && [covered colorAtX:125 y:210].redComponent < .01, @"the copied cover leaked");
+    [self dragFrom:P(150, 100) to:P(150, 100)];
+    NSCAssert(copyButton.enabled && !self.hasUnsavedChanges, @"an empty cover must restore Copy without an edit");
     [self choose:tools[Move]];
     [self dragFrom:P(20, 150) to:P(320, 270)];
     [self dragFrom:P(60, 200) to:P(420, 200)];

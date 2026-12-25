@@ -16,6 +16,7 @@ extern service Transfer {
 
 @export("bs_copy_image")
 pub fn copy_image(mut s: Session, clipboard: Option<Pasteboard>, image: Option<Encoded>) -> bool {
+    if !can_export(s) { return false }
     let .Some(board) = clipboard else { return false }
     let .Some(png) = image else { return false }
     provide { Transfer } {
@@ -40,6 +41,7 @@ pub fn copy_text(clipboard: Option<Pasteboard>, text: Option<NativeString>) -> b
 
 @export("bs_save_image")
 pub fn save_image(mut s: Session, image: Option<Encoded>, destination: Option<Destination>) -> bool {
+    if !can_export(s) { return false }
     let .Some(png) = image else { return false }
     let .Some(url) = destination else { return false }
     provide { Transfer } {

@@ -5,7 +5,7 @@ Package {
         symbols: [
             // Entry points called by the native host and icon tool
             "bs_access", "bs_alignment", "bs_arrival", "bs_arrow", "bs_authorize", "bs_backdrop",
-            "bs_binding", "bs_bitmap", "bs_can_capture", "bs_canvas", "bs_capture", "bs_card",
+            "bs_binding", "bs_bitmap", "bs_can_capture", "bs_can_export", "bs_canvas", "bs_capture", "bs_card",
             "bs_change_motion", "bs_choice", "bs_close_on_copy", "bs_color", "bs_column", "bs_commit_note",
             "bs_copy_image", "bs_copy_text", "bs_cursor_tile", "bs_defaults", "bs_dimension",
             "bs_discard_alert", "bs_display", "bs_drag", "bs_encode", "bs_flow", "bs_gap_alert",

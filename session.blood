@@ -21,11 +21,21 @@ pub struct ViewState {
 
 fn displaced(doc: Document) -> bool { doc.offset.x != 0.0 || doc.offset.y != 0.0 }
 
+// Until mouse-up, the black rectangle is only a canvas overlay. The source
+// and both export panels still contain the pixels underneath it.
+@export("bs_can_export")
+pub fn export_allowed(s: Session) -> bool { can_export(s) }
+
+fn can_export(s: Session) -> bool {
+    s.doc.width > 0 && !(s.gesture.kind == .Draw && s.gesture.initial.tool == .Redact)
+}
+
 fn view_model(s: Session, view: ViewState) -> Model {
     Model {
         width: view.width, height: view.height, image_w: s.doc.width, image_h: s.doc.height
         tool: s.tool, axis: s.axis, points: s.points, dot_pins: s.dot_pins, displaced: displaced(s.doc)
-        writing: view.writing, can_undo: view.can_undo, offer_login: s.offer_login, capturing: s.capturing
+        writing: view.writing, can_undo: view.can_undo, can_export: can_export(s)
+        offer_login: s.offer_login, capturing: s.capturing
     }
 }
 

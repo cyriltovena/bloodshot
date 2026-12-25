@@ -13,6 +13,7 @@ pub struct Model {
     axis: Axis = .Auto
     displaced: bool = false, points: bool = false, writing: bool = false
     offer_login: bool = false, capturing: bool = false, can_undo: bool = false
+    can_export: bool = true
     screen: Screen = .Main
     dot_pins: bool = false
 }
@@ -198,8 +199,8 @@ fn toolbar(m: Model, mut v: ui.View<Action>) {
         v.spacer("undoGap", .Fixed(12.0), .Fill)
         v.row("export", ui.Box { w: .Fixed(100.0), h: .Fixed(30.0), gap: 2.0 }) { mut v =>
             icon(mut v, "undo", "arrow.uturn.backward", "Undo (⌘Z)", .Undo, 32.0, !m.can_undo)
-            icon(mut v, "preview", "eye", "Preview Image (⌘P)", .Preview, 32.0, false)
-            icon(mut v, "save", "square.and.arrow.down", "Save PNG (⌘S)", .Save, 32.0, false)
+            icon(mut v, "preview", "eye", "Preview Image (⌘P)", .Preview, 32.0, !m.can_export)
+            icon(mut v, "save", "square.and.arrow.down", "Save PNG (⌘S)", .Save, 32.0, !m.can_export)
         }
     }
 }
@@ -226,7 +227,7 @@ fn editor(m: Model, mut v: ui.View<Action>) {
                 surface(mut v, "hint", .Hint, .Fill, .Fixed(18.0))
             }
             v.button_box("copy", "  Copy   ⌘C", .Fixed(132.0), .Fixed(34.0), accent(mut v), Action { part: .Copy })
-            v.describe(0, "Copy the annotated image (⌘C)")
+            v.describe(if m.can_export { 0 } else { ui.DISABLED }, "Copy the annotated image (⌘C)")
         }
     }
 }
