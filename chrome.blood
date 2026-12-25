@@ -28,9 +28,9 @@ priv fn draw_tool(e: Element) needs { Graphics } {
         shade(pill, rgb(e.background), rgb(0xb00022), 90.0)
     }
     // Key dispatch pauses during text input, but the key cap remains visible.
-    let letter = Graphics.string([std.text.ascii_upper(TOOLS[tool_index(e.action.tool)].key)])
+    let letter = native_bytes([std.text.ascii_upper(TOOLS[tool_index(e.action.tool)].key)])
     let ink = rgb(if e.selected { 0xffe6e9 } else { 0xb38892 })
-    centered_text(letter, pt(r.x + r.w - 8.0, center(r).y), Graphics.mono(10.0, ink))
+    centered_text(letter, pt(r.x + r.w - 8.0, center(r).y), mono_style(10.0, ink))
 }
 
 @export("bs_backdrop")
@@ -90,9 +90,9 @@ pub fn draw_choice(style: Element, face: ButtonFace, glyph: Image, title: Native
         let size = Graphics.image_size(glyph)
         let r = rect(std.f64.round(x - size.x / 2.0), std.f64.round(26.0 - size.y / 2.0), size.x, size.y)
         Graphics.image(glyph, r, Bounds {}, 2, 1.0, true, 0)
-        centered_text(title, pt(x, 54.0), Graphics.semibold(style.size.to_f64(), rgb(style.ink)))
+        centered_text(title, pt(x, 54.0), semibold_style(style.size.to_f64(), rgb(style.ink)))
         if Graphics.length(key) != 0 {
-            let attrs = Graphics.medium(12.0, rgb(0xffdddf))
+            let attrs = medium_style(12.0, rgb(0xffdddf))
             let w = std.f64.ceil(Graphics.size(key, attrs).x) + 16.0
             let cap = rounded(rect(std.f64.round(x - w / 2.0), 70.0, w, 20.0), 6.0)
             fill(cap, Graphics.alpha(black, 0.18))

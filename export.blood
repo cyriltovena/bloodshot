@@ -1,7 +1,12 @@
 namespace bloodshot
 
 extern service Bitmaps {
-    fn create(width: i64, height: i64) -> Option<Bitmap> = "BSBitmap"
+    @objc_class("NSBitmapImageRep") fn bitmaps() -> NativeClass
+    @objc("alloc") fn alloc(cls: NativeClass) -> Bitmap
+    @objc("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:")
+    fn create(rep: Bitmap, planes: u64, w: i64, h: i64, bits: i64, samples: i64, alpha: bool, planar: bool,
+        space: NativeString, row_bytes: i64, pixel_bits: i64) -> Option<Bitmap>
+    @objc("autorelease") fn temporary(rep: Bitmap) -> Bitmap
     @objc("graphicsContextWithBitmapImageRep:") fn context(cls: NativeClass, image: Bitmap) -> Option<Context>
     @objc("CGContext") fn quartz(ctx: Context) -> Option<Quartz>
     @objc("graphicsContextWithCGContext:flipped:") fn flipped(cls: NativeClass, ctx: Quartz, flip: bool) -> Option<Context>
@@ -14,7 +19,12 @@ extern service Bitmaps {
 @export("bs_bitmap")
 pub fn bitmap(width: i64, height: i64) -> Option<Bitmap> {
     if width <= 0 || height <= 0 { return .None }
-    provide { Bitmaps } { Bitmaps.create(width, height) }
+    provide { Graphics, Bitmaps } {
+        let rep = Bitmaps.alloc(Bitmaps.bitmaps())
+        let .Some(image) = Bitmaps.create(rep, 0, width, height, 8, 4, true, false,
+            native_label("NSDeviceRGBColorSpace"), 0, 0) else { return .None }
+        .Some(Bitmaps.temporary(image))
+    }
 }
 
 // The caller saves and restores the current graphics state. Flipping the

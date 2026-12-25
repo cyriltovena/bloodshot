@@ -48,18 +48,30 @@ extern service Graphics {
     @objc("drawInRect:") fn draw_image(photo: Image, move r: Bounds)
     @objc("size") fn image_size(photo: Image) -> Point
 
-    fn string(text: [u8]) -> NativeString = "BSString"
-    fn decimal(value: f64, mut out: [u8]) -> i32 = "BSDecimal"
+    @objc_class("NSString") fn strings() -> NativeClass
+    @objc("alloc") fn alloc_string(cls: NativeClass) -> NativeString
+    @objc("initWithBytes:length:encoding:")
+    fn utf8(obj: NativeString, @ptr data: [u8], length: u64, encoding: u64) -> NativeString
+    @objc("autorelease") fn temporary(text: NativeString) -> NativeString
+    @objc("stringByAppendingString:") fn append_text(text: NativeString, suffix: NativeString) -> NativeString
+    @objc("hasSuffix:") fn ends(text: NativeString, suffix: NativeString) -> bool
+    fn decimal(mut out: [u8], format: std.ffi.CStr, ...value: f64) -> i32 = "snprintf"
     @objc("length") fn length(text: NativeString) -> u64
     @objc("sizeWithAttributes:") fn size(text: NativeString, attrs: Attributes) -> Point
     @objc("drawAtPoint:withAttributes:") fn label(text: NativeString, move p: Point, attrs: Attributes)
     @objc("drawWithRect:options:attributes:") fn note(text: NativeString, move r: Bounds, flags: i64, attrs: Attributes)
-    fn regular(size: f64, ink: Color) -> Attributes = "BSRegular"
-    fn mono(size: f64, ink: Color) -> Attributes = "BSMono"
-    fn medium(size: f64, ink: Color) -> Attributes = "BSMedium"
-    fn semibold(size: f64, ink: Color) -> Attributes = "BSSemibold"
-    fn paragraph(size: f64, alignment: i64) -> Attributes = "BSParagraph"
-    fn note_size(text: NativeString, size: f64, width: f64) -> Point = "BSNoteSize"
+    @objc_class("NSFont") fn fonts() -> NativeClass
+    @objc("systemFontOfSize:weight:") fn system_font(cls: NativeClass, size: f64, weight: f64) -> Font
+    @objc("monospacedSystemFontOfSize:weight:") fn mono_font(cls: NativeClass, size: f64, weight: f64) -> Font
+    @objc_class("NSDictionary") fn dictionaries() -> NativeClass
+    @objc("dictionaryWithObjects:forKeys:count:")
+    fn attributes(cls: NativeClass, @ptr values: [u64], @ptr keys: [NativeString], count: u64) -> Attributes
+    @objc_class("NSMutableParagraphStyle") fn paragraphs() -> NativeClass
+    @objc("new") fn paragraph(cls: NativeClass) -> NativeView
+    @objc("setAlignment:") fn align(style: NativeView, value: i64)
+    @objc("release") fn release_style(style: NativeView)
+    @objc("boundingRectWithSize:options:attributes:")
+    fn measure(text: NativeString, move size: Point, flags: i64, attrs: Attributes) -> Bounds
 
     @objc_class("NSGraphicsContext") fn contexts() -> NativeClass
     @objc("saveGraphicsState") fn save(cls: NativeClass)
@@ -166,5 +178,5 @@ fn centered_text(text: NativeString, mid: Point, attrs: Attributes) needs { Grap
     Graphics.label(text, origin, attrs)
 }
 fn native_label(text: str) -> NativeString needs { Graphics } {
-    Graphics.string(text)
+    native_bytes(text)
 }

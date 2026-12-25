@@ -15,8 +15,11 @@ const ROUNDED_FIELD: u64 = 1
 extern service EditorViews {
     @objc("fittingSize") fn fit(view: NativeView) -> Point
     @objc("frame") fn frame(view: NativeView) -> Bounds
-    fn glyph(image: Image) -> Image = "BSToolSymbol"
-    fn size(size: f64, semibold: bool) -> SymbolConfig = "BSSymbolSize"
+    @objc("configurationWithPointSize:weight:") fn size(cls: NativeClass, size: f64, weight: f64) -> SymbolConfig
+    @objc("imageWithSize:flipped:drawingHandler:")
+    fn icon_image(cls: NativeClass, move size: Point, flipped: bool, action: objc.ObjcBlock<fn(move Bounds) -> bool>) -> Image
+    @objc_block("repeatable") fn draw(f: (move Bounds) -> bool) -> objc.ObjcBlock<fn(move Bounds) -> bool>
+    @objc("setTemplate:") fn template(image: Image, flag: bool)
     @objc("configurationByApplyingConfiguration:") fn apply(base: SymbolConfig, ink: SymbolConfig) -> SymbolConfig
     @objc("setSymbolConfiguration:") fn configure(v: NativeView, c: SymbolConfig)
     @objc("setImageHugsTitle:") fn hug(v: NativeView, value: bool)
@@ -118,12 +121,31 @@ priv fn icon_button(v: NativeView, e: Element, image: Image, help: NativeString)
         }
         _ => {
             Controls.tint(v, rgb(e.ink))
-            if e.action.part == .CaptureMenu { EditorViews.configure(v, EditorViews.size(10.0, true)) }
+            if e.action.part == .CaptureMenu { EditorViews.configure(v, EditorViews.size(Controls.configurations(), 10.0, SEMIBOLD_WEIGHT)) }
         }
     }
 }
 
-priv fn editor_button(v: NativeView, e: Element) needs { Controls, Graphics, EditorViews, Layers } {
+// The symbol is resolved at draw time, so moving to a Retina display does
+// not scale a cached bitmap. Capture only the index, never a borrowed image.
+priv fn tool_glyph(index: u64) -> Image needs { Graphics, EditorViews, objc.BlockRuntime } {
+    let handler = EditorViews.draw() { move frame =>
+        let t = TOOLS[index]
+        let image = symbol(t.icon, t.name)
+        let size = Graphics.image_size(image)
+        let scale = 16.0 / std.num.max(size.x, size.y)
+        let w = std.f64.round(size.x * scale)
+        let h = std.f64.round(size.y * scale)
+        Graphics.draw_image(image, rect(std.f64.round(9.0 - w / 2.0), std.f64.round(center(frame).y - h / 2.0), w, h))
+        true
+    }
+    defer objc.block_release(move handler)
+    let icon = EditorViews.icon_image(Graphics.images(), pt(24.0, 18.0), false, handler)
+    EditorViews.template(icon, true)
+    icon
+}
+
+priv fn editor_button(v: NativeView, e: Element) needs { Controls, Graphics, EditorViews, Layers, objc.BlockRuntime } {
     let title = element_text(e.text)
     let help = element_text(e.help)
     Controls.title(v, title)
@@ -136,7 +158,7 @@ priv fn editor_button(v: NativeView, e: Element) needs { Controls, Graphics, Edi
             Controls.tooltip(v, native_label(mode.hint))
             let white = Graphics.stops(Graphics.arrays(), [Graphics.white(Graphics.colors())], 1)
             let ink = Controls.palette(Controls.configurations(), white)
-            let style = EditorViews.apply(EditorViews.size(22.0, false), ink)
+            let style = EditorViews.apply(EditorViews.size(Controls.configurations(), 22.0, MEDIUM_WEIGHT), ink)
             Controls.image(v, Controls.configure(symbol(mode.icon, mode.title), style))
         }
         .Open | .Paste => {
@@ -150,7 +172,7 @@ priv fn editor_button(v: NativeView, e: Element) needs { Controls, Graphics, Edi
             let i = tool_index(e.action.tool)
             let t = TOOLS[i]
             Controls.tag(v, i.to_i64())
-            Controls.image(v, EditorViews.glyph(symbol(t.icon, t.name)))
+            Controls.image(v, tool_glyph(i))
             Controls.position(v, IMAGE_LEADING)
             let key = std.text.from_utf8_lossy([std.text.ascii_upper(t.key)])
             Controls.tooltip(v, native_label("${t.hint}  ($key)"))
@@ -159,7 +181,7 @@ priv fn editor_button(v: NativeView, e: Element) needs { Controls, Graphics, Edi
             EditorViews.bordered(v, false)
             let _ = panel_layer(v, rgb(e.background), e.radius.to_f64())
             Controls.tint(v, rgb(e.ink))
-            Controls.font(v, Controls.semibold(e.size.to_f64()))
+            Controls.font(v, semibold_font(e.size.to_f64()))
             Controls.image(v, symbol("doc.on.doc", "Copy"))
             Controls.position(v, IMAGE_LEADING)
             EditorViews.hug(v, true)
@@ -188,7 +210,7 @@ priv fn refresh(v: NativeView, e: Element) needs { Controls, Graphics, EditorVie
         .SelectTool => {
             Controls.tint(v, rgb(e.ink))
             let size = e.size.to_f64()
-            Controls.font(v, if e.selected { Controls.medium(size) } else { Controls.regular(Controls.fonts(), size) })
+            Controls.font(v, if e.selected { medium_font(size) } else { Controls.regular(Controls.fonts(), size) })
             EditorViews.selected(v, e.selected)
         }
         .Units => Controls.title(v, element_text(e.text))
@@ -206,7 +228,7 @@ extern service Host {
     @objc("mountPeer:element:") fn mount(owner: Receiver, v: NativeView, e: Element)
 }
 
-priv fn create_peer(owner: Receiver, e: Element, welcome: bool) -> NativeView needs { Host, Controls, Graphics, Layers, EditorViews, Windows } {
+priv fn create_peer(owner: Receiver, e: Element, welcome: bool) -> NativeView needs { Host, Controls, Graphics, Layers, EditorViews, Windows, objc.BlockRuntime } {
     let v = match e.action.part {
         .WelcomeTitle | .SidebarTitle => app_title(Host.custom(owner, e), e.action.part == .SidebarTitle)
         .LoginOffer => {
@@ -237,7 +259,7 @@ pub fn present_editor(owner: Receiver, model: Model, previous: [Element], mut ou
     let layout = Layout { count }
     if count > out.len() { return layout }
     let delta = changes(previous, out[0..count])
-    provide { Host, Controls, Graphics, Layers, EditorViews, Windows } {
+    provide { Host, Controls, Graphics, Layers, EditorViews, Windows, objc.BlockSys, objc.DarwinBlockRuntime } {
         for i in 0..previous.len() {
             if (delta.hide & (1u64 << i)) == 0 { continue }
             if Host.peer(owner, previous[i].id) is .Some(v) { Controls.hide(v, true) }

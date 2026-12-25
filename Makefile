@@ -13,7 +13,7 @@ NOTICES = third-party/blood/LICENSE third-party/blood/THIRD-PARTY-NOTICES.md thi
 
 .PHONY: all test run install release
 all: $(BIN)
-build/$(LIB): $(wildcard *.blood) Cocoa.m package.lock Info.plist Makefile
+build/$(LIB): $(wildcard *.blood) package.lock Info.plist Makefile
 	mkdir -p build/arm64 build/x86_64
 	"$(BLOOD)" pkg fetch --frozen
 	BLOOD_CPU=generic MACOSX_DEPLOYMENT_TARGET=$(MIN_MACOS) "$(BLOOD)" build bloodshot \

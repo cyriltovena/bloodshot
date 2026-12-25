@@ -47,7 +47,7 @@ fn tool_index(tool: Tool) -> u64 {
 
 @export("bs_tool_key")
 pub fn tool_key(tool: Tool) -> NativeString {
-    provide { Graphics } { Graphics.string([TOOLS[tool_index(tool)].key]) }
+    provide { Graphics } { native_bytes([TOOLS[tool_index(tool)].key]) }
 }
 
 // Pixel operations read the source. Pins and markup go on the proposal.

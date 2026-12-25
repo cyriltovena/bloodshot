@@ -7,7 +7,7 @@ namespace bloodshot
 @repr(transparent) @derive(Copy) pub struct Destination { priv raw: u64 }
 
 extern service Transfer {
-    fn prepare(board: Pasteboard, png: bool) -> NativeString = "BSPreparePasteboard"
+    @objc("prepareForNewContentsWithOptions:") fn prepare(board: Pasteboard, options: u64) -> i64
     @objc("length") fn size(data: Encoded) -> u64
     @objc("setData:forType:") fn data(board: Pasteboard, data: Encoded, kind: NativeString) -> bool
     @objc("setString:forType:") fn text(board: Pasteboard, text: NativeString, kind: NativeString) -> bool
@@ -19,9 +19,10 @@ pub fn copy_image(mut s: Session, clipboard: Option<Pasteboard>, image: Option<E
     if !can_export(s) { return false }
     let .Some(board) = clipboard else { return false }
     let .Some(png) = image else { return false }
-    provide { Transfer } {
+    provide { Graphics, Transfer } {
         if Transfer.size(png) == 0 { return false }
-        let kind = Transfer.prepare(board, true)
+        let kind = native_label("public.png")
+        let _ = Transfer.prepare(board, 1) // NSPasteboardContentsCurrentHostOnly
         if !Transfer.data(board, png, kind) { return false }
     }
     s.exported = true
@@ -34,7 +35,8 @@ pub fn copy_text(clipboard: Option<Pasteboard>, text: Option<NativeString>) -> b
     let .Some(value) = text else { return false }
     provide { Graphics, Transfer } {
         if Graphics.length(value) == 0 { return false }
-        let kind = Transfer.prepare(board, false)
+        let kind = native_label("public.utf8-plain-text")
+        let _ = Transfer.prepare(board, 1)
         Transfer.text(board, value, kind)
     }
 }
@@ -44,7 +46,7 @@ pub fn save_image(mut s: Session, image: Option<Encoded>, destination: Option<De
     if !can_export(s) { return false }
     let .Some(png) = image else { return false }
     let .Some(url) = destination else { return false }
-    provide { Transfer } {
+    provide { Graphics, Transfer } {
         if Transfer.size(png) == 0 || !Transfer.write(png, url, true) { return false }
     }
     s.exported = true

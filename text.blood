@@ -31,7 +31,7 @@ extern service TextKit {
 @export("bs_placeholder")
 pub fn placeholder(size: f64) {
     provide { Graphics } {
-        Graphics.label(native_label(NOTE_PLACEHOLDER), pt(2.0, 0.0), Graphics.medium(size, rgb(0xffc9d0)))
+        Graphics.label(native_label(NOTE_PLACEHOLDER), pt(2.0, 0.0), medium_style(size, rgb(0xffc9d0)))
     }
 }
 
@@ -65,7 +65,7 @@ pub fn layout_note(card: NativeView, writer: NativeView, item: Annotation, image
         Controls.place(card, layout.bounds)
         let size = match TextKit.font(writer) { .Some(font) => TextKit.points(font), .None => 0.0 }
         if size != layout.size {
-            Controls.font(writer, Controls.medium(layout.size))
+            Controls.font(writer, medium_font(layout.size))
         }
         Controls.place(writer, layout.text)
         let actual = TextKit.bounds(writer)

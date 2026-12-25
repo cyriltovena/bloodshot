@@ -37,13 +37,13 @@ fn measure_card(mark: Shape, image: Bounds, zoom: f64, text: NativeString, editi
     let empty = Graphics.length(text) == 0
     let content = if empty { native_label(if mark.tool == .Pin { NOTE_PLACEHOLDER } else { "Type here" }) } else { text }
     let type = text_metrics(mark, image, zoom)
-    let size = Graphics.note_size(content, type.size, type.width)
+    let size = note_size(content, type.size, type.width)
     card_layout(mark, image, zoom, MeasuredText { width: size.x, height: size.y, editing, empty })
 }
 
 priv fn decimal(value: f64) -> str needs { Graphics } {
     let buf = [0u8; 32]
-    let n = Graphics.decimal(value, mut buf)
+    let n = Graphics.decimal(mut buf, c"%g", value)
     assert n > 0 && n.to_u64() < buf.len()
     std.text.from_utf8_lossy(buf[0..n.to_u64()])
 }
@@ -67,11 +67,11 @@ pub fn gap_label(mark: Shape, points: bool) -> NativeString {
 priv fn draw_measurement(text: str, image: Bounds, area: Bounds, vertical: bool) needs { Graphics } {
     let title = native_label(text)
     let ink = rgb(0x210606)
-    let width = Graphics.size(title, Graphics.mono(14.0, ink)).x
+    let width = Graphics.size(title, mono_style(14.0, ink)).x
     let badge = measurement(image, area, width, vertical)
     let scale = badge.h / 26.0
     fill(rounded(badge, 6.0 * scale), rgb(0xff715d))
-    centered_text(title, center(badge), Graphics.mono(14.0 * scale, ink))
+    centered_text(title, center(badge), mono_style(14.0 * scale, ink))
 }
 
 fn annotation_bounds(item: Annotation, image: Bounds, zoom: f64) -> Bounds needs { Graphics } {
@@ -99,10 +99,10 @@ priv fn draw_annotation(item: Annotation, image: Bounds, zoom: f64, points: bool
                 Graphics.ink(Graphics.alpha(rgb(op.color), op.size))
                 Graphics.highlight(r, 2)
             }
-            .Number => centered_text(native_label("${item.shape.number}"), center(r), Graphics.mono(op.size, rgb(op.color)))
+            .Number => centered_text(native_label("${item.shape.number}"), center(r), mono_style(op.size, rgb(op.color)))
             .Measure => draw_measurement(dimension(item.shape, points), image, r, item.shape.a.x == item.shape.b.x)
             // Use the same line fragment origin and font leading as BSNoteSize.
-            .Note => Graphics.note(item.text, r, 3, Graphics.paragraph(op.size, item.alignment))
+            .Note => Graphics.note(item.text, r, 3, paragraph_style(op.size, item.alignment))
         }
     }
 }
@@ -194,7 +194,7 @@ pub fn render_sheet(s: Session, photo: Image, comparison: bool, marks: MarkList)
             let panel = plan.panels[i]
             if plan.count == 2 {
                 let title = native_label(if panel.proposal { "Proposed" } else { "Original" })
-                Graphics.label(title, panel.label, Graphics.medium(15.0, rgb(0xffffff)))
+                Graphics.label(title, panel.label, medium_style(15.0, rgb(0xffffff)))
             }
             draw_capture(s.doc, photo, panel.image, Canvas { proposal: panel.proposal, points: s.points },
                          VisibleMarks { saved: marks })

@@ -1,0 +1,58 @@
+namespace bloodshot
+
+// AppKit exports the system weights as single-precision values promoted
+// to CGFloat. Use those same values for symbol and text configuration.
+const MEDIUM_WEIGHT: f64 = 0.23000000417232513
+const SEMIBOLD_WEIGHT: f64 = 0.30000001192092896
+
+fn native_bytes(bytes: [u8]) -> NativeString needs { Graphics } {
+    let obj = Graphics.alloc_string(Graphics.strings())
+    Graphics.temporary(Graphics.utf8(obj, bytes, bytes.len(), 4))
+}
+
+fn medium_font(size: f64) -> Font needs { Graphics } {
+    Graphics.system_font(Graphics.fonts(), size, MEDIUM_WEIGHT)
+}
+
+fn semibold_font(size: f64) -> Font needs { Graphics } {
+    Graphics.system_font(Graphics.fonts(), size, SEMIBOLD_WEIGHT)
+}
+
+fn attributes(font: Font, ink: Color) -> Attributes needs { Graphics } {
+    Graphics.attributes(Graphics.dictionaries(), [font.raw, ink.raw],
+        [native_label("NSFont"), native_label("NSColor")], 2)
+}
+
+fn regular_style(size: f64, ink: Color) -> Attributes needs { Graphics } {
+    attributes(Graphics.system_font(Graphics.fonts(), size, 0.0), ink)
+}
+
+fn medium_style(size: f64, ink: Color) -> Attributes needs { Graphics } {
+    attributes(medium_font(size), ink)
+}
+
+fn semibold_style(size: f64, ink: Color) -> Attributes needs { Graphics } {
+    attributes(semibold_font(size), ink)
+}
+
+fn mono_style(size: f64, ink: Color) -> Attributes needs { Graphics } {
+    attributes(Graphics.mono_font(Graphics.fonts(), size, MEDIUM_WEIGHT), ink)
+}
+
+fn paragraph_style(size: f64, alignment: i64) -> Attributes needs { Graphics } {
+    let style = Graphics.paragraph(Graphics.paragraphs())
+    defer Graphics.release_style(style)
+    Graphics.align(style, alignment)
+    let values = [medium_font(size).raw, style.raw, Graphics.white(Graphics.colors()).raw]
+    let keys = [native_label("NSFont"), native_label("NSParagraphStyle"), native_label("NSColor")]
+    Graphics.attributes(Graphics.dictionaries(), values, keys, 3)
+}
+
+fn note_size(text: NativeString, size: f64, width: f64) -> Point needs { Graphics } {
+    let content = if Graphics.ends(text, native_label("\n")) {
+        Graphics.append_text(text, native_label(" "))
+    } else { text }
+    let attrs = Graphics.attributes(Graphics.dictionaries(), [medium_font(size).raw], [native_label("NSFont")], 1)
+    let r = Graphics.measure(content, pt(width, 1.7976931348623157e308), 3, attrs)
+    pt(r.w, r.h)
+}
