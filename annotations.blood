@@ -25,6 +25,12 @@ fn fit_image(area: Bounds, w: i64, h: i64) -> Bounds {
     Bounds { x: area.x + (area.w - width) / 2.0, y: area.y + (area.h - height) / 2.0, w: width, h: height }
 }
 
+fn overlap(a: Bounds, b: Bounds) -> f64 {
+    let w = std.num.min(a.x + a.w, b.x + b.w) - std.num.max(a.x, b.x)
+    let h = std.num.min(a.y + a.h, b.y + b.h) - std.num.max(a.y, b.y)
+    std.num.max(0.0, w) * std.num.max(0.0, h)
+}
+
 priv fn inside(image: Bounds, rect: Bounds) -> Bounds {
     Bounds {
         x: std.num.max(image.x, std.num.min(image.x + image.w - rect.w, rect.x))
@@ -148,20 +154,72 @@ fn finish_note(mut mark: Shape, edit: NoteChange) -> NoteEdit {
 
 fn mark_scale(width: f64) -> f64 { std.num.clamp(width / 1100.0, 1.0, 2.5) }
 
-fn measurement(image: Bounds, mark: Bounds, text_width: f64, vertical: bool) -> Bounds {
+@derive(Copy)
+struct Obstacle { bounds: Bounds, ruler: bool = false }
+
+fn label_space(bounds: Bounds, scale: f64) -> Obstacle {
+    let margin = 5.0 * scale
+    Obstacle { bounds: inset(bounds, -margin, -margin) }
+}
+
+fn ruler_space(mark: Bounds, scale: f64) -> Obstacle {
+    // The ticks extend 8 units from the line, plus the 2-unit stroke radius.
+    let margin = 11.0 * scale
+    Obstacle { bounds: inset(mark, -margin, -margin), ruler: true }
+}
+
+priv fn clearance(mark: Bounds, obstacle: Bounds, vertical: bool, flip: bool) -> f64 {
+    if vertical {
+        if flip { mark.x - obstacle.x } else { obstacle.x + obstacle.w - mark.x - mark.w }
+    } else {
+        if flip { obstacle.y + obstacle.h - mark.y - mark.h } else { mark.y - obstacle.y }
+    }
+}
+
+fn measurement(image: Bounds, mark: Bounds, text_width: f64, vertical: bool, avoid: [Obstacle]) -> Bounds {
     let width = text_width + 16.0
     let scale = std.num.min(mark_scale(image.w), std.num.min(image.w / width, image.h / 26.0))
     let w = width * scale
     let h = 26.0 * scale
     let gap = 12.0 * scale
-    let x = mark.x + (mark.w - w) / 2.0
-    let y = mark.y - h - gap
-    if vertical {
-        y = mark.y + (mark.h - h) / 2.0
-        x = mark.x + mark.w + gap
-        if x + w > image.x + image.w { x = mark.x - gap - w }
-    } else if y < image.y { y = mark.y + mark.h + gap }
-    inside(image, Bounds { x, y, w, h })
+    let best = Bounds {}
+    let least_text = 0.0
+    let least_ink = 0.0
+    // Try both sides, from the midpoint to the ends. For short rulers
+    // step just past the nearest obstruction, with bounded work per frame.
+    for _ in 0..3 {
+        let next_gap: f64 = 0.0
+        let prefer_flip = if vertical { mark.x + mark.w + gap + w > image.x + image.w } else { mark.y - gap - h < image.y }
+        for fraction in [0.5f64, 0.25, 0.75, 0.0, 1.0] {
+            for flip in [prefer_flip, !prefer_flip] {
+                let x = mark.x + fraction * mark.w - w / 2.0
+                let y = mark.y + fraction * mark.h - h / 2.0
+                if vertical { x = if flip { mark.x - gap - w } else { mark.x + mark.w + gap } }
+                else { y = if flip { mark.y + mark.h + gap } else { mark.y - gap - h } }
+                let candidate = inside(image, Bounds { x, y, w, h })
+                let text = 0.0
+                let ink = 0.0
+                let needed = gap
+                for obstacle in avoid {
+                    let area = overlap(candidate, obstacle.bounds)
+                    if area == 0.0 { continue }
+                    if obstacle.ruler { ink += area } else { text += area }
+                    needed = std.num.max(needed, clearance(mark, obstacle.bounds, vertical, flip))
+                }
+                if text == 0.0 && ink == 0.0 { return candidate }
+                // On a crowded image, protect text and pins before strokes.
+                if best.w == 0.0 || text < least_text || (text == least_text && ink < least_ink) {
+                    best = candidate
+                    least_text = text
+                    least_ink = ink
+                }
+                if needed > gap && (next_gap == 0.0 || needed < next_gap) { next_gap = needed }
+            }
+        }
+        if next_gap == 0.0 { break }
+        gap = next_gap + scale
+    }
+    best
 }
 
 test "pin labels keep the anchor visible and follow a manual offset" {
@@ -207,10 +265,61 @@ test "a pin note keeps its width for the first keystroke and shrinks on export" 
 test "ruler badges flip at the edges and fit narrow images" {
     let image = Bounds { x: 0.0, y: 0.0, w: 320.0, h: 120.0 }
     let mark = Bounds { x: 305.0, y: 2.0, w: 0.0, h: 30.0 }
-    let left = measurement(image, mark, 50.0, true)
+    let left = measurement(image, mark, 50.0, true, [])
     assert left.x + left.w < mark.x
-    let below = measurement(image, mark, 500.0, false)
+    let below = measurement(image, mark, 500.0, false, [])
     assert below.x == 0.0 && below.w == image.w && below.y > mark.y + mark.h
+}
+
+test "crossed measurements keep both values and strokes clear across panel scales" {
+    for zoom in [1.0f64, 0.5, 0.333] {
+        let image = rect(17.0, 23.0, 1924.0 * zoom, 1148.0 * zoom)
+        let h = between(project(image, pt(182.0, 523.0), zoom), project(image, pt(1040.0, 523.0), zoom))
+        let v = between(project(image, pt(607.0, 403.0), zoom), project(image, pt(607.0, 592.0), zoom))
+        let scale = mark_scale(image.w)
+        for width in [52.0f64, 104.0] {
+            let avoid = [ruler_space(h, scale), ruler_space(v, scale)]
+            let first = measurement(image, v, width, true, avoid)
+            let second = measurement(image, h, width, false, [avoid[0], avoid[1], label_space(first, scale)])
+            assert overlap(first, second) == 0.0
+            for badge in [first, second] {
+                assert badge == inside(image, badge) && badge.w == (width + 16.0) * scale
+                for track in avoid { assert overlap(badge, track.bounds) == 0.0 }
+            }
+        }
+    }
+}
+
+test "short crossing rulers keep labels just outside the ticks" {
+    let image = rect(0.0, 0.0, 400.0, 300.0)
+    let h = rect(100.0, 115.0, 30.0, 0.0)
+    let v = rect(115.0, 100.0, 0.0, 30.0)
+    let avoid = [ruler_space(h, 1.0), ruler_space(v, 1.0)]
+    let above = measurement(image, h, 50.0, false, avoid)
+    let right = measurement(image, v, 50.0, true, avoid)
+    assert center(above).x == center(h).x && above.y + above.h == v.y - 12.0
+    assert center(right).y == center(v).y && right.x == h.x + h.w + 12.0
+}
+
+test "a pin or note can displace a ruler label without moving the mark" {
+    let image = rect(10.0, 20.0, 420.0, 200.0)
+    let line = rect(50.0, 120.0, 300.0, 0.0)
+    let track = ruler_space(line, 1.0)
+    let above = measurement(image, line, 48.0, false, [track])
+    assert center(above).x == center(line).x && above.y + above.h == line.y - 12.0
+    let pin = label_space(pin_bounds(image, 190.0, 75.0, false), 1.0)
+    let below = measurement(image, line, 48.0, false, [track, pin])
+    assert center(below).x == center(line).x && below.y > line.y
+    let shifted = measurement(image, line, 48.0, false, [track, pin, label_space(below, 1.0)])
+    assert overlap(shifted, pin.bounds) == 0.0 && overlap(shifted, below) == 0.0
+}
+
+test "in a crowded crop a badge stays in bounds and protects text before strokes" {
+    let image = rect(0.0, 0.0, 70.0, 60.0)
+    let line = rect(0.0, 32.0, 70.0, 0.0)
+    let note = Obstacle { bounds: rect(0.0, 0.0, 70.0, 26.0) }
+    let badge = measurement(image, line, 54.0, false, [note, ruler_space(line, 1.0)])
+    assert badge.w == image.w && badge.y + badge.h <= image.h && overlap(badge, note.bounds) == 0.0
 }
 
 test "clearing a pin note resets its offset and keeps its anchor and number" {

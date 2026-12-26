@@ -129,6 +129,54 @@ typedef NSButton SceneButton;
 - (bloodshot_Annotation)annotation;
 @end
 
+// On a white sheet only the strokes at the intersection should share pixels.
+// Compare the ink with each ruler alone so the test is independent of font metrics.
+static NSInteger rulerPixels(NSBitmapImageRep *rep) {
+    NSCAssert(rep.bitsPerPixel == 32, @"missing ruler bitmap");
+    NSInteger count = 0, stride = rep.bytesPerRow, width = rep.pixelsWide, height = rep.pixelsHigh;
+    const unsigned char *data = rep.bitmapData;
+    for (NSInteger y = 0; y < height; ++y) {
+        const uint32_t *row = (const uint32_t *)(data + y * stride);
+        for (NSInteger x = 0; x < width; ++x)
+            count += row[x] != UINT32_MAX;
+    }
+    return count;
+}
+
+static void smokeCrossedRulers(void) {
+    bloodshot_Session session = {.doc = {.width = 1924, .height = 1148}, .tool = Spacing};
+    NSBitmapImageRep *white = bitmap(1924, 1148, ^{ fill(R(0, 0, 1924, 1148), 0, 0xffffff); });
+    NSImage *photo = [[NSImage alloc] initWithCGImage:white.CGImage size:NSZeroSize];
+    Mark *v = [NSClassFromString(@"BSMark") new], *h = [NSClassFromString(@"BSMark") new];
+    v.shape = (bloodshot_Shape){.tool = Spacing, .a = {607, 403}, .b = {607, 592}};
+    h.shape = (bloodshot_Shape){.tool = Spacing, .a = {182, 523}, .b = {1040, 523}};
+    NSInteger (^exportPixels)(NSArray *) = ^(NSArray *marks) {
+        return rulerPixels((__bridge id)bs_render_sheet(&session, (__bridge void *)photo, false, (__bridge void *)marks));
+    };
+    NSBitmapImageRep *(^preview)(Mark *, Mark *) = ^(Mark *saved, Mark *pending) {
+        return bitmap(1924, 1148, ^{
+            bloodshot_Bounds image = {.w = 1924, .h = 1148}, card = {0};
+            NSCAssert(bs_canvas(&session, (__bridge void *)photo, &image, (__bridge void *)@[saved],
+                                NULL, NULL, (__bridge void *)pending, &card), @"missing live preview");
+        });
+    };
+    NSInteger horizontal = exportPixels(@[h]), separate = horizontal + exportPixels(@[v]);
+    NSCAssert(horizontal > 0 && separate > horizontal, @"missing ruler ink");
+    for (NSArray *pair in @[@[v, h], @[h, v]]) {
+        NSCAssert(exportPixels(pair) > separate * .98, @"the exported ruler labels overlap");
+        NSCAssert(rulerPixels(preview(pair.firstObject, pair.lastObject)) > separate * .98, @"the live ruler labels overlap");
+    }
+    Mark *reverse = [NSClassFromString(@"BSMark") new];
+    reverse.shape = (bloodshot_Shape){.tool = Spacing, .a = h.shape.b, .b = h.shape.a};
+    NSCAssert(rulerPixels(preview(h, reverse)) < horizontal * 1.02, @"duplicate label on the same ruler");
+    reverse.shape = (bloodshot_Shape){.tool = Spacing, .a = h.shape.b, .b = h.shape.a, .target = 920};
+    NSCAssert(rulerPixels(preview(h, reverse)) > horizontal * 1.2, @"lost a distinct target value");
+
+    Mark *cover = [NSClassFromString(@"BSMark") new];
+    cover.shape = (bloodshot_Shape){.tool = Redact, .a = {535, 440}, .b = {695, 510}};
+    NSCAssert([preview(h, cover) colorAtX:565 y:480].redComponent < .01, @"ruler label painted over a live redaction");
+}
+
 #import <objc/runtime.h>
 
 // Read native controls and document state in place. The tests drive the
@@ -1285,6 +1333,7 @@ int main(int argc, const char *argv[]) {
             [owner prepareEditor];
             NSCAssert(!blood_last_trap_code(), @"Blood editor: %s", blood_last_trap_msg());
             smokeShortcut(editor);
+            @autoreleasepool { smokeCrossedRulers(); }
             [FlowChecks smoke];
             [editor smoke];
             smokeCaptureCancel(editor);

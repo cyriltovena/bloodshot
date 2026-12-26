@@ -59,14 +59,32 @@ pub fn gap_label(mark: Shape, points: bool) -> NativeString {
     provide { Graphics } { native_label(dimension(mark, points)) }
 }
 
-priv fn draw_measurement(text: str, image: Bounds, area: Bounds, vertical: bool) needs { Graphics } {
-    let title = native_label(text)
+@derive(Copy)
+struct Caption { title: NativeString, mark: Bounds, vertical: bool = false, target: f64 = 0.0 }
+
+struct Captions { items: Vec<Caption> = [], avoid: Vec<Obstacle> = [], points: bool = false }
+
+priv fn add_measurement(mut captions: Captions, shape: Shape, mark: Bounds, scale: f64) needs { Graphics } {
+    // Hovering over a pinned ruler can produce the same span in either direction.
+    for item in captions.items {
+        if item.mark == mark && item.target == shape.target { return }
+    }
+    captions.avoid.push(ruler_space(mark, scale))
+    let title = native_label(dimension(shape, captions.points))
+    captions.items.push(Caption { title, mark, vertical: shape.a.x == shape.b.x, target: shape.target })
+}
+
+priv fn draw_captions(mut captions: Captions, image: Bounds) needs { Graphics } {
     let ink = rgb(0x210606)
-    let width = Graphics.size(title, mono_style(14.0, ink)).x
-    let badge = measurement(image, area, width, vertical)
-    let scale = badge.h / 26.0
-    fill(rounded(badge, 6.0 * scale), rgb(0xff715d))
-    centered_text(title, center(badge), mono_style(14.0 * scale, ink))
+    let style = mono_style(14.0, ink)
+    for item in captions.items {
+        let width = Graphics.size(item.title, style).x
+        let badge = measurement(image, item.mark, width, item.vertical, captions.avoid)
+        let scale = badge.h / 26.0
+        captions.avoid.push(label_space(badge, scale))
+        fill(rounded(badge, 6.0 * scale), rgb(0xff715d))
+        centered_text(item.title, center(badge), mono_style(14.0 * scale, ink))
+    }
 }
 
 fn annotation_bounds(item: Annotation, image: Bounds, zoom: f64) -> Bounds needs { Graphics } {
@@ -75,9 +93,15 @@ fn annotation_bounds(item: Annotation, image: Bounds, zoom: f64) -> Bounds needs
     measure_card(item.shape, image, zoom, item.text, false).bounds
 }
 
-priv fn draw_annotation(item: Annotation, image: Bounds, zoom: f64, points: bool) needs { Graphics } {
+priv fn draw_annotation(item: Annotation, image: Bounds, zoom: f64, mut captions: Captions) needs { Graphics } {
     let card = annotation_bounds(item, image, zoom)
     let drawing = paint(item.shape, image, zoom, card, item.editing)
+    let scale = mark_scale(image.w)
+    if card.w > 0.0 && card.h > 0.0 { captions.avoid.push(label_space(card, scale)) }
+    if item.shape.tool == .Pin {
+        let pin = pin_bounds(image, item.shape.a.x * zoom, item.shape.a.y * zoom, item.shape.number == 0)
+        captions.avoid.push(label_space(pin, scale))
+    }
     for i in 0..drawing.count {
         let op = drawing.items[i]
         let r = op.bounds
@@ -95,7 +119,7 @@ priv fn draw_annotation(item: Annotation, image: Bounds, zoom: f64, points: bool
                 Graphics.highlight(r, 2)
             }
             .Number => centered_text(native_label("${item.shape.number}"), center(r), mono_style(op.size, rgb(op.color)))
-            .Measure => draw_measurement(dimension(item.shape, points), image, r, item.shape.a.x == item.shape.b.x)
+            .Measure => add_measurement(mut captions, item.shape, r, scale)
             // Use the same line fragment origin and font leading as BSNoteSize.
             .Note => Graphics.note(item.text, r, 3, paragraph_style(op.size, item.alignment))
         }
@@ -128,11 +152,15 @@ priv fn draw_move(plan: MoveOverlay, photo: Image) needs { Graphics } {
 
 priv fn draw_capture(doc: Document, photo: Image, image: Bounds, mode: Canvas, marks: VisibleMarks) needs { Graphics, Marks } {
     Graphics.image(photo, image, Bounds {}, 2, 1.0, true, 0)
+    let captions = Captions { points: mode.points }
     let plan = overlay(doc, image, mode)
     if plan.visible {
         if plan.translated { draw_move(plan, photo) }
         frame_rect(plan.target, 2.0 * plan.scale, 0xff6d55)
-        if plan.translated { draw_measurement(offset_label(doc), image, plan.target, false) }
+        if plan.translated || plan.hint {
+            let title = if plan.hint { native_label("Drag to move") } else { native_label(offset_label(doc)) }
+            captions.items.push(Caption { title, mark: plan.target })
+        }
     }
     Graphics.save(Graphics.contexts())
     Graphics.clip_rect(image)
@@ -140,24 +168,32 @@ priv fn draw_capture(doc: Document, photo: Image, image: Bounds, mode: Canvas, m
     for i in 0..Marks.count(marks.saved) {
         let mark = Marks.at(marks.saved, i)
         if marks.original is .Some(old) && old.raw == mark.raw { continue }
-        draw_annotation(Marks.annotation(mark), image, zoom, mode.points)
+        draw_annotation(Marks.annotation(mark), image, zoom, mut captions)
     }
     if marks.draft is .Some(draft) {
         let note = Marks.annotation(draft)
         if note.shape.tool == .Pin {
             note.editing = true
             note.card = marks.card
-            draw_annotation(note, image, zoom, mode.points)
+            draw_annotation(note, image, zoom, mut captions)
+        } else if marks.card.w > 0.0 {
+            captions.avoid.push(label_space(marks.card, mark_scale(image.w)))
         }
     }
+    let cover: Option<Annotation> = .None
     if marks.pending is .Some(pending) {
         let item = Marks.annotation(pending)
-        if item.shape.tool != .Text { draw_annotation(item, image, zoom, mode.points) }
+        if item.shape.tool == .Redact { cover = .Some(move item) }
+        else if item.shape.tool != .Text { draw_annotation(item, image, zoom, mut captions) }
     }
+    // All strokes and fixed cards are known, including the live ruler.
+    // Draw the text last so a later mark cannot cut through a value.
+    if !captions.items.is_empty() { draw_captions(mut captions, image) }
+    // A redaction in progress remains opaque until the cover is committed.
+    if cover is .Some(mask) { draw_annotation(mask, image, zoom, mut captions) }
     Graphics.restore(Graphics.contexts())
     if plan.handles {
         for corner in plan.corners { fill(rounded(corner, 0.0), rgb(0xffc7ad)) }
-        if plan.hint { draw_measurement("Drag to move", image, plan.target, false) }
     }
 }
 
@@ -225,11 +261,12 @@ pub fn render_region(doc: Document, photo: Image, edit: Commit, marks: MarkList)
         let .Some(image) = surface_bitmap(edit.area.w.to_i64(), edit.area.h.to_i64()) else { return .None }
         let dest = rect(-edit.area.x, -edit.area.y, doc.width.to_f64(), doc.height.to_f64())
         Graphics.image(photo, dest, Bounds {}, 1, 1.0, true, 0)
+        let captions = Captions {}
         match edit.edit {
             .Crop => for i in 0..Marks.count(marks) {
                 let item = Marks.annotation(Marks.at(marks, i))
                 if item.shape.tool != .Pin && item.shape.tool != .Spacing {
-                    draw_annotation(item, dest, 1.0, false)
+                    draw_annotation(item, dest, 1.0, mut captions)
                 }
             }
             .Cover => fill(rounded(edit.mask, 0.0), rgb(0))

@@ -56,12 +56,6 @@ extern service Screens {
     @objc("frame") fn bounds(screen: Display) -> Bounds
 }
 
-priv fn overlap(a: Bounds, b: Bounds) -> f64 {
-    let w = std.num.min(a.x + a.w, b.x + b.w) - std.num.max(a.x, b.x)
-    let h = std.num.min(a.y + a.h, b.y + b.h) - std.num.max(a.y, b.y)
-    std.num.max(0.0, w) * std.num.max(0.0, h)
-}
-
 @export("bs_display")
 pub fn shot_display(source: Bounds) -> Display {
     provide { Screens } {
