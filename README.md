@@ -51,11 +51,11 @@ Look for the eye in the menu bar. Press <kbd>⇧⌘2</kbd> and drag to capture a
 <details>
 <summary><strong>Install without Homebrew</strong></summary>
 
-Download the [Mac archive](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.6/bloodshot-0.1.6-macos-universal.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.6/bloodshot-0.1.6-macos-universal.tar.gz.sha256). Open Terminal in the download folder.
+Download the [Mac archive](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.7/bloodshot-0.1.7-macos-universal.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.7/bloodshot-0.1.7-macos-universal.tar.gz.sha256). Open Terminal in the download folder.
 
 ```sh
-shasum -a 256 -c bloodshot-0.1.6-macos-universal.tar.gz.sha256 &&
-  tar -xzf bloodshot-0.1.6-macos-universal.tar.gz
+shasum -a 256 -c bloodshot-0.1.7-macos-universal.tar.gz.sha256 &&
+  tar -xzf bloodshot-0.1.7-macos-universal.tar.gz
 ```
 
 Move the complete `Bloodshot.app` from the extracted folder to **Applications**. Open it there.
@@ -87,7 +87,7 @@ open -R "$(brew --prefix cyriltovena/tap/bloodshot)/libexec/Bloodshot.app"
 
 ![A proposed 44 px move to the right, with a striped strip at the original position](docs/move.png)
 
-**Measure a gap.** Press <kbd>S</kbd> and point at a gap. Click to pin the measurement or drag for a manual ruler. Tap <kbd>S</kbd> again to flip the live ruler, even during a drag. **↔** or **↕** shows the locked axis. Click **Spacing** to restore automatic detection. For a Retina capture, switch from pixels to points.
+**Measure a gap.** Press <kbd>S</kbd> and point at a gap. Click to pin the measurement or drag for a manual ruler. When rulers cross, their labels move to keep both values readable. Tap <kbd>S</kbd> again to flip the live ruler, even during a drag. **↔** or **↕** shows the locked axis. Click **Spacing** to restore automatic detection. For a Retina capture, switch from pixels to points.
 
 **Show the desired gap.** Enter **44** in **Target gap** and press <kbd>Return</kbd>. Click a 21 px gap to mark it **21 → 44 px**. You can also double-click just after you pin a gap to edit its target. In the field, <kbd>S</kbd> keeps the value and flips the ruler. <kbd>Esc</kbd> cancels the edit.
 
