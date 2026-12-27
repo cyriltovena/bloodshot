@@ -51,11 +51,11 @@ Look for the eye in the menu bar. Press <kbd>⇧⌘2</kbd> and drag to capture a
 <details>
 <summary><strong>Install without Homebrew</strong></summary>
 
-Download the [Mac archive](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.7/bloodshot-0.1.7-macos-universal.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.7/bloodshot-0.1.7-macos-universal.tar.gz.sha256). Open Terminal in the download folder.
+Download the [Mac archive](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.8/bloodshot-0.1.8-macos-universal.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodshot/releases/download/v0.1.8/bloodshot-0.1.8-macos-universal.tar.gz.sha256). Open Terminal in the download folder.
 
 ```sh
-shasum -a 256 -c bloodshot-0.1.7-macos-universal.tar.gz.sha256 &&
-  tar -xzf bloodshot-0.1.7-macos-universal.tar.gz
+shasum -a 256 -c bloodshot-0.1.8-macos-universal.tar.gz.sha256 &&
+  tar -xzf bloodshot-0.1.8-macos-universal.tar.gz
 ```
 
 Move the complete `Bloodshot.app` from the extracted folder to **Applications**. Open it there.
@@ -139,13 +139,13 @@ While you edit a label, <kbd>⌘C</kbd> copies the selected text. If you have no
 
 ## Build from source
 
-Use an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood). The project pins Blood **0.0.23**. The first build fetches the dependencies in [package.lock](package.lock).
+Use an Apple silicon Mac with macOS 15 or later, Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood). The project pins Blood **0.0.25**. The first build fetches the dependencies in [package.lock](package.lock).
 
 ```sh
 git clone https://github.com/cyriltovena/bloodshot.git
 cd bloodshot
-~/.blood/bin/blood toolchain install 0.0.23
-export BLOOD_TOOLCHAIN=0.0.23
+~/.blood/bin/blood toolchain install 0.0.25
+export BLOOD_TOOLCHAIN=0.0.25
 make test
 make run
 ```
@@ -175,7 +175,7 @@ open ~/Applications/Bloodshot.app
 
 For later updates, quit Bloodshot and run `make install`. The Makefile reuses the installed development identity.
 
-`make check` checks and lints all Bloodshot sources. Blood 0.0.23 [documents a limitation in the external `objc` package](https://github.com/anomalyco/blood/tree/f3fc22cb0beab5bef698feaf274a7d472deb61af/pkg/objc#readme). Bare `blood check` also checks seven unused helpers in that package and rejects their raw memory access.
+`make check` checks and lints all Bloodshot sources. Blood 0.0.25 [documents a limitation in the external `objc` package](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/objc#readme). Bare `blood check` also checks seven unused helpers in that package and rejects their raw memory access.
 
 `make test` runs the Blood tests, a clipboard round trip in the production executable and a separate AppKit test bundle. It checks layout, tool actions, ruler direction, pins, markup, redaction, undo, text recognition, PNG export and both copy preferences. On a Metal device it checks the pointer trail, image mask and fade.
 
