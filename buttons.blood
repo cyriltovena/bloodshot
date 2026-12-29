@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Actual NSButtons keep AppKit focus, tracking, keyboard and accessibility.
 // A scene id is independent of the menu/tool tag used by the same button.

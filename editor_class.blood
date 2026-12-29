@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service EditorMethods {
     @c_symbol("bs_restore_snapshot") fn restore_snapshot() -> std.ffi.CFn<fn(NativeView, Selector, Receiver) -> ()>

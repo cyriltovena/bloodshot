@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Launch the system capture tool with a private destination and fixed
 // arguments. Only the main queue can stop the picker or change the editor.

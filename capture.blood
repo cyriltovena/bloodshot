@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Capture and window coordinates are in global macOS points, including
 // negative positions on displays to the left of the primary screen.

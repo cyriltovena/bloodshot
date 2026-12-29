@@ -3,20 +3,20 @@
 #import <QuartzCore/QuartzCore.h>
 
 NSScreen *shotScreen(NSRect source) {
-    bloodshot_Bounds bounds = bloodRect(source);
+    bloodclip_Bounds bounds = bloodRect(source);
     return (__bridge NSScreen *)bs_display(&bounds);
 }
 
 NSRect editorFrame(NSSize size, NSRect source, NSRect visible) {
-    bloodshot_Bounds shot = bloodRect(source), screen = bloodRect(visible);
+    bloodclip_Bounds shot = bloodRect(source), screen = bloodRect(visible);
     return nativeRect(bs_window(size.width, size.height, &shot, &screen));
 }
 
 #import <objc/runtime.h>
 ShotArrival *newArrival(NSWindow *window, NSScreen *screen, CGImageRef image, NSRect source, NSRect target, ShotEffects effects) {
-    bloodshot_Bounds from = bloodRect(source), to = bloodRect(target);
-    return (__bridge ShotArrival *)bs_new_flight((__bridge bloodshot_NativeWindow *)window,
-        (__bridge bloodshot_Display *)screen, (bloodshot_Raster *)image, &from, &to, &effects);
+    bloodclip_Bounds from = bloodRect(source), to = bloodRect(target);
+    return (__bridge ShotArrival *)bs_new_flight((__bridge bloodclip_NativeWindow *)window,
+        (__bridge bloodclip_Display *)screen, (bloodclip_Raster *)image, &from, &to, &effects);
 }
 
 static id attachment(id obj, const char *name) {

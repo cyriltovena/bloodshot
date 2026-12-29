@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Same field order and byte offsets as Scene in Flow.metal. The renderer
 // can pass this block straight to Metal without retaining Blood memory.

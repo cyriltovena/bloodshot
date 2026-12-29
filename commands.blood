@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service KeyEvents {
     @objc("showSettings") fn settings(app: Receiver)

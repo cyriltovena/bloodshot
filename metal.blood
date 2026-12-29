@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // The MTKView owns the drawable. The renderer owns the shared pipeline and
 // queue. Only the command buffer escapes this frame, in the caller's pool.

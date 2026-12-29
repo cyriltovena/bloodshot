@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Text storage, selection and the clipboard stay native. Shape contains only
 // the information needed to manipulate and draw an annotation.

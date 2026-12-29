@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // NSUndoManager retains one snapshot per change. The image and saved marks
 // are immutable. Copy the array, and replace a mark when an edit commits.

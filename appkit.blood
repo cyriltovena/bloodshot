@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // The editor stores only this copyable layout and input state between frames.
 // Labels belong to the current Blood frame and then to their native controls.

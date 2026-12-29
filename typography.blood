@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit exports the system weights as single-precision values promoted
 // to CGFloat. Use those same values for symbol and text configuration.

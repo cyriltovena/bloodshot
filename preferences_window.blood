@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service MotionPreview {
     @objc("preview") fn preview(flow: NativeView)

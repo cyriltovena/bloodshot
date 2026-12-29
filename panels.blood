@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // A panel is built once. Its content view owns these controls until the
 // panel closes. Keep each action beside its view for subsequent OS updates.

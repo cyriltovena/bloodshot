@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service Application {
     @objc_class("NSApplication") fn applications() -> NativeClass
@@ -101,7 +101,7 @@ pub fn prepare_window(owner: Receiver, cmd: Selector) {
     provide { Cocoa, Desktop, Application, Workspace, Panels, Windows, EditorViews, Frames, Files, Graphics, Guide, Bundle } {
         if held_object(owner.raw, c"bsWindow") != 0 { return }
         // Refresh the Dock icon even after a local build replaces a cached bundle.
-        Desktop.icon(application(), Guide.image(app_bundle(), native_label("Bloodshot.icns")))
+        Desktop.icon(application(), Guide.image(app_bundle(), native_label("BloodClip.icns")))
         let view = app_editor(owner)
         let window = new_window(c"NSWindow", EditorViews.frame(view), PANEL_STYLE | 8 | 4)
         keep_object(owner.raw, c"bsWindow", window.raw)
@@ -122,7 +122,7 @@ pub fn install_tray(owner: Receiver) {
     provide { Cocoa, Desktop, Graphics, Animations, Notifications } {
         let item = Desktop.item(Desktop.bar(Desktop.bars()), -1.0)
         keep_object(owner.raw, c"bsStatusItem", item.raw)
-        Desktop.name(item, native_label("Bloodshot"))
+        Desktop.name(item, native_label("BloodClip"))
         status_button(Desktop.button(item))
         Desktop.menu(item, Menu { raw: held_object(owner.raw, c"bsTray") })
         install_shortcuts(owner)
@@ -208,7 +208,7 @@ pub fn app_will_terminate(owner: Receiver, cmd: Selector, note: u64) {
     provide { Cocoa, std.Unsafe, transfusion.Native, std.sys.Host } {
         // AppKit no longer permits cancellation at this point.
         if take_update_quit(owner) is .Some(request) && !request.finish(true) {
-            std.sys.Stdio.eprintln("Bloodshot could not restart. Reopen the app manually.")
+            std.sys.Stdio.eprintln("BloodClip could not restart. Reopen the app manually.")
         }
     }
 }

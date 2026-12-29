@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service Files {
     @objc_class("UTType") fn types() -> NativeClass
@@ -156,7 +156,7 @@ pub fn save_editor(view: NativeView) {
         finish_card(view, true)
         let panel = Files.save(Files.save_panels())
         panel_type(panel, "public.png")
-        Files.name(panel, native_label("Bloodshot.png"))
+        Files.name(panel, native_label("BloodClip.png"))
         let comparison = Files.checkbox(Controls.buttons(), native_label("Include original and proposed images"), 0, 0)
         if displaced(session(view).read().doc) { Files.accessory(panel, comparison) }
         if Documents.run(panel) != 1 { return }

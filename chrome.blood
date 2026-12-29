@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // The same Blood scene that positions the AppKit controls defines the
 // sidebar, selected tool, canvas border and welcome screen behind them.

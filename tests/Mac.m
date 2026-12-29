@@ -87,30 +87,30 @@ static NSImage *sample(void) {
 }
 
 static NSString *const closeOnCopyKey = @"CloseEditorAfterCopy";
-static bloodshot_Motion playback(void) {
+static bloodclip_Motion playback(void) {
     return bs_playback();
 }
-typedef bloodshot_CaptureMode Shortcut;
+typedef bloodclip_CaptureMode Shortcut;
 enum {
-    FullScreen = bloodshot_CaptureMode_FullScreen,
-    Area = bloodshot_CaptureMode_Area,
-    WindowCapture = bloodshot_CaptureMode_Window,
+    FullScreen = bloodclip_CaptureMode_FullScreen,
+    Area = bloodclip_CaptureMode_Area,
+    WindowCapture = bloodclip_CaptureMode_Window,
     ShortcutCount
 };
 static NSString *const captureNames[ShortcutCount] = { @"Capture Full Screen", @"Capture Area", @"Capture Window" };
-typedef bloodshot_Tool Tool;
+typedef bloodclip_Tool Tool;
 enum {
-    Move = bloodshot_Tool_Move,
-    Spacing = bloodshot_Tool_Spacing,
-    Pin = bloodshot_Tool_Pin,
-    Arrow = bloodshot_Tool_Arrow,
-    Frame = bloodshot_Tool_Frame,
-    Text = bloodshot_Tool_Text,
-    Highlight = bloodshot_Tool_Highlight,
-    Redact = bloodshot_Tool_Redact,
-    Crop = bloodshot_Tool_Crop,
-    OCR = bloodshot_Tool_OCR,
-    Color = bloodshot_Tool_Color,
+    Move = bloodclip_Tool_Move,
+    Spacing = bloodclip_Tool_Spacing,
+    Pin = bloodclip_Tool_Pin,
+    Arrow = bloodclip_Tool_Arrow,
+    Frame = bloodclip_Tool_Frame,
+    Text = bloodclip_Tool_Text,
+    Highlight = bloodclip_Tool_Highlight,
+    Redact = bloodclip_Tool_Redact,
+    Crop = bloodclip_Tool_Crop,
+    OCR = bloodclip_Tool_OCR,
+    Color = bloodclip_Tool_Color,
     ToolCount = Color + 1
 };
 
@@ -118,7 +118,7 @@ static NSString *toolKey(Tool tool) { return (__bridge NSString *)bs_tool_key(to
 typedef NSButton SceneButton;
 
 @interface Mark : NSObject <NSCopying>
-@property(nonatomic) bloodshot_Shape shape;
+@property(nonatomic) bloodclip_Shape shape;
 @property(copy) NSString *text;
 @property NSTextAlignment alignment;
 @property(readonly) BOOL vertical;
@@ -126,7 +126,7 @@ typedef NSButton SceneButton;
 - (NSString *)dimension:(BOOL)points;
 - (NSRect)pinBounds:(NSRect)image scale:(CGFloat)z;
 - (NSRect)card:(NSRect)image scale:(CGFloat)z;
-- (bloodshot_Annotation)annotation;
+- (bloodclip_Annotation)annotation;
 @end
 
 // On a white sheet only the strokes at the intersection should share pixels.
@@ -144,18 +144,18 @@ static NSInteger rulerPixels(NSBitmapImageRep *rep) {
 }
 
 static void smokeCrossedRulers(void) {
-    bloodshot_Session session = {.doc = {.width = 1924, .height = 1148}, .tool = Spacing};
+    bloodclip_Session session = {.doc = {.width = 1924, .height = 1148}, .tool = Spacing};
     NSBitmapImageRep *white = bitmap(1924, 1148, ^{ fill(R(0, 0, 1924, 1148), 0, 0xffffff); });
     NSImage *photo = [[NSImage alloc] initWithCGImage:white.CGImage size:NSZeroSize];
     Mark *v = [NSClassFromString(@"BSMark") new], *h = [NSClassFromString(@"BSMark") new];
-    v.shape = (bloodshot_Shape){.tool = Spacing, .a = {607, 403}, .b = {607, 592}};
-    h.shape = (bloodshot_Shape){.tool = Spacing, .a = {182, 523}, .b = {1040, 523}};
+    v.shape = (bloodclip_Shape){.tool = Spacing, .a = {607, 403}, .b = {607, 592}};
+    h.shape = (bloodclip_Shape){.tool = Spacing, .a = {182, 523}, .b = {1040, 523}};
     NSInteger (^exportPixels)(NSArray *) = ^(NSArray *marks) {
         return rulerPixels((__bridge id)bs_render_sheet(&session, (__bridge void *)photo, false, (__bridge void *)marks));
     };
     NSBitmapImageRep *(^preview)(Mark *, Mark *) = ^(Mark *saved, Mark *pending) {
         return bitmap(1924, 1148, ^{
-            bloodshot_Bounds image = {.w = 1924, .h = 1148}, card = {0};
+            bloodclip_Bounds image = {.w = 1924, .h = 1148}, card = {0};
             NSCAssert(bs_canvas(&session, (__bridge void *)photo, &image, (__bridge void *)@[saved],
                                 NULL, NULL, (__bridge void *)pending, &card), @"missing live preview");
         });
@@ -167,13 +167,13 @@ static void smokeCrossedRulers(void) {
         NSCAssert(rulerPixels(preview(pair.firstObject, pair.lastObject)) > separate * .98, @"the live ruler labels overlap");
     }
     Mark *reverse = [NSClassFromString(@"BSMark") new];
-    reverse.shape = (bloodshot_Shape){.tool = Spacing, .a = h.shape.b, .b = h.shape.a};
+    reverse.shape = (bloodclip_Shape){.tool = Spacing, .a = h.shape.b, .b = h.shape.a};
     NSCAssert(rulerPixels(preview(h, reverse)) < horizontal * 1.02, @"duplicate label on the same ruler");
-    reverse.shape = (bloodshot_Shape){.tool = Spacing, .a = h.shape.b, .b = h.shape.a, .target = 920};
+    reverse.shape = (bloodclip_Shape){.tool = Spacing, .a = h.shape.b, .b = h.shape.a, .target = 920};
     NSCAssert(rulerPixels(preview(h, reverse)) > horizontal * 1.2, @"lost a distinct target value");
 
     Mark *cover = [NSClassFromString(@"BSMark") new];
-    cover.shape = (bloodshot_Shape){.tool = Redact, .a = {535, 440}, .b = {695, 510}};
+    cover.shape = (bloodclip_Shape){.tool = Redact, .a = {535, 440}, .b = {695, 510}};
     NSCAssert([preview(h, cover) colorAtX:565 y:480].redComponent < .01, @"ruler label painted over a live redaction");
 }
 
@@ -181,14 +181,14 @@ static void smokeCrossedRulers(void) {
 
 // Read native controls and document state in place. The tests drive the
 // actual AppKit responders and Blood handlers, including the undo manager.
-static inline bloodshot_NativeView *peer(NSView *view) { return (__bridge bloodshot_NativeView *)view; }
+static inline bloodclip_NativeView *peer(NSView *view) { return (__bridge bloodclip_NativeView *)view; }
 static inline id held(id view, const char *name) { return objc_getAssociatedObject(view, sel_registerName(name)); }
 static inline void *valueSlot(id view, const char *name) {
     Ivar ivar = class_getInstanceVariable([view class], name);
     NSCAssert(ivar, @"missing %s", name);
     return (char *)(__bridge void *)view + ivar_getOffset(ivar);
 }
-static bloodshot_Session *editorSession(NSView *view) { return valueSlot(view, "_session"); }
+static bloodclip_Session *editorSession(NSView *view) { return valueSlot(view, "_session"); }
 // Exercise NSTask completion and private-folder cleanup without a live capture.
 @interface CaptureStub : NSObject
 @property(copy) NSURL *executableURL;
@@ -220,7 +220,7 @@ static void smokeCaptureCancel(NSView *view) {
     for (NSNumber *failed in @[@NO, @YES]) {
         CaptureStub *task = [CaptureStub new];
         task.failLaunch = failed.boolValue;
-        bs_start_capture(peer(view), bloodshot_CaptureMode_Area, (__bridge bloodshot_Receiver *)task);
+        bs_start_capture(peer(view), bloodclip_CaptureMode_Area, (__bridge bloodclip_Receiver *)task);
         NSCAssert(!blood_last_trap_code(), @"capture failed: %s", blood_last_trap_msg());
         waitUntil(^BOOL{ return !editorSession(view)->capturing; });
         NSString *dir = task.arguments.lastObject.stringByDeletingLastPathComponent;
@@ -275,14 +275,14 @@ static void smokeShortcut(NSView *editor) {
 }
 
 static NSArray *captureArguments(Shortcut mode, NSString *path) {
-    return (__bridge NSArray *)bs_capture_arguments(mode, (__bridge bloodshot_NativeString *)path);
+    return (__bridge NSArray *)bs_capture_arguments(mode, (__bridge bloodclip_NativeString *)path);
 }
 
 @interface CaptureChoice : SceneButton
 @property(readonly) NSString *shortcut;
 @end
 
-@interface NSView (BloodshotActions) <NSTextViewDelegate, NSTextFieldDelegate, NSUserInterfaceValidations>
+@interface NSView (BloodClipActions) <NSTextViewDelegate, NSTextFieldDelegate, NSUserInterfaceValidations>
 - (void)show;
 - (void)performControl:(SceneButton *)button;
 - (void)choose:(id)sender;
@@ -291,7 +291,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 - (void)capture:(id)sender;
 @end
 
-@implementation NSView (BloodshotTests)
+@implementation NSView (BloodClipTests)
 - (void)setBsClipboard:(NSPasteboard *)board {
     objc_setAssociatedObject(self, sel_registerName("bsClipboard"), board, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -300,7 +300,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     return held(self, keys[mode]);
 }
 - (NSMenu *)captureMenu { return held(self, "bsCaptureMenu"); }
-- (NSRect)imageRect { return nativeRect(((bloodshot_Layout *)valueSlot(self, "_layout"))->canvas); }
+- (NSRect)imageRect { return nativeRect(((bloodclip_Layout *)valueSlot(self, "_layout"))->canvas); }
 - (NSRect)source { return nativeRect(editorSession(self)->doc.source); }
 - (NSString *)offsetLabel { return (__bridge NSString *)bs_offset(&editorSession(self)->doc); }
 - (BOOL)showsOriginal { return bs_original(editorSession(self)); }
@@ -308,27 +308,27 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 - (void)showLoginOffer:(BOOL)show { bs_show_login_offer(peer(self), show); }
 - (void)setCapturing:(BOOL)active { bs_set_capturing(peer(self), active); }
 - (void)loadImage:(NSImage *)image {
-    bloodshot_Bounds empty = {0};
-    bs_editor_load(peer(self), (__bridge bloodshot_Image *)image, &empty);
+    bloodclip_Bounds empty = {0};
+    bs_editor_load(peer(self), (__bridge bloodclip_Image *)image, &empty);
 }
 - (void)configureFlow:(BOOL)enabled { bs_configure_flow(peer(self), enabled); }
 - (void)suspend { bs_suspend(peer(self)); }
-- (void)editCard:(Mark *)mark { bs_edit_card(peer(self), (__bridge bloodshot_NativeMark *)mark); }
+- (void)editCard:(Mark *)mark { bs_edit_card(peer(self), (__bridge bloodclip_NativeMark *)mark); }
 - (void)finishCard:(BOOL)apply { bs_finish_card(peer(self), apply); }
 - (BOOL)toolShortcut:(unichar)key { return bs_dispatch_button(peer(self), NULL, key, NO); }
 - (void)undoEdit { bs_history(peer(self), NO); }
 - (id)pixelData { return (__bridge id)bs_pixel_data(peer(self)); }
-- (NSImage *)renderRegion:(bloodshot_Commit)change { return (__bridge NSImage *)bs_editor_region(peer(self), &change); }
-- (NSString *)recognizedText:(CGImageRef)ref { return (__bridge NSString *)bs_recognized_text((bloodshot_Raster *)ref); }
+- (NSImage *)renderRegion:(bloodclip_Commit)change { return (__bridge NSImage *)bs_editor_region(peer(self), &change); }
+- (NSString *)recognizedText:(CGImageRef)ref { return (__bridge NSString *)bs_recognized_text((bloodclip_Raster *)ref); }
 - (NSBitmapImageRep *)sheet { return (__bridge NSBitmapImageRep *)bs_editor_sheet(peer(self), YES); }
 - (NSBitmapImageRep *)annotated { return (__bridge NSBitmapImageRep *)bs_editor_sheet(peer(self), NO); }
-- (NSData *)png { return (__bridge NSData *)bs_png((__bridge bloodshot_Bitmap *)self.annotated); }
+- (NSData *)png { return (__bridge NSData *)bs_png((__bridge bloodclip_Bitmap *)self.annotated); }
 - (BOOL)writeImage { return bs_write_image(peer(self)); }
 - (void)copyText:(NSString *)text success:(NSString *)message {
-    bs_transfer_text(peer(self), (__bridge bloodshot_NativeString *)text, (__bridge bloodshot_NativeString *)message);
+    bs_transfer_text(peer(self), (__bridge bloodclip_NativeString *)text, (__bridge bloodclip_NativeString *)message);
 }
 - (NSPanel *)previewForImage:(NSBitmapImageRep *)rep {
-    return (__bridge NSPanel *)bs_preview_panel((__bridge bloodshot_Bitmap *)rep);
+    return (__bridge NSPanel *)bs_preview_panel((__bridge bloodclip_Bitmap *)rep);
 }
 
 - (NSImage *)bsPhoto { return held(self, "bsPhoto"); }
@@ -396,7 +396,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
             [img drawInRect:R(0, 0, 73, 41) fromRect:NSZeroRect operation:NSCompositingOperationCopy
                    fraction:1 respectFlipped:YES hints:nil];
         });
-        bloodshot_PixelCache *lines = bs_pixel_cache((__bridge bloodshot_Image *)img);
+        bloodclip_PixelCache *lines = bs_pixel_cache((__bridge bloodclip_Image *)img);
         NSCAssert(lines && reference, @"missing color samples");
         NSCAssert(!bs_sample_row(lines, -1) && !bs_sample_row(lines, 41) && !bs_sample_column(lines, 73, 0, 41).bytes &&
                       !bs_color(NULL, 0), @"invalid pixel sample");
@@ -404,7 +404,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         NSColor *color = [[reference colorAtX:51 y:26] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
         NSString *expected = [NSString stringWithFormat:@"#%02lX%02lX%02lX", lround(color.redComponent * 255),
                               lround(color.greenComponent * 255), lround(color.blueComponent * 255)];
-        NSString *hex = (__bridge NSString *)bs_color((__bridge bloodshot_Bitmap *)sample, 51);
+        NSString *hex = (__bridge NSString *)bs_color((__bridge bloodclip_Bitmap *)sample, 51);
         NSCAssert([hex isEqual:expected], @"sample %@ differs from %@ in %@", hex, expected, space);
         for (int y = 0; y < 41; ++y) {
             NSBitmapImageRep *row = (__bridge NSBitmapImageRep *)bs_sample_row(lines, y);
@@ -414,13 +414,13 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
         for (int x = 0; x < 73; ++x) {
             // Sample both clipped edges and then expand the same stripe to its full height.
             for (int center = 0; center <= 40; center += 20) {
-                bloodshot_PixelColumn band = bs_sample_column(lines, x, center, 4);
+                bloodclip_PixelColumn band = bs_sample_column(lines, x, center, 4);
                 for (int y = MAX(0, center - 3); y < MIN(41, center + 4); y++)
                     NSCAssert(!memcmp(band.bytes + y * band.stride,
                                       reference.bitmapData + y * reference.bytesPerRow + x * 4, 4),
                               @"clipped column %d row %d differs in %@", x, y, space);
             }
-            bloodshot_PixelColumn column = bs_sample_column(lines, x, 0, 41);
+            bloodclip_PixelColumn column = bs_sample_column(lines, x, 0, 41);
             for (int y = 0; y < 41; ++y)
                 NSCAssert(!memcmp(column.bytes + y * column.stride,
                                   reference.bitmapData + y * reference.bytesPerRow + x * 4, 4),
@@ -539,25 +539,25 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert(([full isEqual:@[ @"-m", @"-x", path ]] && [area isEqual:@[ @"-i", @"-x", path ]] &&
                   [window isEqual:@[ @"-i", @"-W", @"-x", path ]]),
               @"capture modes");
-    NSCAssert([NSImage imageNamed:@"Status"] && [NSBundle.mainBundle imageForResource:@"Bloodshot.icns"],
+    NSCAssert([NSImage imageNamed:@"Status"] && [NSBundle.mainBundle imageForResource:@"BloodClip.icns"],
               @"missing icon resources");
     NSButton *status = [NSButton new];
-    bs_status_button((__bridge bloodshot_NativeView *)status);
-    NSCAssert(status.image.template && [status.accessibilityLabel isEqual:@"Bloodshot"] &&
-                  [status.toolTip isEqual:@"Bloodshot"] && self.window.titleVisibility == NSWindowTitleHidden,
+    bs_status_button((__bridge bloodclip_NativeView *)status);
+    NSCAssert(status.image.template && [status.accessibilityLabel isEqual:@"BloodClip"] &&
+                  [status.toolTip isEqual:@"BloodClip"] && self.window.titleVisibility == NSWindowTitleHidden,
               @"status button or window title");
     NSCAssert(!self.bsPhoto && !self.bsWelcome.hidden && !self.bsTools.count, @"normal launch must not load a sample");
     NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
     self.bsClipboard = pb;
     [pb setString:@"Previous clipboard item" forType:NSPasteboardTypeString];
     NSInteger initialChange = pb.changeCount;
-    NSCAssert(![self writeImage] && !bs_copy_text((__bridge bloodshot_Pasteboard *)pb,
-                  (__bridge bloodshot_NativeString *)@"") && pb.changeCount == initialChange &&
+    NSCAssert(![self writeImage] && !bs_copy_text((__bridge bloodclip_Pasteboard *)pb,
+                  (__bridge bloodclip_NativeString *)@"") && pb.changeCount == initialChange &&
                   [[pb stringForType:NSPasteboardTypeString] isEqual:@"Previous clipboard item"],
               @"an empty editor must leave the clipboard alone");
     [self showLoginOffer:YES];
-    bloodshot_Receiver *delegate = (__bridge bloodshot_Receiver *)NSApp.delegate;
-    bloodshot_Combo choices[ShortcutCount];
+    bloodclip_Receiver *delegate = (__bridge bloodclip_Receiver *)NSApp.delegate;
+    bloodclip_Combo choices[ShortcutCount];
     bool active[ShortcutCount] = {true, true, true};
     for (Shortcut i = FullScreen; i <= WindowCapture; i++)
         choices[i] = bs_preferred(i, NSNotFound, NSNotFound);
@@ -606,8 +606,8 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert(!self.hasUnsavedChanges && bs_update_busy(delegate), @"protect the first shot, even without edits");
     smokeArrival(self.window, [self.bsPhoto CGImageForProposedRect:NULL context:nil hints:nil]);
     CALayer *border = [CALayer layer];
-    bloodshot_Bounds borderFrame = bloodRect(self.imageRect);
-    bs_pulse((__bridge bloodshot_Layer *)border, &borderFrame, .7);
+    bloodclip_Bounds borderFrame = bloodRect(self.imageRect);
+    bs_pulse((__bridge bloodclip_Layer *)border, &borderFrame, .7);
     CAKeyframeAnimation *beat = (CAKeyframeAnimation *)[border animationForKey:@"capture"];
     NSCAssert(NSEqualRects(border.frame, NSInsetRect(self.imageRect, -4, -4)) &&
                   border.opacity == 0 && border.borderWidth == 2 && [beat.keyPath isEqual:@"opacity"] &&
@@ -664,7 +664,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
               @"a click with Move must preserve the undo and redo stacks");
     [self dragFrom:P(124, 22) to:P(360, 108)];
     NSCAssert(NSEqualRects(self.source, R(124, 22, 236, 86)), @"move selection missed the source");
-    bloodshot_Commit read = {.edit = bloodshot_Edit_Recognize, .area = {500, 0, 600, 130}};
+    bloodclip_Commit read = {.edit = bloodclip_Edit_Recognize, .area = {500, 0, 600, 130}};
     NSImage *crop = [self renderRegion:read];
     NSString *recognized = [self recognizedText:[crop CGImageForProposedRect:NULL context:nil hints:nil]];
     if (![recognized localizedCaseInsensitiveContainsString:@"Library"]) {
@@ -694,9 +694,9 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert([[result representationUsingType:NSBitmapImageFileTypePNG
                                     properties:@{}] writeToFile:@"build/sheet.png" atomically:YES],
               @"comparison write failed");
-    (*editorSession(self)).doc.offset = (bloodshot_Point){-23, -10};
+    (*editorSession(self)).doc.offset = (bloodclip_Point){-23, -10};
     NSCAssert([self.offsetLabel isEqual:@"23 px ←  10 px ↑"], @"diagonal offset");
-    (*editorSession(self)).doc = (bloodshot_Document){.width = (*editorSession(self)).doc.width, .height = (*editorSession(self)).doc.height};
+    (*editorSession(self)).doc = (bloodclip_Document){.width = (*editorSession(self)).doc.width, .height = (*editorSession(self)).doc.height};
     NSPoint gapPoint = P(120, 65);
     [self mouseMoved:[self mouseEvent:NSEventTypeMouseMoved atPixel:gapPoint]];
     NSCAssert([self toolShortcut:'s'] && (*editorSession(self)).tool == Spacing && self.bsPending && !self.bsPending.vertical &&
@@ -715,7 +715,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert(self.bsTarget.doubleValue == 44 && self.window.firstResponder == self && self.bsPending.shape.target == 44,
               @"Escape must cancel the gap edit and return focus to the ruler");
     [self mouseMoved:[self mouseEvent:NSEventTypeMouseMoved atPixel:P(120, -40)]];
-    NSCAssert(!self.bsPending && (*editorSession(self)).axis == bloodshot_Axis_Auto, @"leaving the image must hide the live gap");
+    NSCAssert(!self.bsPending && (*editorSession(self)).axis == bloodclip_Axis_Auto, @"leaving the image must hide the live gap");
     [self.window makeFirstResponder:self.bsTarget];
     NSCAssert(self.bsTarget.currentEditor == self.bsGapEditor && self.bsGapEditor,
               @"only the target needs a ruler-aware field editor");
@@ -742,16 +742,16 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 
     NSCAssert(gap && !gap.vertical && gap.shape.a.x == 112 && gap.shape.b.x > 130 && gap.shape.b.x < 150, @"bad measured gap");
     NSCAssert([[gap dimension:(*editorSession(self)).points] isEqual:@"21 → 44 px"], @"missing target");
-    bloodshot_Shape measured = gap.shape;
+    bloodclip_Shape measured = gap.shape;
     NSAlert *prompt = [NSAlert new];
-    NSTextField *inputGap = (__bridge NSTextField *)bs_gap_alert((__bridge bloodshot_Alert *)prompt, &measured, true);
+    NSTextField *inputGap = (__bridge NSTextField *)bs_gap_alert((__bridge bloodclip_Alert *)prompt, &measured, true);
     NSCAssert(inputGap && inputGap == prompt.accessoryView && inputGap == prompt.window.initialFirstResponder &&
                   [inputGap.stringValue isEqual:@"22"] && [prompt.buttons.firstObject.title isEqual:@"Apply"] &&
                   [prompt.informativeText isEqual:@"Measured 10.5 pt. Leave blank for measurement only."],
               @"gap editing must use the current units and show only the measured distance");
     for (int quitting = 0; quitting < 2; ++quitting) {
         NSAlert *confirm = [NSAlert new];
-        bs_discard_alert((__bridge bloodshot_Alert *)confirm, quitting);
+        bs_discard_alert((__bridge bloodclip_Alert *)confirm, quitting);
         NSCAssert(confirm.buttons.count == 2 && [confirm.buttons.firstObject.title isEqual:@"Keep Editing"] &&
                       [confirm.buttons.lastObject.title isEqual:quitting ? @"Discard and Quit" : @"Replace"],
                   @"the default button must keep unsaved work");
@@ -774,7 +774,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert(self.bsMarks.count == 2 && self.bsMarks.lastObject.vertical && self.bsMarks.lastObject.length == 50,
               @"a drag must pin only the last direction");
     [self choose:self.bsTools[Spacing]];
-    NSCAssert((*editorSession(self)).axis == bloodshot_Axis_Auto && !self.bsPending && ![self.bsDimensions.stringValue containsString:@"↕"],
+    NSCAssert((*editorSession(self)).axis == bloodclip_Axis_Auto && !self.bsPending && ![self.bsDimensions.stringValue containsString:@"↕"],
               @"the Spacing button must restore auto detection");
     NSCAssert([self writeImage] && !self.hasUnsavedChanges, @"copy must acknowledge the measured gaps");
     NSCAssert(editorSession(self)->copied_at == pb.changeCount && !bs_update_busy(delegate),
@@ -818,18 +818,18 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     [self choose:self.bsTools[Spacing]];
     NSData *image = self.png;
     NSURL *file = [NSURL fileURLWithPath:@"build/spacing.png"];
-    bloodshot_Session testSave = (*editorSession(self));
-    NSCAssert(!bs_save_image(&testSave, (__bridge bloodshot_Encoded *)image, NULL) && !testSave.exported,
+    bloodclip_Session testSave = (*editorSession(self));
+    NSCAssert(!bs_save_image(&testSave, (__bridge bloodclip_Encoded *)image, NULL) && !testSave.exported,
               @"a cancelled save must keep the document dirty");
-    NSCAssert(bs_save_image(&testSave, (__bridge bloodshot_Encoded *)image, (__bridge bloodshot_Destination *)file) &&
+    NSCAssert(bs_save_image(&testSave, (__bridge bloodclip_Encoded *)image, (__bridge bloodclip_Destination *)file) &&
                   testSave.exported && !testSave.copied_at && [[NSData dataWithContentsOfURL:file] isEqual:image],
               @"a file export must not depend on clipboard ownership");
-    NSCAssert(bs_copy_image(&testSave, (__bridge bloodshot_Pasteboard *)pb, (__bridge bloodshot_Encoded *)image) &&
+    NSCAssert(bs_copy_image(&testSave, (__bridge bloodclip_Pasteboard *)pb, (__bridge bloodclip_Encoded *)image) &&
                   !testSave.copied_at, @"copy must preserve the previous save of the same image");
     NSCAssert(self.hasUnsavedChanges && [self writeImage] && !self.hasUnsavedChanges,
               @"copy did not acknowledge edits");
-    bloodshot_Session noGap = (*editorSession(self));
-    bs_units_changed(&noGap, (__bridge bloodshot_MarkList *)@[ self.bsMarks.lastObject ]);
+    bloodclip_Session noGap = (*editorSession(self));
+    bs_units_changed(&noGap, (__bridge bloodclip_MarkList *)@[ self.bsMarks.lastObject ]);
     NSCAssert(noGap.exported, @"a pin without any gaps has no units to change");
     NSCAssert(pb.pasteboardItems.count == 1 &&
                   [pb.pasteboardItems.firstObject.types isEqual:@[ NSPasteboardTypePNG ]] &&
@@ -855,10 +855,10 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert(self.bsMarks.lastObject.shape.number == 2 && !self.bsMarks.lastObject.text && self.hasUnsavedChanges,
               @"clearing the note must leave the number");
     [self smokePinStyle];
-    bloodshot_Commit invalidCover = {.edit = bloodshot_Edit_Cover, .area = {0, 0, 100, 100}};
+    bloodclip_Commit invalidCover = {.edit = bloodclip_Edit_Cover, .area = {0, 0, 100, 100}};
     NSCAssert(![self renderRegion:invalidCover], @"a failed cover must discard the unredacted bitmap");
-    invalidCover.area = (bloodshot_Bounds){0, 0, (*editorSession(self)).doc.width, (*editorSession(self)).doc.height};
-    invalidCover.mask = (bloodshot_Bounds){(*editorSession(self)).doc.width, 0, 20, 20};
+    invalidCover.area = (bloodclip_Bounds){0, 0, (*editorSession(self)).doc.width, (*editorSession(self)).doc.height};
+    invalidCover.mask = (bloodclip_Bounds){(*editorSession(self)).doc.width, 0, 20, 20};
     NSCAssert(![self renderRegion:invalidCover], @"a cover outside the photo must fail");
     [self choose:self.bsTools[Redact]];
     NSInteger beforeCover = pb.changeCount;
@@ -974,7 +974,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     NSCAssert([self.png isEqual:withPin], @"undo must restore the numbered pin");
     [self dragFrom:P(750, 105) to:P(750, 105)];
     [self.bsWriter insertText:@"Draft" replacementRange:self.bsWriter.selectedRange];
-    NSCAssert(bs_update_busy((__bridge bloodshot_Receiver *)NSApp.delegate), @"do not interrupt a draft");
+    NSCAssert(bs_update_busy((__bridge bloodclip_Receiver *)NSApp.delegate), @"do not interrupt a draft");
     NSMenuItem *redo = [[NSApp.mainMenu itemWithTitle:@"Edit"].submenu itemWithTitle:@"Redo"];
     NSCAssert(redo && ![self validateUserInterfaceItem:redo], @"Redo must pause while editing a pin");
     [self redo:nil];
@@ -1001,7 +1001,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
     // Drive the real background Vision request, including the main-thread
     // change-count check. The test only ever writes its private board.
     for (NSNumber *changed in @[@NO, @YES]) {
-        bs_recognize(peer(self), (__bridge bloodshot_Image *)crop);
+        bs_recognize(peer(self), (__bridge bloodclip_Image *)crop);
         NSCAssert([self.bsHint.stringValue hasPrefix:@"Reading"] && held(self, "bsRecognition") &&
                       bs_update_busy(delegate), @"let pending OCR finish before restart");
         if (changed.boolValue) {
@@ -1022,7 +1022,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
                                  @"AnimateShot" : @NO, @"AnimateScreen" : @YES, @"AnimateEye" : @YES,
                                  @"AnimateImageBorder" : @NO, @"AnimateBloodFlow" : @NO}
                        forName:NSArgumentDomain];
-    bloodshot_Motion enabled = bs_motion(NO), reduced = bs_motion(YES);
+    bloodclip_Motion enabled = bs_motion(NO), reduced = bs_motion(YES);
     NSCAssert(!enabled.fly && enabled.drips && enabled.eye && !enabled.pulse && !enabled.flow &&
                   enabled.speed == 2 && enabled.scale == .65 && !reduced.preview && !reduced.eye &&
                   reduced.selected[3] && !reduced.selected[4], @"motion settings changed under Reduce Motion");
@@ -1057,7 +1057,7 @@ static NSArray *captureArguments(Shortcut mode, NSString *path) {
 @end
 
 #define CountOf(a) (sizeof(a) / sizeof((a)[0]))
-_Static_assert(CountOf(((bloodshot_HotKeys *)0)->combos) == ShortcutCount, "missing capture mode");
+_Static_assert(CountOf(((bloodclip_HotKeys *)0)->combos) == ShortcutCount, "missing capture mode");
 
 @protocol TestDelegate <NSObject, NSApplicationDelegate, NSWindowDelegate>
 - (void)prepareEditor;
@@ -1073,7 +1073,7 @@ static id<TestDelegate> testApp(void) {
     NSCAssert(!blood_last_trap_code(), @"Blood delegate: %s", blood_last_trap_msg());
     id<TestDelegate> app = [NSClassFromString(@"BSApp") new];
     NSApp.delegate = app;
-    bs_bootstrap((__bridge bloodshot_Receiver *)app);
+    bs_bootstrap((__bridge bloodclip_Receiver *)app);
     NSCAssert(!blood_last_trap_code(), @"Blood menus: %s", blood_last_trap_msg());
     return app;
 }
@@ -1081,7 +1081,7 @@ static id<TestDelegate> testApp(void) {
 // Normal smoke tests never contact GitHub. The separate --live-updates
 // command tests the real menu target, main run loop, cancellation and retry.
 static void smokeUpdates(id<TestDelegate> owner, BOOL live) {
-    bloodshot_Receiver *app = (__bridge bloodshot_Receiver *)owner;
+    bloodclip_Receiver *app = (__bridge bloodclip_Receiver *)owner;
     NSMenu *tray = held(owner, "bsTray");
     NSMenu *appMenu = [NSApp.mainMenu itemAtIndex:0].submenu;
     NSMenuItem *check = [appMenu itemWithTitle:@"Check for Updates…"];
@@ -1115,25 +1115,25 @@ static void smokeUpdates(id<TestDelegate> owner, BOOL live) {
     NSURL *url = held(owner, "bsReleaseURL");
     saveSnapshot(panel, @"build/release-notes.png");
     NSCAssert(!retry.valid && !held(owner, "bsUpdateTimer") && !blood_last_trap_code() &&
-                  [url.absoluteString hasPrefix:@"https://github.com/cyriltovena/bloodshot/releases/tag/"],
+                  [url.absoluteString hasPrefix:@"https://github.com/cyriltovena/bloodclip/releases/tag/"],
               @"manual check failed: %s", blood_last_trap_msg());
     printf("Manual update, cancel, retry and release link OK (%s)\n", url.absoluteString.UTF8String);
     [panel close];
 }
 
 static BOOL loginLaunch(NSAppleEventDescriptor *event) {
-    return bs_login_launch((__bridge bloodshot_Receiver *)event);
+    return bs_login_launch((__bridge bloodclip_Receiver *)event);
 }
 
-static BOOL simulateAccess(bloodshot_Receiver *app, BOOL granted, BOOL (^request)(void)) {
-    bloodshot_CaptureDecision decision = bs_access_decision(app, granted, bloodshot_AccessEvent_Check);
-    if (decision == bloodshot_CaptureDecision_Request)
-        decision = bs_access_decision(app, request(), bloodshot_AccessEvent_Response);
-    return decision == bloodshot_CaptureDecision_Capture;
+static BOOL simulateAccess(bloodclip_Receiver *app, BOOL granted, BOOL (^request)(void)) {
+    bloodclip_CaptureDecision decision = bs_access_decision(app, granted, bloodclip_AccessEvent_Check);
+    if (decision == bloodclip_CaptureDecision_Request)
+        decision = bs_access_decision(app, request(), bloodclip_AccessEvent_Response);
+    return decision == bloodclip_CaptureDecision_Capture;
 }
 
 static void smokeMenus(id<TestDelegate> owner) {
-    bloodshot_Receiver *app = (__bridge bloodshot_Receiver *)owner;
+    bloodclip_Receiver *app = (__bridge bloodclip_Receiver *)owner;
     NSView *editor = held(owner, "bsEditor");
     NSMenu *tray = held(owner, "bsTray");
     NSMenu *fileMenu = held(owner, "bsFileMenu");
@@ -1179,7 +1179,7 @@ static void smokeMenus(id<TestDelegate> owner) {
     NSCAssert(simulateAccess(app, YES, deny) && !((AccessPanel *)held(owner, "bsCaptureHelp")).visible && requests == 1,
               @"allowed capture left access UI visible");
     id fresh = [NSClassFromString(@"BSApp") new];
-    bloodshot_Receiver *firstLaunch = (__bridge bloodshot_Receiver *)fresh;
+    bloodclip_Receiver *firstLaunch = (__bridge bloodclip_Receiver *)fresh;
     BOOL (^allow)(void) = ^BOOL {
         requests++;
         NSCAssert(!simulateAccess(firstLaunch, NO, deny),
@@ -1207,7 +1207,7 @@ static void smokeMenus(id<TestDelegate> owner) {
         }
     }
     NSPanel *settings = (__bridge NSPanel *)bs_build_settings(app);
-    bloodshot_PanelControls preferences = *(bloodshot_PanelControls *)valueSlot(owner, "_preferences");
+    bloodclip_PanelControls preferences = *(bloodclip_PanelControls *)valueSlot(owner, "_preferences");
     for (NSView *view in settings.contentView.subviews) {
         if (![view isKindOfClass:NSControl.class])
             continue;
@@ -1215,22 +1215,22 @@ static void smokeMenus(id<TestDelegate> owner) {
         NSCAssert(!control.target || [control.target respondsToSelector:control.action],
                   @"unknown settings action %@", control);
     }
-    NSSwitch *loginSwitch = panelControl(&preferences, bloodshot_Part_Login, 0);
-    NSSwitch *closeOnCopySwitch = panelControl(&preferences, bloodshot_Part_CloseOnCopy, 0);
-    NSButton *reviewLogin = panelControl(&preferences, bloodshot_Part_LoginItems, 0);
-    NSSwitch *automatic = panelControl(&preferences, bloodshot_Part_AutomaticUpdates, 0);
+    NSSwitch *loginSwitch = panelControl(&preferences, bloodclip_Part_Login, 0);
+    NSSwitch *closeOnCopySwitch = panelControl(&preferences, bloodclip_Part_CloseOnCopy, 0);
+    NSButton *reviewLogin = panelControl(&preferences, bloodclip_Part_LoginItems, 0);
+    NSSwitch *automatic = panelControl(&preferences, bloodclip_Part_AutomaticUpdates, 0);
     NSCAssert(automatic.target == owner && automatic.action == NSSelectorFromString(@"toggleAutomaticUpdates:") &&
                   automatic.state == NSControlStateValueOff, @"automatic updates must require opt-in");
-    NSButton *reviewScreen = panelControl(&preferences, bloodshot_Part_Access, 0);
-    NSButton *revealApp = panelControl(&preferences, bloodshot_Part_Reveal, 0);
-    NSTextField *screenHint = panelControl(&preferences, bloodshot_Part_ScreenHint, 0);
-    NSTextField *warning = panelControl(&preferences, bloodshot_Part_Warning, 0);
-    NSSegmentedControl *speed = panelControl(&preferences, bloodshot_Part_Speed, 0);
-    NSPopUpButton *windowKey = panelControl(&preferences, bloodshot_Part_Letter, WindowCapture);
-    NSArray *keyChoices = [panelControl(&preferences, bloodshot_Part_Letter, Area) itemTitles];
-    NSArray *modChoices = [panelControl(&preferences, bloodshot_Part_Modifiers, Area) itemTitles];
+    NSButton *reviewScreen = panelControl(&preferences, bloodclip_Part_Access, 0);
+    NSButton *revealApp = panelControl(&preferences, bloodclip_Part_Reveal, 0);
+    NSTextField *screenHint = panelControl(&preferences, bloodclip_Part_ScreenHint, 0);
+    NSTextField *warning = panelControl(&preferences, bloodclip_Part_Warning, 0);
+    NSSegmentedControl *speed = panelControl(&preferences, bloodclip_Part_Speed, 0);
+    NSPopUpButton *windowKey = panelControl(&preferences, bloodclip_Part_Letter, WindowCapture);
+    NSArray *keyChoices = [panelControl(&preferences, bloodclip_Part_Letter, Area) itemTitles];
+    NSArray *modChoices = [panelControl(&preferences, bloodclip_Part_Modifiers, Area) itemTitles];
     for (uint32_t i = 0; i < 5; i++)
-        NSCAssert(panelControl(&preferences, bloodshot_Part_Effect, i), @"missing motion control %d", i);
+        NSCAssert(panelControl(&preferences, bloodclip_Part_Effect, i), @"missing motion control %d", i);
     NSCAssert(speed.segmentCount == 3 && [[speed labelForSegment:1] isEqual:@"Normal"] &&
                   keyChoices.count == 18 && modChoices.count == 6 &&
                   [keyChoices.firstObject isEqual:@"Off"] && [keyChoices.lastObject isEqual:@"P"],
@@ -1262,7 +1262,7 @@ static void smokeMenus(id<TestDelegate> owner) {
     NSCAssert(!revealApp.hidden && reviewScreen.action == @selector(showAccessGuide),
               @"missing screen access recovery actions");
     for (Shortcut i = FullScreen; i < ShortcutCount; ++i) {
-        bloodshot_Combo choice = bs_preferred(i, NSNotFound, NSNotFound);
+        bloodclip_Combo choice = bs_preferred(i, NSNotFound, NSNotFound);
         NSCAssert([keyChoices[choice.key] isEqual:@(i + 1).stringValue] &&
                       [modChoices[choice.modifiers] isEqual:@"⇧⌘"], @"wrong default for %@", captureNames[i]);
         NSCAssert(!bs_register_mode(app, i, &choice) &&
@@ -1276,16 +1276,16 @@ static void smokeMenus(id<TestDelegate> owner) {
                                  @"Capture Area": @[@"S", @"⌃⌥⌘"],
                                  @"Capture Window": @[@1, @"⌥⌘"]}
                        forName:NSArgumentDomain];
-    bloodshot_Combo off = bs_load_combo(FullScreen), area = bs_load_combo(Area), bad = bs_load_combo(WindowCapture);
+    bloodclip_Combo off = bs_load_combo(FullScreen), area = bs_load_combo(Area), bad = bs_load_combo(WindowCapture);
     [defaults removeVolatileDomainForName:NSArgumentDomain];
     [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
     NSCAssert(off.key == 0 && off.modifiers == 5 && area.key == 11 && area.modifiers == 3 &&
                   bad.key == 3 && bad.modifiers == 0, @"shortcut preference compatibility");
-    bloodshot_Combo choices[] = {off, area, bad};
+    bloodclip_Combo choices[] = {off, area, bad};
     bool active[] = {false, true, false};
     NSEventModifierFlags mask = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption;
     bs_shortcuts(app, choices, CountOf(choices), active, CountOf(active));
-    bloodshot_Combo shown = bs_selected_combo(&preferences, Area);
+    bloodclip_Combo shown = bs_selected_combo(&preferences, Area);
     NSCAssert(shown.key == area.key && shown.modifiers == area.modifiers &&
                   [warning.stringValue isEqual:@"Unavailable: ⇧⌘3. Choose another shortcut."],
               @"settings must match the registration result in the menus");
@@ -1296,21 +1296,21 @@ static void smokeMenus(id<TestDelegate> owner) {
                       [[menu itemAtIndex:WindowCapture].title hasSuffix:@"(unavailable)"],
                   @"capture menu key equivalents");
     }
-    choices[Area] = (bloodshot_Combo){.key = 1, .modifiers = -1};
+    choices[Area] = (bloodclip_Combo){.key = 1, .modifiers = -1};
     bs_shortcuts(app, choices, CountOf(choices), active, CountOf(active));
     NSMenuItem *invalid = [tray itemAtIndex:Area];
     NSCAssert(!blood_last_trap_code() && !invalid.keyEquivalent.length && !invalid.keyEquivalentModifierMask,
               @"an invalid modifier must clear the old menu binding");
     bs_refresh_shortcuts(app);
-    bloodshot_Motion disabled = playback();
+    bloodclip_Motion disabled = playback();
     disabled.enabled = disabled.adjustable = disabled.preview = false;
     bs_panel_motion(&preferences, &disabled);
-    NSButton *effect = panelControl(&preferences, bloodshot_Part_Effect, 0);
-    NSButton *preview = panelControl(&preferences, bloodshot_Part_PreviewMotion, 0);
+    NSButton *effect = panelControl(&preferences, bloodclip_Part_Effect, 0);
+    NSButton *preview = panelControl(&preferences, bloodclip_Part_PreviewMotion, 0);
     NSCAssert(!effect.enabled && effect.state == disabled.selected[0] && !speed.enabled && !preview.enabled,
               @"disabling animations must preserve each selection");
     bs_refresh_motion(app);
-    bloodshot_Combo current = bs_selected_combo(&preferences, Area);
+    bloodclip_Combo current = bs_selected_combo(&preferences, Area);
     NSCAssert(!current.key && !current.modifiers && speed.selectedSegment == playback().speed,
               @"shortcut or speed control has a stale value");
     saveSnapshot(settings, @"build/settings.png");

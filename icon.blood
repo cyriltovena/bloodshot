@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // The six blades touch adjacent sides of the pupil. The build tool renders
 // the same pose as the app at rest, in the icon's 1024-unit coordinate space.

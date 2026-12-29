@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Probe both sides of the cursor against its original color. Comparing
 // to the previous pixel instead would let a gradient run to the edge.

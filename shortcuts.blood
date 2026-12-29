@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Keep the menu, welcome panel, settings and preference keys in agreement.
 // The indices also select the Carbon virtual key codes and modifier masks.

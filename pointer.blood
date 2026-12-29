@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service Pointer {
     @objc("convertPoint:fromView:") fn local(view: NativeView, move p: Point, from: u64) -> Point

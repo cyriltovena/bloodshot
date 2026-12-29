@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 @repr(C) @derive(Copy)
 pub struct CharacterRange { location: u64, length: u64 }

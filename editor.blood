@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // All document geometry is in source pixels from the top left. Native undo
 // snapshots keep this value beside the matching image and immutable marks.

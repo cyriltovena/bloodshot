@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service Permission {
     fn preflight() -> bool = "CGPreflightScreenCaptureAccess"

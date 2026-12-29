@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 const UPDATE_HINT: str = "Daily checks. You choose when to restart."
 
@@ -119,7 +119,7 @@ fn display_update(owner: Receiver, text: UpdateText)
             Controls.action(v.action, Menus.selector(c"installUpdate:"))
         }
         .Restart => {
-            Controls.title(v.action, native_label("Restart Bloodshot"))
+            Controls.title(v.action, native_label("Restart BloodClip"))
             Controls.action(v.action, Menus.selector(c"restartForUpdate:"))
         }
         .Retry | .None => {

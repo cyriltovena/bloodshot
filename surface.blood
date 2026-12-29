@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // The content view owns its session and last rendered scene. AppKit can call
 // back synchronously on a focus change. Publish mutations before changing focus.

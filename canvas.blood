@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit retains the NSString for each immutable mark throughout the draw.
 // The editor supplies the live text view's frame for the pin under edit.

@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit drawing is synchronous on the main thread. Factory objects live in
 // the caller's autorelease pool. Keep alloc/new results local and release them

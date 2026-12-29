@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit retains the menu tree. A missing target routes a command through
 // the first responder, so Copy and Undo also work inside the text editor.
@@ -65,13 +65,13 @@ priv fn item(menu: Menu, title: str, target: Receiver, action: std.ffi.CStr, key
 }
 
 priv fn build_menus(root: MenuRoots) -> MenuLinks needs { Menus, Graphics } {
-    let app = submenu(root.main, "Bloodshot")
-    let _ = item(app, "About Bloodshot", root.app, c"orderFrontStandardAboutPanel:", "")
+    let app = submenu(root.main, "BloodClip")
+    let _ = item(app, "About BloodClip", root.app, c"orderFrontStandardAboutPanel:", "")
     let updates = item(app, "Check for Updates…", root.owner, c"checkForUpdates:", "")
     let _ = item(app, "Settings…", root.owner, c"showSettings", ",")
     separator(app)
-    let _ = item(app, "Hide Bloodshot", root.app, c"hide:", "h")
-    let _ = item(app, "Quit Bloodshot", root.app, c"terminate:", "q")
+    let _ = item(app, "Hide BloodClip", root.app, c"hide:", "h")
+    let _ = item(app, "Quit BloodClip", root.app, c"terminate:", "q")
 
     let file = submenu(root.main, "File")
     for menu in [root.tray, file, root.capture] {
@@ -121,7 +121,7 @@ priv fn build_menus(root: MenuRoots) -> MenuLinks needs { Menus, Graphics } {
     let animations = item(root.tray, "Animations", root.owner, c"changeMotion:", "")
     let _ = item(root.tray, "Settings…", root.owner, c"showSettings", "")
     let tray_updates = item(root.tray, "Check for Updates…", root.owner, c"checkForUpdates:", "")
-    let _ = item(root.tray, "Quit Bloodshot", root.app, c"terminate:", "")
+    let _ = item(root.tray, "Quit BloodClip", root.app, c"terminate:", "")
     MenuLinks { file, windows, login, animations, updates, tray_updates }
 }
 

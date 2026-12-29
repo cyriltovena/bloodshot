@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit owns text input, selection, and input methods. Keep a separate copy
 // until commit so a cancelled edit cannot mutate a pin in the undo stack.

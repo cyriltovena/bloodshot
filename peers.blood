@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit needs concrete NSButton subclasses for event tracking. The scene
 // owns their appearance and accessibility, including which controls refresh.

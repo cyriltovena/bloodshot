@@ -1,14 +1,14 @@
 #import "Bridge.h"
 
-typedef bloodshot_ScreenAccess ScreenAccess;
+typedef bloodclip_ScreenAccess ScreenAccess;
 enum {
-    AccessWaiting = bloodshot_ScreenAccess_Waiting,
-    AccessReady = bloodshot_ScreenAccess_Ready,
-    AccessRestart = bloodshot_ScreenAccess_Restart
+    AccessWaiting = bloodclip_ScreenAccess_Waiting,
+    AccessReady = bloodclip_ScreenAccess_Ready,
+    AccessRestart = bloodclip_ScreenAccess_Restart
 };
 
 // This guide stays visible when System Settings takes focus.
 @interface AccessPanel : NSPanel
 - (void)openPrivacySettings;
 @end
-void smokeGuide(bloodshot_Receiver *app, AccessPanel *panel);
+void smokeGuide(bloodclip_Receiver *app, AccessPanel *panel);

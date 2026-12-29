@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service Bitmaps {
     @objc_class("NSBitmapImageRep") fn bitmaps() -> NativeClass

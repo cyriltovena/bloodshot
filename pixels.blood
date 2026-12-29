@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Quartz owns the buffers and the color conversion. A one-row bitmap and a
 // narrow stripe cover a ruler probe without a second full-size image.

@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // The sidebar, keyboard bindings and the native Tools menu share this list.
 @repr(u32) @derive(Copy, Eq)

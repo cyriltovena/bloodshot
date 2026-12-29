@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit can withhold the down or up event while screencapture owns the
 // pointer. A short-lived timer fills in the gaps. Both paths use Picker.

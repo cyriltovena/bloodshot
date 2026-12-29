@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Carbon uses virtual key codes, not character codes. Keep these in the
 // same order as KEYS and MODIFIERS so saved preferences remain valid.

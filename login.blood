@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service LoginItems {
     @objc_class("SMAppService") fn services() -> NativeClass
@@ -89,7 +89,7 @@ pub fn set_login(owner: Receiver, enabled: bool) {
             defer Cocoa.release(alert.raw)
             Alerts.title(alert, native_label("Could not change Open at Login"))
             let detail = if error != 0 { LoginItems.description(Receiver { raw: error }) }
-                else { native_label("Check Bloodshot in System Settings → Login Items.") }
+                else { native_label("Check BloodClip in System Settings → Login Items.") }
             Alerts.detail(alert, detail)
             LoginItems.show(alert, panel, 0)
         }

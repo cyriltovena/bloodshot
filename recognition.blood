@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Only an immutable CGImage goes to the worker. Compare both the document
 // token and pasteboard change count back on the main queue before writing.

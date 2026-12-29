@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // The picker can start with the mouse already down. Keep the precise
 // release point until a new press starts another selection.

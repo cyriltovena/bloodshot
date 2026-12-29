@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit retains each backing layer. Core Animation retains the colors it uses.
 @repr(transparent) @derive(Copy) pub struct Layer { priv raw: u64 }

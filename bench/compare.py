@@ -6,6 +6,7 @@ import hashlib
 import itertools
 import json
 import platform
+import plistlib
 import statistics
 import subprocess
 from pathlib import Path
@@ -26,10 +27,15 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def executable(root):
+    return plistlib.loads((root / "Info.plist").read_bytes())["CFBundleExecutable"]
+
+
 def prepare(root, metal):
-    app = root / "build/Bloodshot.app"
-    binary = app / "Contents/MacOS/Bloodshot"
-    library = app / "Contents/Frameworks/libBloodshot.dylib"
+    name = executable(root)
+    app = root / f"build/{name}.app"
+    binary = app / f"Contents/MacOS/{name}"
+    library = app / f"Contents/Frameworks/lib{name}.dylib"
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     subprocess.run([HERE / "build.sh", root] + (["--metal"] if metal else []), check=True)
     return {
@@ -46,7 +52,8 @@ def prepare(root, metal):
 
 def run(root, shots):
     folder = root / "build/bench"
-    command = ["./Bloodshot.app/Contents/MacOS/Bloodshot"]
+    name = executable(root)
+    command = [f"./{name}.app/Contents/MacOS/{name}"]
     if shots:
         command.append("--shots")
     result = subprocess.run(command, cwd=folder,
@@ -73,7 +80,7 @@ def run(root, shots):
 
 def run_metal(root):
     folder = root / "build/bench"
-    result = subprocess.run(["./Metal.app/Contents/MacOS/Bloodshot"], cwd=folder,
+    result = subprocess.run([f"./Metal.app/Contents/MacOS/{executable(root)}"], cwd=folder,
                             text=True, stdout=subprocess.PIPE, timeout=60, check=True)
     data = {"cursor": [], "welcome": []}
     sizes = {}

@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit runs the modal loop after these functions return. No live reference
 // to the document crosses that loop.

@@ -3,15 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Bloodshot — Screenshot annotation for macOS</title>
-  <meta name="description" content="Show a UI change in one screenshot. Move a control, measure a gap, or pin a note with Bloodshot, a native Mac app written with Blood and AppKit. Try the demo.">
+  <title>BloodClip — Screenshot annotation for macOS</title>
+  <meta name="description" content="Show a UI change in one screenshot. Move a control, measure a gap, or pin a note with BloodClip, a native Mac app written with Blood and AppKit. Try the demo.">
   <meta name="theme-color" content="#100e10">
-  <meta property="og:title" content="Bloodshot — Show the change.">
+  <meta property="og:title" content="BloodClip — Show the change.">
   <meta property="og:description" content="Move a button, measure a gap, or pin a note. Paste the result anywhere as one PNG.">
   <meta property="og:type" content="website">
+  <link rel="canonical" href="https://bloodclip-mac.vercel.app/">
+  <meta property="og:url" content="https://bloodclip-mac.vercel.app/">
   <meta name="twitter:card" content="summary_large_image">
-  <meta property="og:image" content="https://bloodshot-mac.vercel.app/editor.webp">
-  <meta property="og:image:alt" content="Bloodshot editor showing a proposed 44 pixel gap and a note on a Mac screenshot">
+  <meta property="og:image" content="https://bloodclip-mac.vercel.app/editor.webp">
+  <meta property="og:image:alt" content="BloodClip editor showing a proposed 44 pixel gap and a note on a Mac screenshot">
   <link rel="icon" href="icon.png">
   <link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -38,14 +40,14 @@
 
   <header>
     <div class="wrap bar">
-      <a class="brand" href="#top"><img src="icon.png" width="48" height="48" alt="">Bloodshot</a>
+      <a class="brand" href="#top"><img src="icon.png" width="48" height="48" alt="">BloodClip</a>
       <nav aria-label="On this page">
         <a href="#demo">Demo</a>
         <a href="#shortcuts">Shortcuts</a>
         <a href="#install">Install</a>
       </nav>
-      <a class="source" href="https://github.com/cyriltovena/bloodshot">GitHub <svg aria-hidden="true"><use href="#out"/></svg></a>
-      <a class="button subtle download" href="https://github.com/cyriltovena/bloodshot/releases/latest">
+      <a class="source" href="https://github.com/cyriltovena/bloodclip">GitHub <svg aria-hidden="true"><use href="#out"/></svg></a>
+      <a class="button subtle download" href="https://github.com/cyriltovena/bloodclip/releases/latest">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M17.2 1c.1 1.4-.5 2.8-1.3 3.8-.9 1-2.2 1.7-3.5 1.6-.2-1.4.4-2.8 1.2-3.7.9-1 2.4-1.7 3.6-1.7ZM21 17.1c-.4 1.1-.7 1.6-1.3 2.6-.9 1.4-2.1 3.1-3.7 3.1-1.4 0-1.8-1-3.8-1-1.9 0-2.6 1-3.9 1-1.6 0-2.7-1.6-3.6-2.9-2.6-4-3-8.5-1.3-11.1 1.1-1.8 2.9-2.8 4.7-2.8 1.6 0 2.7 1 4.1 1 1.3 0 2.1-1 4.1-1 1.6 0 3.2.9 4.2 2.2a5.2 5.2 0 0 0 .5 8.9Z"/></svg>
         <span>Download<span class="wide"> for Mac</span></span>
       </a>
@@ -66,8 +68,8 @@
         </div>
       </div>
       <figure class="preview">
-        <a class="screenshot" href="editor.webp" aria-label="Enlarge the Bloodshot editor screenshot">
-          <img src="editor.webp" width="2040" height="1280" fetchpriority="high" alt="The native Bloodshot editor with a 21 to 44 pixel spacing change, a 50 pixel ruler, and a note on the corner of a panel.">
+        <a class="screenshot" href="editor.webp" aria-label="Enlarge the BloodClip editor screenshot">
+          <img src="editor.webp" width="2040" height="1280" fetchpriority="high" alt="The native BloodClip editor with a 21 to 44 pixel spacing change, a 50 pixel ruler, and a note on the corner of a panel.">
           <span class="zoom"><svg aria-hidden="true"><use href="#expand"/></svg></span>
         </a>
       </figure>
@@ -123,7 +125,7 @@
     <section class="block split" id="shortcuts" aria-labelledby="shortcuts-heading">
       <div>
         <h2 id="shortcuts-heading">Capture from anywhere<span>.</span></h2>
-        <p>Bloodshot stays in your menu bar. Change or disable each shortcut in Settings.</p>
+        <p>BloodClip stays in your menu bar. Change or disable each shortcut in Settings.</p>
       </div>
       <dl class="shortcuts">
         <div><dt><svg aria-hidden="true"><use href="#screen"/></svg>Full screen</dt><dd aria-label="Shift Command 1"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>1</kbd></dd></div>
@@ -134,32 +136,32 @@
 
     <section class="block split" id="install" aria-labelledby="install-heading">
       <div>
-        <h2 id="install-heading">Get Bloodshot<span>.</span></h2>
+        <h2 id="install-heading">Get BloodClip<span>.</span></h2>
         <p>For Intel and Apple silicon Macs with macOS 15 or later. Capture, redaction, and text recognition run on your Mac.</p>
       </div>
       <div class="install">
         <div class="command">
-          <code id="command">brew install cyriltovena/tap/bloodshot &amp;&amp; <span>bloodshot --link-app</span></code>
-          <button type="button" data-copy aria-label="Copy the command to install Bloodshot and link it in Applications" title="Copy Homebrew command"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+          <code id="command">brew install cyriltovena/tap/bloodclip &amp;&amp; <span>bloodclip --link-app</span></code>
+          <button type="button" data-copy aria-label="Copy the command to install BloodClip and link it in Applications" title="Copy Homebrew command"><svg aria-hidden="true"><use href="#copy"/></svg></button>
         </div>
-        <p>Run this in Terminal. Open Bloodshot from your Applications folder or run <code>bloodshot</code>. The app is not notarized. See the <a href="https://github.com/cyriltovena/bloodshot#install">first launch guide <svg aria-hidden="true"><use href="#out"/></svg></a>.</p>
+        <p>Run this in Terminal. Open BloodClip from your Applications folder or run <code>bloodclip</code>. The app is not notarized. See the <a href="https://github.com/cyriltovena/bloodclip#install">first launch guide</a> or the <a href="https://github.com/cyriltovena/bloodclip#upgrade-from-bloodshot">upgrade guide <svg aria-hidden="true"><use href="#out"/></svg></a>.</p>
       </div>
     </section>
   </main>
 
   <footer>
     <div class="wrap">
-      <a class="brand" href="#top"><img src="icon.png" width="36" height="36" alt="">Bloodshot</a>
+      <a class="brand" href="#top"><img src="icon.png" width="36" height="36" alt="">BloodClip</a>
       <span>Written with <a href="https://github.com/anomalyco/blood">Blood</a> and AppKit.</span>
-      <a href="https://github.com/cyriltovena/bloodshot/blob/main/LICENSE">MIT License</a>
-      <a href="https://github.com/cyriltovena/bloodshot">Source <svg aria-hidden="true"><use href="#out"/></svg></a>
+      <a href="https://github.com/cyriltovena/bloodclip/blob/main/LICENSE">MIT License</a>
+      <a href="https://github.com/cyriltovena/bloodclip">Source <svg aria-hidden="true"><use href="#out"/></svg></a>
     </div>
   </footer>
 
-  <dialog aria-label="Bloodshot editor screenshot">
+  <dialog aria-label="BloodClip editor screenshot">
     <form method="dialog"><button class="close" aria-label="Close screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14m0-14L5 19"/></svg></button></form>
     <div class="detail" tabindex="0" role="region" aria-label="Full-size screenshot. Scroll to inspect the editor.">
-      <img src="editor.webp" alt="Bloodshot showing a 21 to 44 pixel spacing change and the note ‘Match this radius’ on the Leech sample." width="2040" height="1280">
+      <img src="editor.webp" alt="BloodClip showing a 21 to 44 pixel spacing change and the note ‘Match this radius’ on the Leech sample." width="2040" height="1280">
     </div>
   </dialog>
   <div id="notice" role="status"></div>

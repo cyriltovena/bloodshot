@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // A capture can fly into the editor, tint its display, or do both. The
 // overlay cannot take focus or receive clicks and exists only for the flight.

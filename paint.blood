@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // A mark uses at most seven operations: two ruler passes plus a label,
 // or two connector lines, two discs, a number, a card and its text.

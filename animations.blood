@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // NSAnimation drives progress on the main run loop. Its weak delegate is
 // the view or window to update. An interrupted animation never owns either.

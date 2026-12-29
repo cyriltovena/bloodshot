@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit keeps the field editor, selection, and input method. Blood uses
 // the same text metrics for live edits, pointer hits, preview, and export.

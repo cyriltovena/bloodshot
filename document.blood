@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service Documents {
     @objc("prepareEditor") fn prepare(app: Receiver)

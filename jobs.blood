@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Every job owns its input across the queue boundary. The receiver releases
 // that reference on completion, even if its window closed in the meantime.

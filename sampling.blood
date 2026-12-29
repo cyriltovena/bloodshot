@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Retain the Quartz objects with a single native owner. The bytes are
 // borrowed only while the matching bitmap and drawing context are alive.

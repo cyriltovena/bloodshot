@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 fn heading(mut v: ui.View<Action>, label: str) {
     let style = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_BOLD) })
@@ -113,7 +113,7 @@ fn login_view(state: Login, dismissed: bool) -> LoginView {
     LoginView {
         offer: state == .Off && !dismissed
         title: if review { "Review Login Items…" } else { "Open at Login" }
-        hint: if review { "Allow Bloodshot in System Settings → Login Items." }
+        hint: if review { "Allow BloodClip in System Settings → Login Items." }
             else { "Start in the menu bar without opening the editor." }
     }
 }

@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit provides pointer events and display times. The animation clock
 // and the simulation both stop when the last visible effect has faded.

@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit supplies the pasteboard and the URL from the user's save panel.
 // Encode first. A missing image must leave the previous clipboard item alone.

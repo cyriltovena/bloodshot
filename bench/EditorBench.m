@@ -1,6 +1,6 @@
 // One test executable for both source trees. Never activate the app, register
 // shortcuts, take a screenshot, or write to the system pasteboard.
-#define main bloodshotMain
+#define main bloodclipMain
 #import "Mac.m"
 #undef main
 #import "Flow.m"

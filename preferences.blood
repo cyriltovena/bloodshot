@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // These are the keys used by existing installations. Register defaults in
 // memory only. Persistent writes happen in response to a setting change.

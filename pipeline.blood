@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // The two windows share a single pipeline. Compilation runs on a worker.
 // The draw loop only uses a published renderer and never takes the lock.

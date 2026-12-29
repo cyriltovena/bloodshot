@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service Launch {
     @objc("UTF8String") fn utf8(text: NativeString) -> std.ffi.CStr
@@ -52,7 +52,7 @@ pub fn main() -> u8 {
         if args.len() == 1 && args[0] == "--version" {
             let version = version_text()
             if version.is_empty() { return 1 }
-            return if (try std.sys.Stdio.write_out("Bloodshot $version\n")).is_ok() { 0 } else { 1 }
+            return if (try std.sys.Stdio.write_out("BloodClip $version\n")).is_ok() { 0 } else { 1 }
         }
         let test_run = args.len() == 1 && args[0] == "--smoke"
         let app = application()
@@ -63,8 +63,8 @@ pub fn main() -> u8 {
         defer Cocoa.release(owner.raw)
         Desktop.delegate(app, owner)
         if test_run {
-            if !smoke(owner) { std.sys.Stdio.eprintln("Bloodshot smoke test failed"); return 1 }
-            return if (try std.sys.Stdio.write_out("Bloodshot private clipboard round trip OK\n")).is_ok() { 0 } else { 1 }
+            if !smoke(owner) { std.sys.Stdio.eprintln("BloodClip smoke test failed"); return 1 }
+            return if (try std.sys.Stdio.write_out("BloodClip private clipboard round trip OK\n")).is_ok() { 0 } else { 1 }
         }
         Desktop.run(app)
         0

@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // These are borrowed AppKit peers. Factory methods return autoreleased
 // controls. The native content view retains them for the life of the panel.
@@ -209,7 +209,7 @@ fn preference(owner: Receiver, eye: NativeView, peer: Peer) -> NativeView needs 
         .Access => panel_button(title, owner, c"showAccessGuide")
         .Reveal => {
             let v = panel_button(title, owner, c"showAppInFinder")
-            Controls.tooltip(v, native_label("Reveal this copy of Bloodshot in Finder"))
+            Controls.tooltip(v, native_label("Reveal this copy of BloodClip in Finder"))
             v
         }
         .LoginHint | .ScreenHint | .Warning | .MotionHint => {

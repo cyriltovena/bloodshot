@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit calls these methods on its own objects. Use the superclass's type
 // encoding for overrides, including BOOL and struct returns on Intel.

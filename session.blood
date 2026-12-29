@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit keeps the image, text objects, and undo stack. This value owns the
 // live interaction. Only its document geometry belongs in an undo snapshot.

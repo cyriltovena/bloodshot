@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // AppKit owns each window and its delegate. Share the styling of the
 // panels and the accessible menu bar icon with the rest of the Blood scene.
@@ -56,19 +56,19 @@ pub fn window_style(window: NativeWindow, kind: WindowKind) {
             .Editor => {
                 Windows.minimum(window, pt(780.0, 520.0))
                 Windows.track(window, true)
-                "Bloodshot"
+                "BloodClip"
             }
             .Preview => {
                 Windows.minimum(window, pt(400.0, 240.0))
                 "Preview"
             }
-            .Settings => "Bloodshot Settings"
-            .Updates => "Bloodshot Updates"
+            .Settings => "BloodClip Settings"
+            .Updates => "BloodClip Updates"
             .Guide => {
                 Windows.movable(window, true)
                 Windows.hides(window, false)
                 Windows.floating(window, true)
-                "Bloodshot Screen Recording"
+                "BloodClip Screen Recording"
             }
         }
         Windows.title(window, native_label(title))
@@ -88,7 +88,7 @@ pub fn status_button(button: NativeView) {
         let eye = Windows.asset(Graphics.images(), native_label("Status"))
         Windows.template(eye, true)
         Controls.image(button, eye)
-        let name = native_label("Bloodshot")
+        let name = native_label("BloodClip")
         Controls.tooltip(button, name)
         Controls.name(button, name)
     }
@@ -99,7 +99,7 @@ fn wordmark(font: Font, spacing: f64, text: Color, accent: Color) -> NativeView 
     let keys = [native_label("NSFont"), color, native_label("NSKern")]
     let values = [font.raw, text.raw, Windows.decimal(Windows.numbers(), spacing).raw]
     let attrs = Graphics.attributes(Graphics.dictionaries(), values, keys, 3)
-    let title = Windows.title_text(Windows.allocate(Windows.titles()), native_label("Bloodshot"), attrs)
+    let title = Windows.title_text(Windows.allocate(Windows.titles()), native_label("BloodClip"), attrs)
     defer Windows.release(title)
     Windows.accent(title, color, accent, CharacterRange { location: 0, length: 5 })
     Windows.label(Controls.fields(), title)

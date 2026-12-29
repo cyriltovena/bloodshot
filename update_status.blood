@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 @derive(Copy, Eq)
 enum UpdateButton { Retry, Install, Restart, None }
@@ -32,7 +32,7 @@ fn update_failure(error: transfusion.Error, snapshot: transfusion.Snapshot) -> s
         .Provider => "The update service could not verify this installation."
         .Upgrade => "The update failed. Check the release and try again."
         .Signature => "The update signature could not be verified."
-        .Relaunch => "Bloodshot could not restart. Quit and reopen it manually."
+        .Relaunch => "BloodClip could not restart. Quit and reopen it manually."
         .Unsupported => "This installation requires a manual update."
     }
 }
@@ -40,7 +40,7 @@ fn update_failure(error: transfusion.Error, snapshot: transfusion.Snapshot) -> s
 // Use the provider's action for the offer. A known source alone never
 // authorizes installation, and a release link never starts an upgrade.
 fn update_text(snapshot: transfusion.Snapshot, busy: bool) -> UpdateText {
-    let v = UpdateText { title: "Bloodshot updates" }
+    let v = UpdateText { title: "BloodClip updates" }
     let version = ""
     if snapshot.release is .Some(release) {
         v.notes = if release.notes.is_empty() { "No release notes." } else { release.notes.clone() }
@@ -58,11 +58,11 @@ fn update_text(snapshot: transfusion.Snapshot, busy: bool) -> UpdateText {
         }
         .Cancelled => v.title = "Update check cancelled"
         .Current => {
-            v.title = "Bloodshot is up to date"
+            v.title = "BloodClip is up to date"
             if v.notes.is_empty() { v.notes = "No newer stable release." }
         }
         .Available => {
-            v.title = "Bloodshot $version is available"
+            v.title = "BloodClip $version is available"
             match snapshot.action {
                 .ShowRelease => {
                     v.detail = match snapshot.installation {
@@ -82,7 +82,7 @@ fn update_text(snapshot: transfusion.Snapshot, busy: bool) -> UpdateText {
             }
         }
         .Installing => {
-            v.title = "Installing Bloodshot $version"
+            v.title = "Installing BloodClip $version"
             v.button = .None
             v.detail = match snapshot.progress {
                 .Some(percent) => "Update in progress · $percent%"
@@ -93,11 +93,11 @@ fn update_text(snapshot: transfusion.Snapshot, busy: bool) -> UpdateText {
             v.title = "Ready to restart"
             v.button = .Restart
             v.enabled = !busy
-            v.detail = if busy { wait } else { "Restart Bloodshot to use version $version." }
+            v.detail = if busy { wait } else { "Restart BloodClip to use version $version." }
         }
         .Restarting => {
-            v.title = "Restarting Bloodshot…"
-            v.detail = if busy { wait } else { "If Bloodshot stays open, quit and reopen it." }
+            v.title = "Restarting BloodClip…"
+            v.detail = if busy { wait } else { "If BloodClip stays open, quit and reopen it." }
             v.button = .None
         }
         .Failed(error) => {
@@ -117,7 +117,7 @@ fn update_menu_title(status: transfusion.Status) -> str {
     match status {
         .Installing => "Update in Progress…"
         .RestartRequired => "Restart to Update…"
-        .Restarting => "Restarting Bloodshot…"
+        .Restarting => "Restarting BloodClip…"
         _ => "Check for Updates…"
     }
 }

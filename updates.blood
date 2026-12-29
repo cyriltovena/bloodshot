@@ -1,10 +1,11 @@
-namespace bloodshot
+namespace bloodclip
 
-const RELEASE_REPO: str = "cyriltovena/bloodshot"
+const RELEASE_REPO: str = "cyriltovena/bloodclip"
 
 fn update_config(version: str) -> transfusion.Config {
     transfusion.Config {
-        repo: RELEASE_REPO, current: version.clone(), formula: "cyriltovena/tap/bloodshot"
+        repo: RELEASE_REPO, current: version.clone(), formula: "cyriltovena/tap/bloodclip"
+        // Keep the original application identity across the rename.
         bundle_id: "dev.cyriltovena.bloodshot", probe_formula: true, install_ui: false
     }
 }

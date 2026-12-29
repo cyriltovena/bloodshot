@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // Only run the Metal display link while a trail is visible. The view sits
 // below the controls and must never intercept an editor or text event.

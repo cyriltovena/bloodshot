@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 @repr(u32) @derive(Copy, Eq)
 pub enum Screen { Main, Settings, Guide }

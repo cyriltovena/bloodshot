@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service Rendered {
     @objc("CGImage") fn raster(rep: Bitmap) -> Option<Raster>

@@ -1,17 +1,17 @@
-namespace bloodshot
+namespace bloodclip
 
 priv const NEW_RELEASE: str = r#"{"tag_name":"v2.0.0","draft":false,"prerelease":false,"body":"<b>notes</b>","html_url":"file:///tmp/other"}"#
 
 test "update notes stay plain and only the validated GitHub tag supplies the link" {
     provide { transfusion.Native } {
         let config = update_config("2.0.0")
-        assert config.formula == "cyriltovena/tap/bloodshot" && config.bundle_id == "dev.cyriltovena.bloodshot"
+        assert config.formula == "cyriltovena/tap/bloodclip" && config.bundle_id == "dev.cyriltovena.bloodshot"
         assert config.probe_formula && !config.install_ui
         let u = transfusion.Updater.fixture(config, transfusion.Fixture { body: NEW_RELEASE })
         assert u.check()
         let current = update_text(u.poll(transfusion.Policy {}), false)
-        assert current.title == "Bloodshot is up to date" && current.notes == "<b>notes</b>"
-        assert current.url is .Some(url) && url == "https://github.com/cyriltovena/bloodshot/releases/tag/v2.0.0"
+        assert current.title == "BloodClip is up to date" && current.notes == "<b>notes</b>"
+        assert current.url is .Some(url) && url == "https://github.com/cyriltovena/bloodclip/releases/tag/v2.0.0"
         let bad = transfusion.Updater.fixture(config, transfusion.Fixture { body: "{" })
         assert bad.check()
         let invalid = update_text(bad.poll(transfusion.Policy {}), false)
@@ -161,7 +161,7 @@ test "AppKit callbacks share one updater and a safe restart always needs a fresh
             assert state.read().status is .RestartRequired
             assert !advance_update(owner, .Restart, manual) && state.read().status is .RestartRequired
             assert !advance_update(owner, .Open, busy)
-            assert TextKit.equal(Buttons.title(controls.action), native_label("Restart Bloodshot"))
+            assert TextKit.equal(Buttons.title(controls.action), native_label("Restart BloodClip"))
             assert !Buttons.enabled(controls.action)
             assert !advance_update(owner, .Restart, busy) && state.read().status is .RestartRequired
             // Simulate AppKit's callbacks without asking the process to quit.

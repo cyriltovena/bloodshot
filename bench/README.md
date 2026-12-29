@@ -20,7 +20,7 @@ Use `--intermediate /path/to/third/checkout` to include a third version. Build a
 
 ## What the numbers mean
 
-- The script verifies each signature. It records file sizes from the regular application, then builds a separate ad hoc test host. The host never installs or activates Bloodshot. It does not register shortcuts, request screen access, capture a screen or use the system clipboard for a copy.
+- The script verifies each signature. It records file sizes from the regular application, then builds a separate ad hoc test host. The host never installs or activates BloodClip. It does not register shortcuts, request screen access, capture a screen or use the system clipboard for a copy.
 - Each build gets one warm-up, followed by 12 measured launches by default. Launches run one at a time. Every order occurs equally often. The JSON includes all samples, medians and the 25th and 75th percentiles. Use a multiple of two rounds for two builds or six rounds for three builds.
 - The editor uses a synthetic 3840 × 2160 PNG. It checks automatic gaps, pointer jumps, a continuous sweep, ruler flips, selection, movement, tool shortcuts, button actions, twelve editable pin notes, redraw and three PNG copies to a private pasteboard. Different fixture hashes, PNG exports or animation check values stop the run.
 - The separate `--shots` test loads the same 4K PNG twelve times in one editor. It draws twice per image, adds a pin with a note, copies the result to a private pasteboard and suspends the editor. It checks every copy against the first. The timer excludes editor creation, the output check and the 100 ms pause before each memory sample. Each launch reports the first cycle and the median of cycles 2–12.

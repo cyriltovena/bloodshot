@@ -2,19 +2,19 @@
 #import "Capture.h"
 
 static NSPoint beside(NSRect settings, NSSize panel, NSRect screen) {
-    bloodshot_Bounds prefs = bloodRect(settings), visible = bloodRect(screen);
+    bloodclip_Bounds prefs = bloodRect(settings), visible = bloodRect(screen);
     return nativePoint(bs_guide(&prefs, panel.width, panel.height, &visible));
 }
 
-void smokeGuide(bloodshot_Receiver *app, AccessPanel *panel) {
-    bloodshot_NativeWindow *win = (__bridge bloodshot_NativeWindow *)panel;
-    bloodshot_PanelControls views = bs_guide_views(win);
-    bloodshot_NativeView *card = bs_panel_control(&views, bloodshot_Part_GuideCard, 0);
-    NSButton *open = panelControl(&views, bloodshot_Part_Access, 0);
-    NSTextField *status = panelControl(&views, bloodshot_Part_GuideStatus, 0);
-    NSTextField *detail = panelControl(&views, bloodshot_Part_GuideDetail, 0);
-    NSTextField *checked = panelControl(&views, bloodshot_Part_GuideChecked, 0);
-    NSDraggingItem *item = (__bridge NSDraggingItem *)bs_drag_item(card, &(bloodshot_Point){90, 40});
+void smokeGuide(bloodclip_Receiver *app, AccessPanel *panel) {
+    bloodclip_NativeWindow *win = (__bridge bloodclip_NativeWindow *)panel;
+    bloodclip_PanelControls views = bs_guide_views(win);
+    bloodclip_NativeView *card = bs_panel_control(&views, bloodclip_Part_GuideCard, 0);
+    NSButton *open = panelControl(&views, bloodclip_Part_Access, 0);
+    NSTextField *status = panelControl(&views, bloodclip_Part_GuideStatus, 0);
+    NSTextField *detail = panelControl(&views, bloodclip_Part_GuideDetail, 0);
+    NSTextField *checked = panelControl(&views, bloodclip_Part_GuideChecked, 0);
+    NSDraggingItem *item = (__bridge NSDraggingItem *)bs_drag_item(card, &(bloodclip_Point){90, 40});
     id<NSPasteboardWriting> writer = item.item;
     NSString *url = [writer pasteboardPropertyListForType:NSPasteboardTypeFileURL];
     NSCAssert([url isEqual:NSBundle.mainBundle.bundleURL.absoluteString],

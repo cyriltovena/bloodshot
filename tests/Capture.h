@@ -13,7 +13,7 @@ NSRect editorFrame(NSSize size, NSRect source, NSRect visible);
 
 #import "Bridge.h"
 
-typedef bloodshot_ShotEffects ShotEffects;
+typedef bloodclip_ShotEffects ShotEffects;
 @interface ShotArrival : NSAnimation
 - (void)present;
 - (void)cancel;

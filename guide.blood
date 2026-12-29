@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 // This panel stays visible when System Settings takes focus. Drag the
 // actual bundle URL, including when the app is in a Homebrew prefix.
@@ -90,7 +90,7 @@ pub fn new_guide() -> NativeWindow {
         let model = Model { width: bounds.w.to_f32(), height: bounds.h.to_f32(), screen: .Guide }
         let card = new_view(c"BSBundleCard", Bounds {})
         let bundle = app_bundle()
-        keep_object(card.raw, c"bsGuideIcon", Guide.image(bundle, native_label("Bloodshot.icns")).raw)
+        keep_object(card.raw, c"bsGuideIcon", Guide.image(bundle, native_label("BloodClip.icns")).raw)
         Controls.tooltip(card, Bundle.path(bundle))
         Windows.accessible(card, true)
         Controls.role(card, native_label("AXGroup"))

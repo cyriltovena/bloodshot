@@ -1,4 +1,4 @@
-namespace bloodshot
+namespace bloodclip
 
 extern service AppMethods {
     @c_symbol("bs_app_launch") fn app_launch() -> std.ffi.CFn<fn(Receiver, Selector, u64) -> ()>

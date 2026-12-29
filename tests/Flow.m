@@ -3,14 +3,14 @@
 
 #import "Bridge.h"
 
-typedef bloodshot_FlowScene Scene;
-typedef bloodshot_Liquid Liquid;
+typedef bloodclip_FlowScene Scene;
+typedef bloodclip_Liquid Liquid;
 _Static_assert(sizeof(Scene) == 272 && offsetof(Scene, drops) == 80 && offsetof(Scene, ripples) == 208,
                "FlowScene must match the Metal fragment buffer");
 
 static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect image, float dt, float idle) {
-    bloodshot_Pair viewport = {size.x, size.y}, cursor = {point.x, point.y};
-    bloodshot_Bounds mask = bloodRect(image);
+    bloodclip_Pair viewport = {size.x, size.y}, cursor = {point.x, point.y};
+    bloodclip_Bounds mask = bloodRect(image);
     return bs_flow(l, &viewport, &cursor, &mask, dt, idle);
 }
 
@@ -21,13 +21,13 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
 
 // Adapter for the offscreen Metal test and the cross-revision benchmark.
 @implementation FlowRenderer {
-    bloodshot_Receiver *_renderer;
+    bloodclip_Receiver *_renderer;
 }
 + (instancetype)shared {
     static FlowRenderer *shared;
     if (!shared) {
         bs_register_flow();
-        bloodshot_Receiver *obj = bs_renderer();
+        bloodclip_Receiver *obj = bs_renderer();
         if (!obj)
             return nil;
         shared = [FlowRenderer new];
@@ -36,7 +36,7 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
     return shared;
 }
 - (id<MTLCommandBuffer>)render:(Scene)scene into:(id<MTLTexture>)texture {
-    return (__bridge id<MTLCommandBuffer>)bs_render_flow(_renderer, &scene, (__bridge bloodshot_Texture *)texture);
+    return (__bridge id<MTLCommandBuffer>)bs_render_flow(_renderer, &scene, (__bridge bloodclip_Texture *)texture);
 }
 @end
 
@@ -46,7 +46,7 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
                                                   styleMask:NSWindowStyleMaskBorderless
                                                     backing:NSBackingStoreBuffered defer:NO];
     NSView *parent = window.contentView;
-    BloodFlow *view = (__bridge BloodFlow *)bs_hover_view((__bridge bloodshot_NativeView *)parent);
+    BloodFlow *view = (__bridge BloodFlow *)bs_hover_view((__bridge bloodclip_NativeView *)parent);
     NSCAssert(view && view.paused && view.hidden && !view.opaque && ![view hitTest:NSMakePoint(10, 10)],
               @"inactive Metal view must not draw or intercept clicks");
     view.durationScale = 1;
@@ -74,7 +74,7 @@ static BOOL advance(Liquid *l, vector_float2 size, vector_float2 point, NSRect i
     for (int i = 0; i < 36; i++)
         advance(&liquid, size, origin + (vector_float2){18 + 4 * i, 65}, mask, 1.f / 60, 0);
     for (int pass = 0; pass < 2; pass++) {
-        liquid.scene.viewport = (bloodshot_Quad){origin.x, origin.y, 320, 180};
+        liquid.scene.viewport = (bloodclip_Quad){origin.x, origin.y, 320, 180};
         id<MTLCommandBuffer> commands = [FlowRenderer.shared render:liquid.scene into:output];
         [commands commit];
         [commands waitUntilCompleted];
