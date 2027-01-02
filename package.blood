@@ -1,6 +1,6 @@
 Package {
     name: "bloodclip"
-    toolchain: "0.0.25"
+    toolchain: "0.0.30"
     ffi: Ffi {
         symbols: [
             // Entry points and native callbacks
@@ -255,7 +255,7 @@ Package {
             name: "objc"
             source: .Git {
                 url: "https://github.com/anomalyco/blood.git"
-                rev: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+                rev: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
                 path: "pkg/objc"
             }
             allow_ffi: true
@@ -264,7 +264,7 @@ Package {
             name: "ui"
             source: .Git {
                 url: "https://github.com/anomalyco/blood.git"
-                rev: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+                rev: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
                 path: "pkg/ui"
             }
             allow_ffi: true
@@ -274,7 +274,7 @@ Package {
             name: "transfusion"
             source: .Git {
                 url: "https://github.com/cyriltovena/transfusion.git"
-                tag: "v0.1.0-alpha.9"
+                tag: "v0.1.0-alpha.10"
             }
             allow_ffi: true
             allow_callbacks: ["tf_inspect"]
