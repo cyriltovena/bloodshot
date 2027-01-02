@@ -51,11 +51,11 @@ Look for the eye in the menu bar. Press <kbd>⇧⌘2</kbd> and drag to capture a
 <details>
 <summary><strong>Install without Homebrew</strong></summary>
 
-Download the [Mac archive](https://github.com/cyriltovena/bloodclip/releases/download/v0.1.10/bloodclip-0.1.10-macos-universal.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodclip/releases/download/v0.1.10/bloodclip-0.1.10-macos-universal.tar.gz.sha256). Open Terminal in the download folder.
+Download the [Mac archive](https://github.com/cyriltovena/bloodclip/releases/download/v0.1.11/bloodclip-0.1.11-macos-universal.tar.gz) and its [SHA-256 checksum](https://github.com/cyriltovena/bloodclip/releases/download/v0.1.11/bloodclip-0.1.11-macos-universal.tar.gz.sha256). Open Terminal in the download folder.
 
 ```sh
-shasum -a 256 -c bloodclip-0.1.10-macos-universal.tar.gz.sha256 &&
-  tar -xzf bloodclip-0.1.10-macos-universal.tar.gz
+shasum -a 256 -c bloodclip-0.1.11-macos-universal.tar.gz.sha256 &&
+  tar -xzf bloodclip-0.1.11-macos-universal.tar.gz
 ```
 
 Move the complete `BloodClip.app` from the extracted folder to **Applications**. Open it there.
@@ -197,13 +197,15 @@ The README shows the native editor and an exported image from the synthetic [Lee
 
 `make release` tests the app on the build Mac. It checks both architectures, deployment targets, signatures and the extracted bundle. It writes the archive and SHA-256 checksum to `dist/`. To test the extracted app on either architecture, run `BloodClip.app/Contents/MacOS/BloodClip --smoke` from its parent directory.
 
-Keep the Homebrew tarball free of Sparkle and the Transfusion plug-in. For direct updates, follow [Transfusion’s packaging guide](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.10#release-automation-for-direct-apps) on a separate copy. Sign the nested components and app, notarize the app, then create the signed ZIP and appcast. Keep the private key outside the repository.
+Keep the Homebrew tarball free of Sparkle and the Transfusion plug-in. For direct updates, follow [Transfusion’s packaging guide](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.11#release-automation-for-direct-apps) on a separate copy. Sign the nested components and app, notarize the app, then create the signed ZIP and appcast. Keep the private key outside the repository.
 
 </details>
 
 ## Update or uninstall
 
-Choose **Check for Updates…** from the BloodClip menu or the menu bar. [Transfusion](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.10) checks GitHub for the latest stable release. The window shows the notes as plain text. Close the window to cancel a check. No screenshots, annotations or clipboard data leave your Mac during the check.
+Choose **Check for Updates…** from the BloodClip menu or the menu bar. [Transfusion](https://github.com/cyriltovena/transfusion/tree/v0.1.0-alpha.11) checks GitHub for the latest stable release. The window shows the notes as plain text. Close the window to cancel a check. No screenshots, annotations or clipboard data leave your Mac during the check.
+
+A check can retry a temporary GitHub failure once. If the local Homebrew catalog is behind, the updater can fast-forward the clean `cyriltovena/tap` checkout from GitHub. It checks the package and pins again before it offers an install. If an older app cannot see this release, run `brew update` once.
 
 **Install Update** uses Homebrew for a verified cask or formula with a matching update. Direct updates require a separate build with Sparkle. If the install is pinned, unverified or unsupported, **View Release** opens the release on GitHub. BloodClip never changes your Homebrew trust settings.
 

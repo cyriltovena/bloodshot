@@ -6,7 +6,7 @@ fn update_config(version: str) -> transfusion.Config {
     transfusion.Config {
         repo: RELEASE_REPO, current: version.clone(), formula: "cyriltovena/tap/bloodclip"
         // Keep the original application identity across the rename.
-        bundle_id: "dev.cyriltovena.bloodshot", probe_formula: true, install_ui: false
+        bundle_id: "dev.cyriltovena.bloodshot", probe_formula: true, refresh_tap: true, install_ui: false
     }
 }
 

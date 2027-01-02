@@ -6,7 +6,7 @@ test "update notes stay plain and only the validated GitHub tag supplies the lin
     provide { transfusion.Native } {
         let config = update_config("2.0.0")
         assert config.formula == "cyriltovena/tap/bloodclip" && config.bundle_id == "dev.cyriltovena.bloodshot"
-        assert config.probe_formula && !config.install_ui
+        assert config.probe_formula && config.refresh_tap && !config.install_ui
         let u = transfusion.Updater.fixture(config, transfusion.Fixture { body: NEW_RELEASE })
         assert u.check()
         let current = update_text(u.poll(transfusion.Policy {}), false)
